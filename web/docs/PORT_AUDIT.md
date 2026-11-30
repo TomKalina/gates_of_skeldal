@@ -16,14 +16,14 @@ Status legend:
 
 | Area | Original files | State |
 |---|---|---|
-| 3D view and chrome | `engine1.c`, `engine2.c`, `builder.c`, drawing in `interfac.c` | PARTIAL. The static 3D view is a software port of the original renderer and matches the native game pixel for pixel at every compared 3D position; walk/turn transitions are ported. Spell MGIF animations, teleport/armageddon special textures, halucination and the screen shake are drawn. Missing: niches, boat, `check_autofade`, ghost walls, true seeing, score over monsters. |
+| 3D view and chrome | `engine1.c`, `engine2.c`, `builder.c`, drawing in `interfac.c` | PARTIAL. The static 3D view is a software port of the original renderer and matches the native game pixel for pixel at every compared 3D position; walk/turn transitions are ported. Spell and weapon MGIF animations, teleport/armageddon special textures, halucination, the screen shake, other party groups (`draw_players`), stoned and invisible monsters and the score numbers are drawn. Missing: niches, boat, `check_autofade`, ghost walls. |
 | Inventory, items, chargen | `inv.c`, `chargen.c` | PARTIAL. Inventory screen, equip rules, food/water, eating, drinking, potions and magic food (`thing_cast`), quiver, COMBITEM combining, weight/overload, `do_items_specs` (gold, runes, dust, book scrolls), party gold and `advance_vls` bonus spending are ported. SVITXT scrolls append to the book. Shops (screen, buy/sell, haggling, restock on map entry, state in the save) are ported. Missing: flute bar, rune bar (`bott_disp_rune`), demon item restrictions. |
-| Game loop and world | `realgame.c`, `skeldal.c`, `clk_map.c`, `specproc.c`, `macros.c`, `ach_events.c` | PARTIAL. The real game runs A_MAPMACR through the full macro VM (`game/map-script.ts`): every opcode, `do_action` with delayed actions, codelocks and teleport open/close, global flags and events, sector types (stairs, teleports, pits, plates, water, acid, lava, whirlpool, boat flag) and per-map state kept across map changes and in the save. The game clock (`game_time`) advances on TM_REGEN (every 500 timer ticks) and each battle round, fires MAGLOB timer events and ONROUND, and drives food/water/regeneration (`game/survival.ts`); underwater safe places follow the water-breathing item. Rest (`clk_sleep`/`sleep_players`) runs from the top bar and F4. MA_DIALG/MA_SSHOP, mob dialogs (`mob_alter`, `clk_mob_alter`) and `force_start_dialog` run dialogs and shops. Missing: split party groups, teleport/boat visuals, video and music hooks. |
-| Enemies | `enemy.c` | PARTIAL. Monsters are loaded, drawn 1:1 and walk, watch and approach the party in the real game; attacks, damage, death, noise and paths are missing (see Combat). |
-| Combat | `souboje.c` | PARTIAL. The turn-based battle runs in the real game: programming bar, initiative, melee, throwing and shooting, magic (rune and power bar, targets, scrolls, weapon spell procs, monster casting), monster attacks and shooting, damage, death, experience and levels, flight. Split party groups and weapon swing animations are missing. |
-| Magic | `kouzla.c` | DONE with notes. `game/magic.ts` ports the whole spell interpreter, casting, targets, specials, demons, timers and save/load; `game/rune-bar.ts` and `dungeon-view.ts` port the rune/power bar UI and the automap teleport target. See the Magic section for the remaining engine-side consumers (true seeing, score, split groups). |
+| Game loop and world | `realgame.c`, `skeldal.c`, `clk_map.c`, `specproc.c`, `macros.c`, `ach_events.c` | PARTIAL. The real game runs A_MAPMACR through the full macro VM (`game/map-script.ts`): every opcode, `do_action` with delayed actions, codelocks and teleport open/close, global flags and events, sector types (stairs, teleports, pits, plates, water, acid, lava, whirlpool, boat flag) and per-map state kept across map changes and in the save. The game clock (`game_time`) advances on TM_REGEN (every 500 timer ticks) and each battle round, fires MAGLOB timer events and ONROUND, and drives food/water/regeneration (`game/survival.ts`); underwater safe places follow the water-breathing item. Rest (`clk_sleep`/`sleep_players`) runs from the top bar and F4. MA_DIALG/MA_SSHOP, mob dialogs (`mob_alter`, `clk_mob_alter`) and `force_start_dialog` run dialogs and shops. Split party groups (`game/groups.ts`) give every member its own sector, direction, group and map; teleports play TELEPORT.MGF with the frame-6 switch and the whirlpool spins 8 turns. The end of the game shows the death screen and the load screen. Missing: boat visuals, video and music hooks. |
+| Enemies | `enemy.c` | PARTIAL. Monsters are loaded, drawn 1:1 (stoned, invisible) and walk, watch, track members per sector, fight, drop money and items, pick up piles and corpses, teleport, run their specprocs, loop walk samples and respawn (MOB_RELOAD); their state and paths are saved. Missing: `send_mob_to`, console summons. |
+| Combat | `souboje.c` | PARTIAL. The turn-based battle runs in the real game: programming bar, initiative, melee, throwing and shooting, magic (rune and power bar, targets, scrolls, weapon spell procs, monster casting), monster attacks and shooting, damage, death, experience and levels, flight, groups by sector with per-member moves and flight, the view jumping to the acting member and weapon swing animations. Missing: the boat group flee. |
+| Magic | `kouzla.c` | DONE with notes. `game/magic.ts` ports the whole spell interpreter, casting, targets, specials, demons, timers and save/load; `game/rune-bar.ts` and `dungeon-view.ts` port the rune/power bar UI and the automap teleport target. Single-member teleports and summons work with split groups. See the Magic section for the remaining engine-side consumers (ghost walls, `set_blind`). |
 | Dialogs and screens | `dialogy.c`, `kniha.c`, `automap.c`, `globmap.c`, `menu.c`, `setup.c`, `console.c` | PARTIAL. Main menu, the full automap with notes and map menu, the world map, the book, the settings window, message boxes and the status line are ported and match the native screens. NPC dialogs (`game/dialogs.ts` interpreter, `game/dialog-screen.ts` window) and shops match the native screens. The console is missing. |
-| Save, sound, misc | `gamesave.c`, `sndandmus.c`, `lang.c`, `advconfig.c` | PARTIAL. One localStorage slot with map file, position, party (including lives, mana, stamina, food, water, experience), global flags, global events, game time, gold, runes and per-map state. Combat, monster and map-macro sounds play; music and other samples do not. |
+| Save, sound, misc | `gamesave.c`, `sndandmus.c`, `lang.c`, `advconfig.c` | PARTIAL. One localStorage slot with map file, position, party (including lives, mana, stamina, food, water, experience), global flags, global events, game time, gold, runes, the current group, dynamic items, destroyed items and per-map state. Combat, monster and map-macro sounds play; music and other samples do not. |
 | Not needed | `chargen2.c`, `dlglib.c`, `wizard.c` (not in the CMake build), `transav.c`, `encrypt.c`, `gen_stringtable.c`, `serial.c` (tools) | N/A |
 
 ### Cross-cutting findings
@@ -39,14 +39,14 @@ Status legend:
 
 Ordered by impact on playing the game from start to finish and on the 1:1 look. Each line is a candidate phase.
 
-1. **Map scripting leftovers**: split party groups (per-member sectors for teleports, pits, MA_MOVEG, `group_all`), teleport animation (`postavy_teleport_effect` MGIF + spectxtr), boat drawing and background mode, `MC_VYKEVENT` niches, positional/looping macro sounds.
+1. **Map scripting leftovers**: boat drawing and background mode, `MC_VYKEVENT` niches, positional/looping macro sounds.
 2. **Character runtime leftovers**: flute bar, rune bar (`bott_disp_rune`), top-bar `play_fx` sparkle, `utek` kept across the end of a battle, demon item restrictions.
-3. **Monster leftovers**: money and random scaled drops (need dynamic items), picking items, teleports, special procs, invisibility/stoned, looping walk samples, state in saves.
-4. **Combat leftovers**: separate party groups (per-member move/flee, `draw_players`), weapon swing MGIF animations, end-game load screen.
-5. **NPC dialog leftovers**: dialog MGIF animations (`run_anim`, no data uses op 161), the story file (`lecho`, MA_STORY), `play_fx_at(FX_BOOK)`, `EX_AUTOOPENBOOK`, mouse cursor H_MS_WHO, split groups for `isall`/`teleport_group`.
-6. **Rendering leftovers**: niches (`draw_vyklenek`), boat, `check_autofade`, ghost walls / true seeing (alpha `show_cel2`), score over monsters (`show_lives`), blood. The core renderer is done (see [Native comparison](#native-comparison)).
+3. **Monster leftovers**: `send_mob_to`, console summons (`load_enemy_to_map`), stereo for monster samples.
+4. **Combat leftovers**: boat group flee (`group_flee`), party bar status icons.
+5. **NPC dialog leftovers**: dialog MGIF animations (`run_anim`, no data uses op 161), the story file (`lecho`, MA_STORY), `play_fx_at(FX_BOOK)`, `EX_AUTOOPENBOOK`, mouse cursor H_MS_WHO.
+6. **Rendering leftovers**: niches (`draw_vyklenek`), boat, `check_autofade`, ghost walls / true seeing for walls (alpha `show_cel2`), blood. The core renderer is done (see [Native comparison](#native-comparison)).
 7. **Save/load**: full S_SAVE content, slot UI, autosave (F5, before sleep), settings in the save.
-8. **Magic leftovers**: per-member teleport/summon (needs split groups), true seeing and score rendering.
+8. **Magic leftovers**: true seeing for walls, `set_blind`.
 9. **Shop leftovers**: blinking input cursor in the haggle window (drawn steady), `isdemon` check in `put_item_to_inv`.
 10. **Audio**: per-map music playlist (`level_texts[0]`), stereo panning, door/item/UI samples. Combat and monster samples play through `audio/sound-bank.ts`.
 11. **Navigation screens**: done in phase 4 except the mouse cursors (H_MS_WHO, H_MS_ZARE), `play_fx_at(FX_BOOK)` and the `exploration_minimap` ini option (no ini in the web port; `DungeonWorld.minimap` exists).
@@ -59,13 +59,13 @@ Ordered by impact on playing the game from start to finish and on the 1:1 look. 
 Requirements:
 
 - Web dev server running (`npm run dev`, default `http://localhost:5173/`). In dev builds `?snap=<name>:<MAP>[:<sector>:<dir>]` skips the menu, enters the map with a fixed 3-member party and POSTs the canvas to the dev server, which stores it as `.snapshots/web-<name>.png`.
-- A native build with a local snapshot hook (not committed): `start()` in `game/skeldal.c` reads `SKELDAL_SNAP_MAP`, `SKELDAL_SNAP_SECTOR`, `SKELDAL_SNAP_DIR`, calls `new_game()` with the predefined POSTAVY.DAT party, waits `SKELDAL_SNAP_WAIT` ms on `E_TIMER` and calls `save_dump()`. `SKELDAL_SNAP_AUTOMAP` opens the automap and `SKELDAL_SNAP_RUNES` calls `wire_fly_casting(0)` first; the web side uses the `:map` and `:runes` suffixes. `SKELDAL_SNAP_SCREEN=<screen>` opens one of the phase 4 screens before the dump (`text`, `longtext`, `quit`, `setup`, `sleep`, `book`, `book2`, `notes`, `globbtn`, `globmap`, `minimap`, and since phase 5 `dialog` = `call_dialog(512,-1)` and `shop` = `enter_shop(6)`); the web side takes the same name as the fifth field and runs `DungeonViewHandle.snapshot`.
+- A native build with a local snapshot hook (not committed): `start()` in `game/skeldal.c` reads `SKELDAL_SNAP_MAP`, `SKELDAL_SNAP_SECTOR`, `SKELDAL_SNAP_DIR`, calls `new_game()` with the predefined POSTAVY.DAT party, waits `SKELDAL_SNAP_WAIT` ms on `E_TIMER` and calls `save_dump()`. `SKELDAL_SNAP_AUTOMAP` opens the automap and `SKELDAL_SNAP_RUNES` calls `wire_fly_casting(0)` first; the web side uses the `:map` and `:runes` suffixes. `SKELDAL_SNAP_SCREEN=<screen>` opens one of the phase 4 screens before the dump (`text`, `longtext`, `quit`, `setup`, `sleep`, `book`, `book2`, `notes`, `globbtn`, `globmap`, `minimap`, since phase 5 `dialog` = `call_dialog(512,-1)` and `shop` = `enter_shop(6)`, and since phase 6 `split` (every member but the first moved to the sector ahead as group 2, facing back, `bott_draw(1)`), `stoned` (all live monsters SPL_STONED and `show_lives=1`) and `dead` (all lives 0, wait for `wire_end_game`, `bott_draw(1)`)); the web side takes the same name as the fifth field and runs `DungeonViewHandle.snapshot`.
 
 ```bash
 SKELDAL_NATIVE_BIN=<native build>/bin/skeldal SKELDAL_NATIVE_INI=<native ini> node web/scripts/compare.mjs
 ```
 
-Positions can be passed as arguments (`name:MAP[:sector:dir[:mode]]`); without them it runs the 22 default positions below.
+Positions can be passed as arguments (`name:MAP[:sector:dir[:mode]]`); without them it runs the 26 default positions below.
 
 Results on 2026-11-30 (percent of differing pixels). Both sides now use the predefined POSTAVY.DAT party, so the full-screen figure includes the party bar; the older rows below kept their first-run numbers, and all 22 positions measured 0.0% (start 0.1%) after phase 4:
 
@@ -90,6 +90,9 @@ Results on 2026-11-30 (percent of differing pixels). Both sides now use the pred
 | `minimap` (sector 82 facing east, `minimap_enabled`) | 0.0% | 0.0% | Rotated `draw_medium_map`. |
 | `dialog` (CAREDBAR, `call_dialog(512)`, the inn) | 0.0% | 0.0% | Phase 5: DIALOG.PCX, description, DLG_HOSP.HI picture, echo line. |
 | `shop` (CAREDBAR, `enter_shop(6)`, the innkeeper) | 0.0% | 0.0% | Phase 5: bag, SHOP.PCX keeper list, name, keeper picture, selected-member frame. |
+| `split`, `splitc` (LESPRED 82 north, 13 west; five members one sector ahead) | 0.0% | 0.0% | Phase 6: `draw_players` paper dolls in the five places, group colours, dimmed off-sector portraits. |
+| `stoned` (SKRETI 3 west, stoned skret, score on) | 0.0% | 0.0% | Phase 6: grey palette and the lives number. |
+| `dead` (LESPRED 18 north, whole party dead) | 0.0% | 0.0% | Phase 6: `death_screen` over the darkened screen, bones of the groupless dead. |
 
 Before the port the same first three positions differed by 21.1%, 25.9% and 17.9% in the viewport.
 
@@ -112,8 +115,8 @@ Known limits: static frames only, so walk/turn transitions are checked by unit t
 | `clear_buff`, `clear_color`, `clear_screen` | `engine/view3d.ts:renderScene` | DONE | `back_color` fill; `H_BGR_BUFF` is always empty because `trace_for_bgr` is commented out in the original. |
 | `map_pos` | `engine/view3d.ts:mapPos` | DONE | |
 | `draw_item` | `engine/view3d.ts:drawItem` | DONE | |
-| `draw_enemy`, `set_lclip_rclip` | `engine/view3d.ts:drawEnemy`, `mobClip` | DONE | Stoned grey palette and `show_lives` not ported. The krypta demo keeps its own Canvas path. |
-| `draw_player` | none | MISSING | Other party groups in view. |
+| `draw_enemy`, `set_lclip_rclip` | `engine/view3d.ts:drawEnemy`, `mobClip` | DONE | Stoned grey palette (the 565 colour macros applied to RGB555 like C) and `show_lives` numbers (drawn after the frame instead of into it, so nearer sprites never cover them). The krypta demo keeps its own Canvas path. |
+| `draw_player` | `engine/view3d.ts:drawPlayer`, `game/human-sprite.ts:buildItemsWearing` | DONE | Paper doll built from CHARxx.PCX and the worn items (`put_picture2picture` addressing), stoned grey palette and invisible silhouette; names with show names on are drawn after the frame. Compared natively (`split`, `splitc`). |
 | `draw_placed_texture`, `draw_spectxtr`, `draw_item2` | none | MISSING | Niche items, special textures. |
 | Viewport placement (`SCREEN_OFFLINE=17`, 640×360) | `dungeon-view.ts:VIEWPORT` | DONE | |
 
@@ -140,20 +143,20 @@ Known limits: static frames only, so walk/turn transitions are checked by unit t
 | `check_autofade` | none | MISSING | Floor/ceiling fade toward `back_color`. |
 | MC_SHADING / `secnd_shade` | `engine/view3d.ts:paletteShadow` | DONE | Ten palettes per texture, as `palette_shadow` builds them. |
 | `draw_vyklenek`, `calc_item_shiftup` | none | MISSING | Niche items. |
-| `draw_players`, spectxtr family, `draw_fly_items` | `view3d.ts:drawSpecTexture`, `mob-world.ts:addSpecTexture` | PARTIAL | KILL, TELEP and ARMA special textures and flying items draw; `draw_players` missing (one group). |
+| `draw_players`, spectxtr family, `draw_fly_items` | `view3d.ts:drawPlayers`, `drawSpecTexture`, `mob-world.ts:addSpecTexture` | DONE | KILL, TELEP and ARMA special textures, flying items, other groups and groupless corpses (BONES.PCX) draw. |
 | `swap_truesee`, `set_blind`, true seeing (`SD_TRUESEE` + alpha `show_cel2`) | none | MISSING | `true_seeing` is set by the spell but walls are not drawn ghosted. |
 | `ukaz_kompas`, `objekty_mimo` | `drawTopBar`, `stepCompass`, `tickLoop` | DONE | `chveni` shifts the canvas 8 px on alternate chrome ticks. |
 | `show_money` | `drawTopBar` | DONE | Party gold from `ScriptGlobals.money` (the krypta demo still shows its encounter gold). |
 | `anim_sipky` | `drawArrows`, `stepArrows` | DONE | |
 | `other_draw` | `draw`, `drawMagicOverlay` | PARTIAL | `draw_spell` ported; no `draw_fx`, console. |
-| `bott_draw_normal`, `bott_clear` | `party-bar.ts:drawPartyBar` | PARTIAL | Missing group colours, group digit, selection frame, status icons, off-sector dimming, damage badge, battle bar; stamina always full, mana 1 or 0. |
+| `bott_draw_normal`, `bott_clear` | `party-bar.ts:drawPartyBar`, `dungeon-view.ts:partyBarMembers` | PARTIAL | Group sort (portrait sort setting), group colours and digits (`-` for another map), off-sector `trans_bar25`, selection frame, battle facing arrows and damage badge. Missing the status icons (bonus, spell, water, food). |
 | `bott_disp_text` family | `status-line.ts:drawBottText`, `bottTimerTick`; `statusText` in `drawBottomBar` | DONE | DESK (battle bar in battle) + `create_frame` + FBOLD wrapped at 390, cleared after MSG_DELAY ticks. A repeated identical text does not restart the timer. Some web-only save/load texts remain until the save UI (phase 7). |
 | `bott_draw_rune`, `bott_disp_rune`, fletna bars, `bott_draw(_proc)` | none | MISSING | |
 | `draw_spell`, `display_spell_in_icone`, `chveni` | `rune-bar.ts:drawSpellDef`, `dungeon-view.ts:drawMagicOverlay`, `stepChveni` | DONE | SPELLDEF phases advance once per scene tick. |
 | `draw_small_icone` | `rune-bar.ts:drawSmallIcon` | DONE | Bonus, spell, thirst and hunger icons from POSTUP.PCX. |
 | `draw_blood`, `draw_fx`, `play_fx(_at)` | none | MISSING | |
 | `redraw_scene`, `refresh_scene` | `draw`, `tickLoop`, `magicFrame` | PARTIAL | No `global_anim_counter`; E_KOUZLO_ANM (`kouzla_anm`, spell animation frame) runs once per scene tick, `klicovani_anm` keys the frame onto the 3D view. Halucination renders from `hal_sector`/`hal_dir`. |
-| `death_screen` | `drawEnding` | PARTIAL (demo only) | Plain text overlay instead of `trans_bar` + FBOLD `texty[65]`. |
+| `death_screen` | `dungeon-view.ts:drawEndGame` | DONE | `trans_bar` over the whole screen and blended FBOLD `texty[65]` wrapped at 440. Compared natively (`dead`). The krypta demo keeps `drawEnding`. |
 | `display_ver` | none | MISSING | |
 
 ### game/interfac.c, drawing parts (1731 lines)
@@ -175,7 +178,7 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`), `party.ts:deposit
 ### game/inv.c (3279 lines)
 | Original function(s) | Port location | Status | Notes |
 |---|---|---|---|
-| `load_items` | `formats/items-file.ts`, `items.ts`, `map-script.ts:specialItems` | PARTIAL | Item list, faces 0/2/3, `water_breath`/`flute_item`. Skips section 4 (spell effects), 5 (weapon .mgf), sound list. |
+| `load_items` | `formats/items-file.ts`, `items.ts`, `map-script.ts:specialItems` | PARTIAL | Item list, faces 0/2/3, weapon attack MGIFs (section 5), `water_breath`/`flute_item`. Skips section 4 (spell effects) and the sound list. |
 | `init_item_sounds`, `item_sound_event` | none | MISSING | |
 | `ico_extract`, `place_human_item` | `item-icons.ts`, `inventory-view.ts:drawHuman` | DONE | |
 | `expand_itemlist`, `duplic_item`, `create_unique_item`, `destroy_items`, `create_item_money` | none | MISSING | No runtime item creation. |
@@ -188,7 +191,7 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`), `party.ts:deposit
 | `inv_najist`, `inv_napit`, `inv_quaf`, `inv_use_spec` | `inventory.ts:humanClick/useItem`, `dungeon-view.ts:useItem` | PARTIAL | Food/water raise `jidlo`/`voda` by `user_value*HODINA` up to the max, items destroyed, JIDLO/LEKTVAR samples, potions and magic food run `thing_cast`. Flute goes back to the backpack; the flute bar is missing. |
 | `check_jidlo_voda`, `check_map_specials`, `umirani_postavy`, `pomala_regenerace_postavy`, `sleep_regenerace`, `real_regeneration` | `survival.ts`, `dungeon-view.ts:regenTimer` | DONE | TM_REGEN every 500 timer ticks while the map view is wired; `E_KOUZLO_KOLO` runs `kouzla_kola`. EX_NOHUNGRY assumed off. |
 | `display_items_in_inv`, `display_rings`, `write_human_big_name`, `write_pocet_sipu` | `inventory-view.ts` | DONE | |
-| `build_items_wearing`, `display_items_wearing` | `inventory-view.ts:drawHuman` | PARTIAL | No stoned greyscale or invisible silhouette. |
+| `build_items_wearing`, `display_items_wearing` | `inventory-view.ts:drawHuman`, `human-sprite.ts:buildItemsWearing` | PARTIAL | The 3D view sprite is ported with stoned and invisible variants; the inventory screen still draws RGBA sprites without them. |
 | `percent_bar`, `inv_display_vlastnosti`, `calc_value` | `chargen-sheet.ts:drawStatsSheet` | DONE | Labels are hard-coded copies of texty[]. |
 | `muze_nosit` | `inventory.ts:canWear` | DONE | |
 | `inv_info_box`, `get_item_req`, `inv_informuj`, `inv_item_info_box` | `dungeon-view.ts`, `inventory-view.ts`, `inventory.ts` | PARTIAL | Shop price suffix shown while `cur_shop` is set (kept after leaving, like the original); requirement texts hard-coded instead of `texty[200+]`. |
@@ -202,7 +205,7 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`), `party.ts:deposit
 | `human_click` | `inventory.ts:humanClick` | PARTIAL | Consumables, battle guard, OBLECI sample; no demon/stoned guards. |
 | `calculate_weight`, `weigth_defect`, `celkova_vaha` | `fighters.ts:calculateWeight/weightDefect` | DONE | Used by battle and by steps (`chod_s_postavama`). `celkova_vaha` inlined in `throwFly`. |
 | `inv_keyboard`, `wire_inv_mode`, `unwire_inv_mode`, `exit_inv` | `dungeon-view.ts` | DONE | |
-| `start_invetory` | `dungeon-view.ts:onInventoryMouseDown` | PARTIAL | Member switch and deposit work; in the dungeon view a portrait click attacks instead of opening the inventory. |
+| `start_invetory` | `dungeon-view.ts:onInventoryMouseDown`, `onMouseDown` portrait branch | PARTIAL | Member switch, deposit (same sector only), Ctrl+click `add_to_group`, group switch before opening, battle selection. |
 | `draw_fly_items`, `build_fly_map`, `destroy_fly_map`, `add_fly`, `throw_fly` | none | MISSING | |
 | `load_shops`, `rebuild_shops`, `load_TSHOP`, `load_TPRODUCT`, `make_offer`, `get_sell_price`, `find_sell_product`, `sell_item`, `buy_item` | `shops.ts`, `main.ts` | DONE | SHOPS.DAT loaded at game start; keeper names decoded from Kamenicky. |
 | Shop screen and trade (`display_keepers_items`, `redraw_shop`, `shop_*_click`, `enter_shop`, `wire_shop`, `reroll_shop(s)`, `save_shops`, `load_saved_shops`) | `shops.ts`, `shop-screen.ts`, `dungeon-view.ts:enterShop` | DONE | Buy/sell with Ctrl fast trade and Space, haggling, keeper bubble, block paging, party switch, inventory from the shop, restock after MC_STARTLEV, state in the JSON save. Matches the native `shop` compare. |
@@ -234,24 +237,24 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`), `party.ts:deposit
 | `load_level_texts` | `main.ts:loadLevelTexts`, `enc-file.ts` | PARTIAL | `.ENC` only, no playlist. |
 | `fnv1a_hash`, `map_hash_*`, `translate_map_name`, `sanitize_map` | none | MISSING | |
 | `add/set/get_leaving_place` | `map-state.ts:MapStore.leaving`, `dungeon-view.ts:enterLevel` | DONE | Including the first-open-side direction pick. |
-| `leave_current_map` | `dungeon-view.ts:leaveMap`, `enterLevel` | PARTIAL | Saves the leaving place and the map state and runs `remove_all_mob_spells`; no `regen_all_mobs` or fly cleanup. |
+| `leave_current_map` | `dungeon-view.ts:leaveMap`, `enterLevel` | PARTIAL | Saves the leaving place and the map state, runs `remove_all_mob_spells` and `regen_all_mobs`; no fly cleanup. |
 | `actn_flags` | `map-file.ts:actnFlags` | DONE | |
 | `do_action` | `map-script.ts:doAction` (visibility cases via `actions.ts:applyAction`) | DONE | All 19 action codes, `sound_side_flags`, MC_INCOMING/MC_SUCC_DONE, SD_COPY/SEND_ACTION, SD_APPLY_2ND. The krypta demo still uses `dungeon.ts:runConfiguredAction`. |
 | `delay_action`, `do_delay_actions`, `cancel_action` | `map-script.ts` | DONE | Linked list in C order, flags stored as `flags>>16`, tag-0 guard. |
 | `check_codelock_log`, `recheck_button` | `map-script.ts:checkCodelockLog`, `recheckButton` | DONE | |
 | `calc_animations` | `animation.ts` | PARTIAL | MC_ANIM/ANIM2/OPENDOOR/CLOSEDOOR macros fire with the pre-step `sound_side_flags`, after both channels are stepped (C fires the primary macro before stepping the secondary). |
 | fly family (`create_fly`, `calc_fly`, …) | none | MISSING | |
-| `calc_game`, `real_krok`, `refresh_scene` | `dungeon-view.ts:tickLoop`, `scriptCalcGame`, `scriptStep` | PARTIAL | Animations with macros, delayed actions, mobs, `check_players_place(0)`, all-dead check and battle start, also after each step (E_KROK) and turn, `force_start_dialog`. Frozen while a dialog or shop is open (`norefresh`). No end-game screen. |
-| `check_players_place`, `akce_voda`, `move_lodka` | `map-script.ts` | PARTIAL | Acid, whirlpool, lava, sudden death, water, pits, boat flag, ME_PVODA with MC_SAFEPLACE (`buildPlayerMap`, water-breathing item via `q_item_one`, including its empty-slot match when the game has no such item). Whole party shares one sector; whirlpool plays one turn transition instead of 8 turns; boat background not drawn. |
+| `calc_game`, `real_krok`, `refresh_scene` | `dungeon-view.ts:tickLoop`, `scriptCalcGame`, `scriptStep` | PARTIAL | Animations with macros, delayed actions, mobs, `check_players_place(0)`, `check_end_game` (`wire_end_game` or `mrtva_skupina`) and battle start, also after each step (E_KROK) and turn, `force_start_dialog`. Frozen while a dialog or shop is open (`norefresh`). |
+| `check_players_place`, `akce_voda`, `move_lodka` | `map-script.ts` | PARTIAL | Per member on each sector: acid, whirlpool (8 `turn_zoom` turns with their `calc_game`, `vir_zavora`), lava, sudden death, water, pits, boat flag, ME_PVODA with MC_SAFEPLACE per sector (`buildPlayerMap`, water-breathing item via `q_item_one`). Boat background not drawn. |
 | `a_touch` | `map-script.ts:aTouch` | DONE | Real game; the click rect is still the approximation from `clk_touch`. |
 | `a_pass` | `map-script.ts:aPass` | DONE | SD_SECRET clear, SD_ALARM noise via MAGLOB_ALARM, pass actions. |
-| `step_zoom` | `dungeon-view.ts:scriptStep` | PARTIAL | MC_EXIT/PASS*, `test_can_walk` (texty[220]), cancel_pass, ONSTEP, macro-moved party, stairs, mob blocking, LOADL abort, a_pass, move_lodka, pits, teleports, plates, `check_players_place(1)`, mob dialogs and the pending-dialog cancel. No halucination or MD_PRESUN `actions` check (uses `moverCanStep`). |
-| `shift_zoom`, `turn_zoom` | `turn`, `startArrowAnim` | PARTIAL | Instant, no transition. |
-| `chod_s_postavama`, `build_player_map` | `dungeon-view.ts:chodSPostavama`, `map-script.ts:buildPlayerMap` | PARTIAL | Overload stamina loss and safe-place flag; `build_player_map` is rebuilt on steps, teleports and level start only, and there is no per-member player map. |
-| Groups (`zmen_skupinu`, `sort_groups`, …) | none | MISSING | |
-| Teleports, pits | `map-script.ts:checkPostavyTeleport`, `postavyTeleportGroup/Effect`, `postavyPropadnout` | PARTIAL | Teleports and pits work for the whole party with sounds; no teleport MGIF/spectxtr. |
+| `step_zoom` | `dungeon-view.ts:scriptStep` | PARTIAL | MC_EXIT/PASS*, `test_can_walk` for the current group (texty[220]), cancel_pass, ONSTEP, macro-moved party, stairs, mob blocking, LOADL abort, a_pass, move_lodka, pits (`viewsector=postavy_propadnout`), teleports, plates, `check_players_place(1)`, mob dialogs and the pending-dialog cancel; the battle mover steps alone. No halucination. |
+| `shift_zoom`, `turn_zoom` | `turn`, `soubojeTurn`, `startArrowAnim` | PARTIAL | Walk/turn transitions; `turn_zoom` moves the group direction (`chod_s_postavama`), `souboje_turn` turns the selected member or with Shift the unprogrammed group (`fix_group_direction`). |
+| `chod_s_postavama`, `build_player_map` | `groups.ts:chodSPostavama`, `map-script.ts:buildPlayerMap` | DONE | Moves the current group (or the battle mover) with the view, overload stamina loss on every call like C; the player map is computed from member sectors. |
+| Groups (`zmen_skupinu`, `sort_groups`, `add_to_group`, `group_all`, `mrtva_skupina`, `auto_group`) | `groups.ts`, `dungeon-view.ts` | DONE | Per-member sector, direction, group and map (`inmap`, negative sector on another map like `game_big_circle`); keys 1-6, Ctrl+portrait, G/Insert, the group button; current group saved. |
+| Teleports, pits | `map-script.ts:checkPostavyTeleport`, `postavyTeleportGroup/Effect`, `postavyPropadnout`, `dungeon-view.ts:teleportEffectStart` | DONE | Per member bits; TELEPORT.MGF with TELEP spectxtrs switches the view at frame 6 and freezes the game until it ends, nested effects are ignored (`zavora`), teleport sectors with a visible secondary wall play it. |
 | `sleep_players`, `key_break_sleep`, `clk_sleep` | `survival.ts:startSleep/sleepStep/endSleep`, `dungeon-view.ts:clkSleep/sleepTick/drawSleep` | DONE | Black viewport, texty[71] hour counter held 4 timer ticks per hour, key/click break, ME_MESTO refusal. `autosave()` is skipped: the web port has one manual save slot (phase 7). |
-| `game_keyboard` | `dungeon-view.ts:onKeydown` | PARTIAL | Arrows, I, 1-6 (attack instead of select). Missing WASD/Q/E, strafe, Space, Tab/M, Esc, Enter, F1-F7, G/Ins, flute. |
+| `game_keyboard` | `dungeon-view.ts:onKeydown` | PARTIAL | Arrows, I, 1-6 (`add_to_group` + `zmen_skupinu`), G/Insert, Tab/M, Esc, F1-F4, F6, F7. Missing WASD/Q/E, strafe, Space, Enter, F5, flute. |
 | `start_dialog` | `dungeon-view.ts:startDialog` | DONE | Immediate in battle, else deferred to the next `calc_game`/step. |
 | `sector0`, `do_halucinace`, `hide_ms_at` | none | MISSING | |
 
@@ -279,12 +282,12 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`), `party.ts:deposit
 | `clk_touch` | `onMouseDown` | PARTIAL | Full front-wall rect, no sprite-bbox branch. |
 | `clk_touch_vyk` | none | MISSING | |
 | `pick_item_` regions | `PICK_ITEM_REGION` | PARTIAL | Far ids 2/3 missing. |
-| `start_invetory` | portrait branch | PARTIAL | Empty-hand click attacks instead of opening the inventory. |
+| `start_invetory` | portrait branch | PARTIAL | Group switch, Ctrl `add_to_group`, inventory, same-sector deposit; the encounter demo still attacks. |
 | `konec` | `TOPBAR_BUTTONS.konec`, Escape, `dungeon-view.ts:konec` | DONE | texty[76] confirmation with Ano/Ne. |
 | `clk_saveload` | `saveGame`/`loadGame` | PARTIAL | No save/load screen. |
 | `spell_casting`, portrait branch of `start_invetory` | `TOPBAR_BUTTONS.spell`, F7, `wireFlyCasting` | DONE | No H_MS_WHO cursor. |
 | `go_map`, `go_book`, `clk_sleep`, `game_setup` | `TOPBAR_BUTTONS`, `openAutomap`, `goBook`, `clkSleep`, `gameSetup`; F1, F4, F6, Tab/M | DONE | Rects follow `game_clk_map`; also wired from battle (`clk_souboje`). F5 `do_autosave` waits for save slots. |
-| `clk_group_all`, `clk_mob_alter`, `clk_throw`, `clk_fly_cursor`, `sing_song_clk`, `clk_enter` | none | MISSING | |
+| `clk_group_all`, `clk_mob_alter`, `clk_throw`, `clk_fly_cursor`, `sing_song_clk`, `clk_enter` | `dungeon-view.ts:onMouseDown` | PARTIAL | `clk_group_all` (499,379), `clk_mob_alter` and `clk_throw` exist; the others are missing. |
 | Click-map machinery | if-chain in `onMouseDown` | PARTIAL | No fallthrough, cursors, input lock. |
 
 ### game/specproc.c (699 lines)
@@ -292,9 +295,9 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`), `party.ts:deposit
 |---|---|---|---|
 | `call_map_event` | `map-script.ts:callMapEvent` | PARTIAL | MA_CALLS dispatches procs 1-4. |
 | `call_item_event`, `call_mob_event` | none | MISSING | |
-| `map_teleport`, `map_liana`, `map_test` | `map-script.ts` | PARTIAL | Party teleport and liana death work; teleporting a mob is a `teleportMob` hook (unwired, `magic.ts:spellTeleport` is ready for it); C reads the party direction from past the end of `postavy`, the port uses the view direction. |
+| `map_teleport`, `map_liana`, `map_test` | `map-script.ts`, `dungeon-view.ts:scriptHost.teleportMob` | DONE | Members on the sector teleport and `auto_group` runs; monsters are phase-doored (`spell_teleport(-mob,-1,-1)`); liana kills and moves triggered members to sector 0. C reads the party direction from past the end of `postavy`, the port uses the view direction. |
 | `map_identify`, `item_test` | `identify` hook | MISSING | Needs the message box. |
-| Mob behaviours (`mob_open_door`, `mob_dokola`, `mob_carodej`, `mob_strelec`, `mob_krikloun`, `mob_taktik`, `mob_stoji`, …) | none | MISSING | |
+| Mob behaviours (`mob_open_door`, `mob_open_door_battle`, `mob_dokola`, `mob_carodej`, `mob_strelec`, `mob_krikloun`, `mob_taktik`, `mob_stoji`) | `mob-procs.ts:callMobEvent` | DONE | SMPR_WALK, SMPR_ATTACK and SMPR_KNOCK hooks; `rand()` in `mob_strelec` uses `rnd(0x8000)`. |
 
 ### game/macros.c (916 lines)
 | Original function(s) | Port location | Status | Notes |
@@ -307,11 +310,11 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`), `party.ts:deposit
 | `macro_disp_text` | MA_TEXTL/MA_TEXTG | PARTIAL | Shown in the existing status line (no DESK frame or timeout). |
 | `macro_send_act` | MA_SENDA | DONE | |
 | `macro_load_another_map` | `map-script.ts`, `dungeon-view.ts:enterLevel` | DONE | Any trigger; MAGLOB_LEAVEMAP; refused in battle. |
-| MA_ENDGM | `execMacro` | PARTIAL | Overlay text only. |
+| MA_ENDGM | `execMacro` | PARTIAL | Overlay text only (`konec_hry` belongs to the ending phase). |
 | `macro_sound` | MA_SOUND | PARTIAL | `sound_side_flags` gate; plays the WAV once through the sound bank with distance volume; no loops, offsets, frequency or random stereo. |
 | `macro_fireball` | MA_FIREB, `dungeon-view.ts:scriptFireball` | DONE | Uses ITF_DESTROY=0x1 from globals.h (fly.ts's own throw path uses 0x10). |
 | `macro_drop_item`, `macro_create_item`, `ma_drop_money`, `create_unique_item`, `create_item_money`, `destroy_items` | `map-script.ts` | DONE | Dynamic items are appended to the item list (ITF_DUPLIC/ITF_FREE). |
-| `swap_sectors`, `propadnout`, `hit_player`, `ma_send_experience`, `ma_move_group`, `ma_control_mob`, `cancel_action`, `macro_register_global_event`, `GlobEvent`, `change_flag`/`test_flag` | `map-script.ts` | DONE | MA_MOVEG/teleports move the whole party (no split groups); timer events never fire (no game clock). |
+| `swap_sectors`, `propadnout`, `hit_player`, `ma_send_experience`, `ma_move_group`, `ma_control_mob`, `cancel_action`, `macro_register_global_event`, `GlobEvent`, `change_flag`/`test_flag` | `map-script.ts` | DONE | MA_MOVEG moves the triggered members; TRIG_GROUP/TRIG_SECTOR use groups and member sectors; MA_LOADL runs `group_all` first. |
 | MA_WBOOK | `MapScriptHost.book`, `dungeon-view.ts:addTextToBook` | DONE | No `play_fx_at(FX_BOOK)` sparkle. |
 | MA_DIALG, MA_SSHOP | `dungeon-view.ts:scriptHost.dialog/shop` | DONE | |
 | MA_STORY, MA_PLAYA, MA_MUSIC | `MapScriptHost` optional hooks | MISSING | Story file, video and music phases. |
@@ -337,20 +340,20 @@ Steam achievement hooks: MISSING, no gameplay impact.
 |---|---|---|---|
 | `load_enemies`, A_MAPMOBS, A_MOBS, ENEMY.DAT legacy records | `mob-world.ts:loadEnemies`, `mobs.ts:parseLegacyMobTable` | DONE | Including the duplicate-sector overwrite and random palette. |
 | `register_mob_graphics`, `col_load` | `main.ts:loadMobSprites` | DONE | |
-| `register_mob_sounds`, `mob_sound_event`, `mob_reload`, `init_mobs` | none | MISSING | |
+| `register_mob_sounds`, `mob_sound_event`, `mob_reload`, `init_mobs` | `mob-world.ts:mobSoundEvent`, `mobReload`, `audio/sound-bank.ts:playTrack` | PARTIAL | Walk samples play on a per-monster track, loop with MOB_SAMPLE_LOOP and stop when the monster halts; MOB_RELOAD respawn every 11 spell rounds (not while sleeping). No stereo. |
 | `mob_pocet_vychodu`, `mob_check_next_sector`, `mob_vyber_vychod`, `najdi_cestu` | `mob-ai.ts` | DONE | |
-| `rozhodni_o_smeru`, `mobs_live`, `mob_check`, `mob_step_next`, `otoc_moba`, `calc_mobs`, `return_home`, `stop_mob`, `uhni_mobe`, `miri_middle` | `mob-world.ts` | DONE | Ticks every 125 ms (`gamespeed` 5 × 25 ms). No teleports, no MOB_PICK, no specproc events. |
-| `je_mozne_videt`, `q_vidis_postavu`, `mob_test_na_bitvu`, `q_zacit_souboj`, `check_all_mobs`, `mob_alter` | `mob-world.ts` | PARTIAL | A mob that would start a battle stops next to the party; dialog mobs start their dialog (`MobWorld.startDialog`). |
-| Path storage (`register_mob_path`, `send_mob_to`, `save/load_enemy_paths`), `track_mob` | `mob-world.ts:followPath` (consumer only) | PARTIAL | Nothing creates paths yet. |
+| `rozhodni_o_smeru`, `mobs_live`, `mob_check`, `mob_step_next`, `otoc_moba`, `calc_mobs`, `return_home`, `stop_mob`, `uhni_mobe`, `miri_middle` | `mob-world.ts` | DONE | Ticks every 125 ms (`gamespeed` 5 × 25 ms). Teleports, MOB_PICK/MOB_PICKING, specproc WALK, plate rechecks and the battle walk sound included. |
+| `je_mozne_videt`, `q_vidis_postavu`, `mob_test_na_bitvu`, `q_zacit_souboj`, `check_all_mobs`, `mob_alter` | `mob-world.ts` | PARTIAL | Per member: invisible members are skipped unless MOB_SENSE, surprise checks each member's facing, `att_sect` picks the battle's first member. A mob that would start a battle stops next to the party; dialog mobs start their dialog (`MobWorld.startDialog`). |
+| Path storage (`register_mob_path`, `send_mob_to`, `save/load_enemy_paths`), `track_mob` | `mob-world.ts:followPath`, `map-state.ts` | PARTIAL | Flee paths are registered and the rest of each path is saved with the map state; `send_mob_to` is not ported. |
 | `reakce_na_hluk`, `sirit_zvuk` | none | MISSING | |
 | `akce_moba_zac`, `flee_monster_zac`, `mobs_hit`, `PodporaStitu`, `knock_player_back`, `mob_strelba`, mob casting | `mob-world.ts:mobBattleAction`, `mobsHit` | PARTIAL | MBA_SPELL calls `mob_cast`; casters of track spells stop at range like rogues and `q_zacit_souboj` starts battle for them; a hlubina kill takes the monster with the victim. `PodporaStitu` only matters with EX_SHIELD_BLOCKING (off). |
-| `vyber_potvoru`, `utok_na_sektor`, `knock_mob_back`, `mob_hit`, `mob_check_death`, drops | none in the real game | MISSING | Demo-only stand-ins in `encounter.ts`. |
-| `pick_item_corpse`, `seber_predmet` | none | MISSING | |
+| `vyber_potvoru`, `utok_na_sektor`, `knock_mob_back`, `mob_hit`, `mob_check_death`, drops | `mob-world.ts:chooseTarget/attackSector/mobHit/mobCheckDeath`, `map-script.ts:createRandomScaledItem` | DONE | Money (with the `inv[-1]` spell-word quirk), backpack, the oldest destroyed item and 10% random scaled items through `push_item`; death pauses the battle (`pozdrz_akci`). |
+| `pick_item_corpse`, `seber_predmet` | `mob-world.ts`, `dungeon-view.ts:corpseItem` | DONE | |
 | `get_enemy_face` | `mob-world.ts:enemyFace` | DONE | Default (non-diagonal) walking. |
 | `mob_animuj` | none | MISSING | Battle-only animation driver. |
-| `draw_mob`, `draw_mob_call`, `get_pos`, `mob_select_palette` | `engine/view3d.ts` | DONE | Both `render_scene` passes. Invisibility and `CheckMobStoned` not ported. |
+| `draw_mob`, `draw_mob_call`, `get_pos`, `mob_select_palette` | `engine/view3d.ts` | DONE | Both `render_scene` passes, invisibility (unless true seeing) and `CheckMobStoned` (`mob-world.ts:checkMobStoned` via `onMob`). |
 | `sleep_enemy` | `mob-world.ts:sleepEnemy` | DONE | |
-| `mob_check_teleport`, `regen_all_mobs`, `load_enemy_to_map` | none | MISSING | |
+| `mob_check_teleport`, `regen_all_mobs`, `load_enemy_to_map` | `mob-world.ts` | PARTIAL | Teleport and regen ported; `load_enemy_to_map` (console summon) is not. |
 
 ## Combat
 
@@ -359,19 +362,19 @@ Steam achievement hooks: MISSING, no gameplay impact.
 |---|---|---|---|
 | `vypocet_zasahu`, `mgochrana` | `combat.ts` | DONE | |
 | `q_zacit_souboj`, `zacni_souboj`, `start_battle` | `mob-world.ts:testBattle`, `battle.ts:startBattle` | DONE | Surprise when the party is not facing the monster. |
-| `zacatek_kola`, `pc_gain_action`, `vyber_hrace`, `auto_group` | `battle.ts:startRound` | DONE | One party group. |
+| `zacatek_kola`, `pc_gain_action`, `vyber_hrace`, `auto_group` | `battle.ts:startRound`, `groups.ts` | DONE | Groups by sector (with C's `inmaphash` check on the wrong member), `vyber_hrace` from `att_player`, the view jumps to the selected member. |
 | `zahajit_kolo`, `rozhodni_o_poradi` | `battle.ts:beginRound` | DONE | `autoattack` fixed off (setup screen missing). |
 | Programming (`add_pc_action`, `mask_click`, `zrusit_akce`, `souboje_vybrano`, `souboje_dalsi`, `programming_keyboard`, `souboje_clk_throw`) | `battle.ts`, `dungeon-view.ts:onBattleKeydown` | DONE | `AC_MAGIC` opens the rune bar and queues the spell (`addMagicAction`). |
-| `program_draw`, `souboje_stisknout`, battle `bott_draw_normal` | `dungeon-view.ts:drawBattleBar`, `drawProgram` | DONE | No direction arrows (one group). |
+| `program_draw`, `souboje_stisknout`, battle `bott_draw_normal` | `dungeon-view.ts:drawBattleBar`, `drawProgram` | DONE | Group sort order and facing arrows. |
 | `jadro_souboje`, `hrat_souboj`, `konec_kola` | `battle.ts:battleTick`, `core`, `endRound`, `dungeon-view.ts:battleRoundEnd` | DONE | `neco_v_pohybu` waits as minwait/maxwait counters. Round end ticks the clock, sleep pool, ONROUND, `kouzla_kola` and timer events; the stoned-member compaction is not ported. Spell waits and animations hold the round like `neco_v_pohybu`. |
-| `pouzij_zbran`, `select_weapon`, `vypocti_bonus`, `utok_na_sektor`, `pouzij_svitek` | `battle.ts:useWeapon`, `pouzijSvitek`, `fighters.ts`, `mob-world.ts:attackSector` | PARTIAL | Invisibility breaks, weapon spell procs and scrolls cast; the weapon swing MGIF animation is missing. |
+| `pouzij_zbran`, `select_weapon`, `vypocti_bonus`, `utok_na_sektor`, `pouzij_svitek`, `play_weapon_anim` | `battle.ts:useWeapon/resolveAttack`, `pouzijSvitek`, `fighters.ts`, `mob-world.ts:attackSector` | DONE | `prejdi_na_pohled` with its pause, weapon swing MGIF (mirrored for the left hand) with the hit after hitpos+1 frames, invisibility breaks, weapon spell procs and scrolls cast. |
 | `hod_dykou`, `vystrel_sip`, `trace_path`, `zasah_veci`, `throw_fly` | `fly.ts` | DONE | Magic items `area_cast` on impact, hlubina kills the throwing monster. Arrow template magic not copied from the bow. |
-| Move/flee (`wire_presun_postavy`, `utek_postavy`, `presun_krok`) | `battle.ts`, `dungeon-view.ts` | PARTIAL | Moves the whole party. |
+| Move/flee (`wire_presun_postavy`, `utek_postavy`, `presun_krok`) | `battle.ts`, `dungeon-view.ts` | PARTIAL | The mover steps alone (`chod_s_postavama` in MD_PRESUN), `auto_group` on start. The boat group flee (`group_flee`, `hromadny_utek`) is missing with the boat. |
 | `souboje_prezbrojeni` | inventory during battle | DONE | |
 | Rune and power bar (`display_rune_bar`, `fill_rune`, `runes_mask`, `display_power_bar`, `power`, `power_info`, `ask_who_proc`, `vyber_cil`, `cancel_*`, `select_rune_kbd`, `wire_fly_casting`, `wire_cast_spell`) | `rune-bar.ts`, `dungeon-view.ts` | DONE | The power highlight flash (one frame in C) is not drawn; no H_MS_WHO cursor. |
 | `player_hit`, `player_check_death`, `vymaz_zasahy`, `umirani_postavy`, `manashield_check` | `fighters.ts`, `dungeon-view.ts:syncFighters` | DONE | Manashield for monster, flying item and spell hits; dead demons run `unaffect_demon`. |
 | `send_experience`, `send_weapon_skill`, `check_player_new_level`, `rozdelit_skryte_bonusy` | `mob-world.ts`, `fighters.ts` | DONE | Demons gain nothing; hlubina level 1 kills the attacker. |
-| `check_end_game`, `wire_end_game` | `battle.ts:battleOver`, `drawEnding` | PARTIAL | Shows the end text; no load screen. |
+| `check_end_game`, `wire_end_game`, `end_game_end_phase`, `kbd_end_game` | `groups.ts:checkEndGame`, `dungeon-view.ts:wireEndGame/drawEndGame` | DONE | `konec_kola`, a living group on another map is taken back there, MAGLOB_ONDEADALL, death screen, then the load screen (`wire_save_load(2)`) with the single localStorage slot (named after the saved map) until phase 7; no `effect_show` reveal. |
 | `uprav_podle_kondice`, `pomala_regenerace_postavy` | `mob-world.ts`, `survival.ts` | DONE | AC_STAND now includes `check_map_specials` and `check_jidlo_voda`. |
 
 ## Magic
@@ -389,11 +392,11 @@ Steam achievement hooks: MISSING, no gameplay impact.
 | `spell_end`, `spell_end_global`, `unaffect`, `unaffect_demon`, `remove_all_mob_spells`, `reinit_kouzla_full` | `magic.ts` | DONE | `remove_all_mob_spells` runs on leaving a map. The NULL dereference after a spell ends inside those loops is guarded. |
 | `zmen_vlastnost(_percent)`, `set_flag`, `hod_na_uspech` | `magic.ts` | DONE | SPL_* flags now reach combat. |
 | `spell_hit`, `spell_hit_zivel`, `spell_drain`, `set_kondice_mana`, `spell_mana_steal`, `calc_rand_value`, `spell_create`, `spell_create_weapon`, `spell_throw`, `spell_vzplanuti*` | `magic.ts` | DONE | Unsigned `rnd()` and unsigned zivel scaling emulated; vzplanuti timers in port timer units (25 ms). |
-| `spell_special` (automap, pripojeni, chveni, default effect, true seeing, score, halucinace, teleport, phase door, summon, hlubina, mana battery, vahy, speed, demon, vzplanuti, teleport sector, open teleport) | `magic.ts:spellSpecial` | PARTIAL | One party group: summon/teleport of a single member moves the whole party (phase 6). `calculatePhaseDoor` uses `rand()` with RAND_MAX 0x7fff. |
+| `spell_special` (automap, pripojeni, chveni, default effect, true seeing, score, halucinace, teleport, phase door, summon, hlubina, mana battery, vahy, speed, demon, vzplanuti, teleport sector, open teleport) | `magic.ts:spellSpecial` | DONE | Single-member teleport/summon move that member and fix the groups (`add_to_group`, `zmen_skupinu`); pripojeni ports C's second-loop bug. `calculatePhaseDoor` uses `rand()` with RAND_MAX 0x7fff. |
 | Demon transform family (`zmena_na_demona`, `zmena_z_demona`, `zmena_demona`, `spell_demon`, `unaffect_after_demon`) | `magic.ts` | DONE | Demons are POSTAVY.DAT templates 3-5; the saved character rides in `Character.demonSave`. |
-| `play_anim`, `animace_kouzla`, `spell_anim`, `spell_sound`, `play_big_mgif_animation` | `video/mgif-play.ts`, `dungeon-view.ts:startSpellAnim` | PARTIAL | LZW/delta/copy decoding and keying match C; `anim_mirror` is always 0 (weapon swings not ported). Teleport effect plays TELEPORT.MGF but moves the party at frame 0 instead of frame 6. |
+| `play_anim`, `animace_kouzla`, `spell_anim`, `spell_sound`, `play_big_mgif_animation` | `video/mgif-play.ts`, `dungeon-view.ts:startSpellAnim` | DONE | LZW/delta/copy decoding and keying match C; `anim_mirror` for weapon swings. |
 | `save_spells`, `load_spells` | `magic.ts`, `save.ts`, `dungeon-view.ts:saveGame/loadGame` | DONE | JSON in the localStorage save; loaded spells fill slots 0..n-1 like C. |
-| Consumers: true seeing walls, `show_lives` numbers, `set_blind` | none | MISSING | Flags are set; renderer support missing. |
+| Consumers: true seeing walls, `show_lives` numbers, `set_blind` | `engine/view3d.ts` | PARTIAL | `show_lives` and true seeing for invisible monsters are drawn; ghost walls and `set_blind` are missing. |
 
 ## Dialogs and secondary screens
 
@@ -405,7 +408,7 @@ Steam achievement hooks: MISSING, no gameplay impact.
 | Dialog window, text, choices (`show_desc`, `redraw_text`, `draw_all`, `case_click`, `key_check`, `dialog_cont`, `create_back_pic`) | `dialog-screen.ts`, `dungeon-view.ts:drawDialog`, `onDialog*` | DONE | Matches the native `dialog` compare. Esc quits, F1 setup, F3 load, top-bar buttons. |
 | `dialog_anim`, `run_anim` | `dungeon-view.ts:dialogTick` | PARTIAL | Plays the MGIF at 17,34 with speed/repeat; untested because no dialog in the data uses op 161. |
 | `join_character`, `drop_character`, `dlg_ask_who` | `dungeon-view.ts:dialogHost`, `onDialogMouseDown` | DONE | No H_MS_WHO cursor. |
-| Helper actions (`pract`, `pract_to`, `test_vls`, `nahodne`, `pc_xicht`, `spat`, `dark_screen`, `najist_postavy`, `cast_spell`, `teleport_group`, `dlg_start_battle`, item checks) | `dialogs.ts`, `dungeon-view.ts:dialogHost` | DONE | `dark_screen` keeps the original quirk (lives/mana/stamina only change when they overflow). `isall` is always true until split groups exist. `lecho` and the FX_BOOK sparkle are not drawn. |
+| Helper actions (`pract`, `pract_to`, `test_vls`, `nahodne`, `pc_xicht`, `spat`, `dark_screen`, `najist_postavy`, `cast_spell`, `teleport_group`, `dlg_start_battle`, item checks) | `dialogs.ts`, `dungeon-view.ts:dialogHost` | DONE | `dark_screen` keeps the original quirk (lives/mana/stamina only change when they overflow). `isall`, `teleport_group`, `nahodne`, `najist_postavy` and `can_select_player` use member sectors; joins enter the current group. `lecho` and the FX_BOOK sparkle are not drawn. |
 | `save_dialog_info`, `load_dialog_info` | `dialogs.ts`, `save.ts` | DONE | Visited/first bits in the JSON save; the flag map is saved with the global flags. |
 
 `dlglib.c` (standalone test harness) and `wizard.c` are not in the CMake build: N/A.
@@ -453,7 +456,7 @@ Steam achievement hooks: MISSING, no gameplay impact.
 | Original function(s) | Port location | Status | Notes |
 |---|---|---|---|
 | `new_setup`, `show_setup_desktop`, `checkbox_animator`, `exit_setup`, `setup_keyboard`, `unwire_setup` | `setup-screen.ts`, `dungeon-view.ts:gameSetup/exitSetup/onSetup*` | DONE | Matches the native window. Settings persist in localStorage (no ini, not yet in the save). |
-| `do_setup_change`, `change_zoom`, `change_turn` | `setup-screen.ts:changeSlider/clickCheckbox`, `applySettings` | PARTIAL | Effect and master volume scale the sound bank, speed slider scales the game timer, walk/turn speed drive the transitions (0 = no animation), fast battles and autoattack reach the battle. Music, bass, treble, channel swap and the CRT filter are stored only (no music or filters in the web port); show names and portrait sort are stored only (no name rendering, no groups). |
+| `do_setup_change`, `change_zoom`, `change_turn` | `setup-screen.ts:changeSlider/clickCheckbox`, `applySettings` | PARTIAL | Effect and master volume scale the sound bank, speed slider scales the game timer, walk/turn speed drive the transitions (0 = no animation), fast battles, autoattack, show names (other groups' names) and portrait sort (`sort_groups`) are used. Music, bass, treble, channel swap and the CRT filter are stored only. |
 | `GamePause`, `GameResume` | none | N/A | Unreachable in the original (the key is commented out). |
 
 ### game/console.c (814 lines)
@@ -466,7 +469,7 @@ Debug console and commands: MISSING, low priority.
 |---|---|---|---|
 | `save_game`, `load_game` | `save.ts`, `dungeon-view.ts:saveGame/loadGame`, `main.ts:loadSavedGame` | PARTIAL | One localStorage JSON slot with map file, position, party, global flags and the map store. In-game and main-menu load enter the saved map. |
 | `save_basic_info`, `load_basic_info` | `savegame.ts` | UNWIRED | Only the 76-byte S_SAVE header. |
-| `save_map_state`, `load_map_state_ex`, `load_org_map`, item/daction savers | `map-state.ts` | PARTIAL | Diff against the freshly parsed map, live mobs, flag_map, dactions, macro states, codelocks, items, automap; kept in memory and in the save. No niches, flies, enemy paths or disclosed bits (map notes are kept); `reset_mobiles` not ported. |
+| `save_map_state`, `load_map_state_ex`, `load_org_map`, item/daction savers | `map-state.ts` | PARTIAL | Diff against the freshly parsed map, live mobs (without MOB_F2_DONT_SAVE), enemy paths, flag_map, dactions, macro states, codelocks, items, automap; kept in memory and in the save. No niches, flies or disclosed bits (map notes are kept); `reset_mobiles` not ported. |
 | Global events, shops, book savers | `save.ts:restoreGlobals` | PARTIAL | Global events, game time, sleep pool, gold, runes, the book, `enable_glmap`, dialog paragraphs and shop state are in the JSON save. |
 | Temp-storage archive (`pack_all_status`, …) | none | MISSING | |
 | Slot list, save/load UI, naming, story preview, story file | none | MISSING | |
