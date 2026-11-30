@@ -208,6 +208,10 @@ function loadCharacterCreationAssets(archive: DDLArchive): CharacterCreationAsse
   if (faces.size > 0) assets.faces = faces;
   const fonts = loadChargenFonts(archive);
   if (fonts) assets.fonts = fonts;
+  const bold = archive.extract('SADA16.FON');
+  if (bold) assets.bold = parseBitmapFont(bold);
+  const wintxtr = loadIndexedImage(archive, 'WINTXTR.PCX');
+  if (wintxtr) assets.wintxtr = wintxtr;
 
   const bodySprites = new Map<number, ImageData>();
   for (let i = 0; i < 8; i++) {
@@ -1004,6 +1008,7 @@ async function boot(): Promise<void> {
   soundDevice.musicLoader = musicLoader;
   sys.musicExists = (name) => !musicLoader.missing.has(name.toUpperCase());
   const menuTexts = await loadSystemTexts();
+  chargenAssets.texts = menuTexts;
   const enterMenuMusic = (): void => {
     sys.killAllSounds();
     sys.createPlaylist(menuTexts.get(1) ?? null);

@@ -9,9 +9,9 @@ import {
   createEmptyRoster,
   firstEmptySlot,
   isPartyReady,
+  MAX_PARTY_SIZE,
   spendBonusPoint,
   finishGenerator,
-  validateCharacterName,
   withMember,
   type Character,
   type PartyRoster,
@@ -21,7 +21,10 @@ import { canvasRectToClientRect, clientToCanvasPoint } from '../platform/canvas-
 import { faceThumbnail as sharedFaceThumbnail, imageDataToCanvas } from './portraits';
 import { hotspotAt, type HotspotMask } from '../gui/hotspot-mask';
 import { drawAlignedText, drawBitmapText, fontColors, rgb555, textWidth, transBar, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
-import { drawPartyBar, type PartyBarMember } from './party-bar';
+import { drawPartyBar, PARTY_SLOT, type PartyBarMember } from './party-bar';
+import { drawMessageBox, messageButtonAt, messageKey, openMessageWin, type MessageBox } from '../gui/message-box';
+import type { IndexedImage } from '../gui/primitives';
+import { effectShow } from '../gui/effect-show';
 import { drawStatsSheet, plusButtonRects } from './chargen-sheet';
 
 // chargen.c displays its 8 portraits in this file-index order (poradi[]) —
@@ -83,6 +86,8 @@ const ROSTER_NAME_STRIP_GAP = 2;
 // from the reference screenshots since it always reads full).
 const ROSTER_BAR = { x: 113, y: 389, width: 4, height: 75 };
 
+const CHARMIN = 3;
+const CHARMAX = 3;
 const DEFAULT_ANGLE = 315;
 const DEFAULT_RADIUS = 0;
 
@@ -111,6 +116,9 @@ export interface CharacterCreationAssets {
   buttonPanel?: ImageData;
   buttonPanelDisabled?: ImageData;
   fonts?: ChargenFonts;
+  texts?: ReadonlyMap<number, string>;
+  bold?: BitmapFont;
+  wintxtr?: IndexedImage;
 }
 
 export interface ChargenFonts {
@@ -171,6 +179,15 @@ function faceThumbnail(assets: CharacterCreationAssets, portraitIndex: number): 
   return sharedFaceThumbnail(assets.deskPanel, portraitIndex);
 }
 
+export function redrawSvitekDisables(roster: PartyRoster, bonus: number, delMode: boolean, current: number): number {
+  if (bonus !== 0) return current;
+  let mode = 7;
+  if (roster[CHARMIN - 1]) mode &= ~2;
+  if (!roster[CHARMAX - 1]) mode &= ~1;
+  if (!delMode) mode &= ~4;
+  return mode;
+}
+
 export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: CharacterCreationAssets = {}): CharacterCreationHandle {
   const canvas = ctx.canvas;
   const root = canvas.parentElement;
@@ -179,11 +196,22 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
   let roster: PartyRoster = createEmptyRoster();
   let mode: 'select' | 'review' = 'select';
   let selectedPortrait: number | null = null;
-  let pendingCharacter: Character | null = null;
   let angleDeg = DEFAULT_ANGLE;
   let radius = DEFAULT_RADIUS;
   let dragging = false;
   let statusText = '';
+  let curEdited = 0;
+  let bDisables = 0x7;
+  let delMode = false;
+  let wasEnter = false;
+  let saveValues = Array.from({ length: MAX_PARTY_SIZE }, () => ({ angle: 0, radius: 0 }));
+  let box: { box: MessageBox; done: (yes: boolean) => void } | null = null;
+  let disposed = false;
+  const texty = (n: number, fallback = ''): string => assets.texts?.get(n) ?? fallback;
+
+  function edited(): Character | null {
+    return mode === 'review' ? (roster[curEdited] ?? null) : null;
+  }
 
   let resolveResult!: (value: Character[] | null) => void;
   const result = new Promise<Character[] | null>((resolve) => {
@@ -192,7 +220,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
 
   const nameInput = document.createElement('input');
   nameInput.type = 'text';
-  nameInput.maxLength = 20;
+  nameInput.maxLength = 14;
   nameInput.style.position = 'absolute';
   nameInput.style.font = '11px monospace';
   nameInput.style.padding = '0 2px';
@@ -585,7 +613,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     ctx.fillStyle = '#eee';
     ctx.font = '11px monospace';
     ctx.textBaseline = 'top';
-    ctx.fillText(String(pendingCharacter?.level ?? 1), boxX + 3, boxY + ROSTER_PORTRAIT_HEIGHT - 11);
+    ctx.fillText(String(edited()?.level ?? 1), boxX + 3, boxY + ROSTER_PORTRAIT_HEIGHT - 11);
 
     // Name strip: a separate bordered sub-panel below the portrait, not
     // overlaid on it.
@@ -618,13 +646,15 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
       ctx.strokeRect(ARCH.x, ARCH.y, ARCH.width, ARCH.height);
     }
 
-    const bodySprite = selectedPortrait !== null ? assets.bodySprites?.get(selectedPortrait) : undefined;
+    const shown = mode === 'review' ? (edited()?.portraitIndex ?? null) : selectedPortrait;
+    const bodySprite = shown !== null ? assets.bodySprites?.get(shown) : undefined;
     if (bodySprite) {
       ctx.drawImage(imageDataToCanvas(bodySprite), 70, 328 - bodySprite.height);
     }
 
+    const sheet = edited();
     if (mode === 'select') drawSelectPage();
-    else if (pendingCharacter) drawReviewPage(pendingCharacter);
+    else if (sheet) drawReviewPage(sheet);
 
     drawTopbar();
 
@@ -653,25 +683,32 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     // needed to click it. (One reference screenshot happens to show it gray
     // in review mode, but that shouldn't take priority over the flow
     // actually being usable in this port's interaction model.)
-    const canAccept = mode === 'select' ? selectedPortrait !== null && validateCharacterName(nameInput.value) : true;
-    const canStart = mode === 'select' && isPartyReady(roster);
+    const canAccept = !(bDisables & 1);
+    const canStart = !(bDisables & 2);
     // Same affordance issue as Přijmout above: eraseCurrent() only ever
     // does anything in review mode (discards the current roll, back to
     // select), so it must read as clickable there too.
-    const canErase = mode === 'review';
+    const canErase = !(bDisables & 4);
     drawButtons([canAccept, canStart, canErase, true]);
+    if (box && assets.bold) drawMessageBox(ctx, box.box, { font: assets.bold, ...(assets.wintxtr ? { texture: assets.wintxtr } : {}) });
 
     // The reference keeps the typed name visible in the topbar on the
     // review/stat-sheet page too (e.g. "Sir Rogen_") — it's never hidden.
     positionNameInput();
   }
 
+  function barSlots(): number[] {
+    const slots: number[] = [];
+    for (let i = 0; i < roster.length; i++) if (roster[i] || (mode === 'select' && i === curEdited)) slots.push(i);
+    return slots;
+  }
+
   function partyBarMembers(): PartyBarMember[] {
-    const members: PartyBarMember[] = roster
-      .filter((m): m is Character => m !== null)
-      .map((m) => ({ name: m.name, portraitIndex: m.portraitIndex, group: 1, fill: CHARGEN_BAR_FILL }));
-    if (firstEmptySlot(roster) !== -1) members.push({ name: nameInput.value, portraitIndex: selectedPortrait ?? -1, group: 1, fill: CHARGEN_BAR_FILL });
-    return members;
+    return barSlots().map((i) => {
+      const m = roster[i];
+      if (m && !(mode === 'select' && i === curEdited)) return { name: m.name, portraitIndex: m.portraitIndex, group: 1, fill: CHARGEN_BAR_FILL };
+      return { name: nameInput.value, portraitIndex: selectedPortrait ?? -1, group: 1, fill: CHARGEN_BAR_FILL };
+    });
   }
 
   function drawButtons(enabled: readonly boolean[]): void {
@@ -699,77 +736,82 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     if (portrait === undefined) return;
     if (usedPortraitSet().has(portrait) && portrait !== selectedPortrait) return;
     selectedPortrait = portrait;
+    bDisables = 0x6;
+    if (!wasEnter) nameInput.value = texty(160 + slot);
     statusText = '';
     nameInput.focus();
     draw();
   }
 
-  function rollPendingCharacter(): void {
-    if (selectedPortrait === null) {
-      statusText = 'Nejdřív vyber portrét.';
-      draw();
-      return;
-    }
-    if (!validateCharacterName(nameInput.value)) {
-      statusText = TEXT_NAME_REQUIRED;
-      draw();
-      return;
-    }
-    if (firstEmptySlot(roster) === -1) {
-      statusText = 'Družina je plná.';
-      draw();
-      return;
-    }
-    pendingCharacter = createCharacter(nameInput.value.trim(), selectedPortrait, currentRanges());
-    mode = 'review';
-    statusText = '';
+  function enterPage1(): void {
+    mode = 'select';
+    angleDeg = saveValues[curEdited]!.angle;
+    radius = saveValues[curEdited]!.radius;
+    selectedPortrait = null;
+    nameInput.value = '';
+    bDisables = 0x7;
+    wasEnter = false;
     draw();
+  }
+
+  function svitekDisables(): void {
+    const m = edited();
+    if (m) bDisables = redrawSvitekDisables(roster, m.bonusPoints, delMode, bDisables);
+  }
+
+  function redrawSvitek(): void {
+    svitekDisables();
+    draw();
+  }
+
+  function rollPendingCharacter(): void {
+    if (selectedPortrait === null) return;
+    saveValues[curEdited] = { angle: angleDeg, radius };
+    statusText = '';
+    roster = withMember(roster, curEdited, createCharacter(nameInput.value, selectedPortrait, currentRanges()));
+    mode = 'review';
+    bDisables = 0x7;
+    redrawSvitek();
+  }
+
+  function validateEdited(): boolean {
+    const m = roster[curEdited];
+    statusText = m && m.name !== '' ? '' : texty(111, TEXT_NAME_REQUIRED);
+    return statusText === '';
   }
 
   function acceptPendingCharacter(): void {
-    if (!pendingCharacter) return;
-    const slot = firstEmptySlot(roster);
-    if (slot === -1) {
-      statusText = 'Družina je plná.';
-      draw();
+    delMode = false;
+    if (!validateEdited()) {
+      redrawSvitek();
       return;
     }
-    roster = withMember(roster, slot, { ...pendingCharacter, name: nameInput.value.trim() || pendingCharacter.name });
-    pendingCharacter = null;
-    selectedPortrait = null;
-    angleDeg = DEFAULT_ANGLE;
-    radius = DEFAULT_RADIUS;
-    nameInput.value = '';
-    mode = 'select';
-    statusText = '';
-    draw();
+    curEdited = firstEmptySlot(roster);
+    enterPage1();
   }
 
   function eraseCurrent(): void {
-    if (mode !== 'review') return;
-    pendingCharacter = null;
-    selectedPortrait = null;
-    mode = 'select';
-    draw();
+    delMode = true;
+    bDisables |= 0x4;
+    redrawSvitek();
   }
 
   function resetAll(): void {
-    if (!window.confirm(TEXT_RESET_ALL)) return;
-    roster = createEmptyRoster();
-    pendingCharacter = null;
-    selectedPortrait = null;
-    angleDeg = DEFAULT_ANGLE;
-    radius = DEFAULT_RADIUS;
-    mode = 'select';
-    nameInput.value = '';
-    statusText = '';
-    draw();
+    confirm(texty(116, TEXT_RESET_ALL), (yes) => {
+      if (!yes) return;
+      roster = createEmptyRoster();
+      saveValues = Array.from({ length: MAX_PARTY_SIZE }, () => ({ angle: 0, radius: 0 }));
+      curEdited = 0;
+      delMode = false;
+      statusText = '';
+      enterPage1();
+    });
   }
 
   function startGame(): void {
-    if (!isPartyReady(roster)) {
-      statusText = 'Nejdřív přidej aspoň jednu postavu.';
-      draw();
+    delMode = false;
+    if (!validateEdited() || !isPartyReady(roster)) {
+      redrawSvitek();
       return;
     }
     const members = finishGenerator(roster.filter((m): m is Character => m !== null));
@@ -778,20 +820,78 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
   }
 
   function cancel(): void {
-    if (!window.confirm(TEXT_BACK_TO_MENU)) return;
-    dispose();
-    resolveResult(null);
+    if (delMode) {
+      delMode = false;
+      bDisables &= ~0x4;
+      redrawSvitek();
+      return;
+    }
+    confirm(texty(113, TEXT_BACK_TO_MENU), (yes) => {
+      if (!yes) return;
+      dispose();
+      resolveResult(null);
+    });
+  }
+
+  function confirm(text: string, done: (yes: boolean) => void): void {
+    if (!assets.bold) {
+      done(window.confirm(text));
+      return;
+    }
+    box = { box: openMessageWin(assets.bold, [text, texty(114, 'Ano'), texty(115, 'Ne')], texty(118, 'AN'), 0, 1), done };
+    draw();
+  }
+
+  function closeBox(id: number): void {
+    const b = box;
+    if (!b) return;
+    box = null;
+    draw();
+    b.done(id === 0);
+  }
+
+  function viewAnother(x: number): void {
+    if (!assets.okno || !(~bDisables & 0x3)) return;
+    const slot = barSlots()[Math.floor((x - PARTY_SLOT.firstX) / assets.okno.width)];
+    const member = slot === undefined ? null : roster[slot];
+    if (slot === undefined || !member) return;
+    curEdited = slot;
+    nameInput.value = member.name;
+    draw();
+    if (!delMode) return;
+    confirm(texty(117, 'Opravdu si přeješ vymazat vybranou postavu?'), (yes) => {
+      if (!yes) return;
+      delMode = false;
+      roster = withMember(roster, slot, null);
+      statusText = '';
+      curEdited = firstEmptySlot(roster);
+      enterPage1();
+    });
   }
 
   function onMouseDown(e: MouseEvent): void {
     const { x, y } = clientToCanvasPoint(canvas, e.clientX, e.clientY);
+    if (box) {
+      if (e.button === 2) closeBox(box.box.canc);
+      else if (e.button === 0) {
+        box.box.pressed = messageButtonAt(box.box, x, y);
+        draw();
+      }
+      return;
+    }
+    if (e.button === 2) {
+      cancel();
+      return;
+    }
+    if (e.button !== 0) return;
 
-    if (mode === 'review' && pendingCharacter) {
-      const rects = bonusButtonRects(pendingCharacter);
+    const sheet = edited();
+    if (sheet) {
+      const rects = bonusButtonRects(sheet);
       for (const [stat, rect] of Object.entries(rects) as [PrimaryStat, { x: number; y: number; width: number; height: number }][]) {
         if (rectContains(rect, x, y)) {
-          pendingCharacter = spendBonusPoint(pendingCharacter, stat);
-          draw();
+          roster = withMember(roster, curEdited, spendBonusPoint(sheet, stat));
+          redrawSvitek();
           return;
         }
       }
@@ -809,9 +909,13 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
         if (withinCol <= FACE_GRID.hitWidth) selectPortraitAtSlot(slot);
         return;
       }
+    } else if (y >= PARTY_SLOT.y && x >= PARTY_SLOT.firstX && x <= 497) {
+      viewAnother(x);
+      return;
     }
 
     const button = hitTestChargenButtons(assets.hotspotMask, x, y);
+    if (button === null || bDisables & (1 << CHARGENM_BUTTON_ORDER.indexOf(button))) return;
     if (button === 'accept') {
       if (mode === 'select') rollPendingCharacter();
       else acceptPendingCharacter();
@@ -838,12 +942,36 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     updateWheelFromPoint(x, y);
   }
 
-  function onMouseUp(): void {
+  function onMouseUp(e: MouseEvent): void {
     dragging = false;
+    if (!box || e.button !== 0) return;
+    const { x, y } = clientToCanvasPoint(canvas, e.clientX, e.clientY);
+    const id = messageButtonAt(box.box, x, y);
+    if (id !== null && id === box.box.pressed) closeBox(id);
+    else {
+      box.box.pressed = null;
+      draw();
+    }
   }
 
   function onKeydown(e: KeyboardEvent): void {
+    if (box) {
+      const id = messageKey(box.box, e.key);
+      if (id !== null) {
+        e.preventDefault();
+        closeBox(id);
+      }
+      return;
+    }
     if (e.code === 'Escape') cancel();
+    else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && mode === 'select') {
+      wasEnter = true;
+      draw();
+    }
+  }
+
+  function onContextMenu(e: MouseEvent): void {
+    e.preventDefault();
   }
 
   function onWindowResize(): void {
@@ -851,6 +979,8 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
   }
 
   function dispose(): void {
+    disposed = true;
+    canvas.removeEventListener('contextmenu', onContextMenu);
     canvas.removeEventListener('mousedown', onMouseDown);
     window.removeEventListener('mousemove', onMouseMove);
     window.removeEventListener('mouseup', onMouseUp);
@@ -859,14 +989,25 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     nameInput.remove();
   }
 
+  canvas.addEventListener('contextmenu', onContextMenu);
   canvas.addEventListener('mousedown', onMouseDown);
   window.addEventListener('mousemove', onMouseMove);
   window.addEventListener('mouseup', onMouseUp);
   window.addEventListener('keydown', onKeydown);
   window.addEventListener('resize', onWindowResize);
-  nameInput.addEventListener('input', () => draw());
+  nameInput.addEventListener('input', () => {
+    const m = edited();
+    if (m) roster = withMember(roster, curEdited, { ...m, name: nameInput.value });
+    draw();
+  });
   nameInput.addEventListener('keyup', () => draw());
+  const before = ctx.getImageData(0, 0, canvas.width, canvas.height);
   draw();
+  const first = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  ctx.putImageData(before, 0, 0);
+  void effectShow(ctx, first).then(() => {
+    if (!disposed) draw();
+  });
 
   return { result, dispose };
 }
