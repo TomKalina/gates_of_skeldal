@@ -3,6 +3,9 @@ import { automappedOf } from '../engine/view3d';
 import type { DelayedAction, MapScript } from './map-script';
 import { MOB_START, type Mob } from './mobs';
 import { MOB_IN_BATTLE, MOB_LIVE, MOB_MOBILE, type MobWorld } from './mob-world';
+import type { Fly } from './fly';
+
+const MC_DISCLOSED = 0x40;
 
 export interface SavedDelayedAction {
   action: number;
@@ -26,6 +29,9 @@ export interface SavedMapState {
   codelocks: number[];
   items: [number, number[]][];
   notes?: { x: number; y: number; depth: number; text: string }[];
+  disclosed?: number[];
+  flies?: Fly[];
+  niches?: number[][];
 }
 
 export interface MapStore {
@@ -69,6 +75,10 @@ export function saveMapState(store: MapStore, fileName: string, script: MapScrip
   automapped.forEach((v, i) => {
     if (v) automap.push(i);
   });
+  const disclosed: number[] = [];
+  map.sectors.forEach((sector, i) => {
+    if (automapped[i] || (sector.mapFlags ?? 0) & MC_DISCLOSED) disclosed.push(i);
+  });
   const sides: [number, MapSide][] = [];
   map.sides.forEach((side, i) => {
     if (!sameJson(side, pristine.sides[i])) sides.push([i, structuredClone(side)]);
@@ -89,6 +99,9 @@ export function saveMapState(store: MapStore, fileName: string, script: MapScrip
     states: [...script.states],
     codelocks: [...script.globals.codelocks],
     items: [...map.placedItems].map(([k, v]) => [k, [...v]]),
+    disclosed,
+    flies: (mobs?.flies ?? []).map((f) => structuredClone(f)),
+    niches: (map.niches ?? []).map((n) => [...n.items]),
   });
 }
 
@@ -97,6 +110,10 @@ export function loadMapState(store: MapStore, fileName: string, map: DungeonMap)
   if (!saved || saved.mapsize !== map.sectors.length) return null;
   const automapped = automappedOf(map);
   for (const i of saved.automap) if (i < automapped.length) automapped[i] = 1;
+  for (const i of saved.disclosed ?? []) {
+    const sector = map.sectors[i];
+    if (sector) sector.mapFlags = (sector.mapFlags ?? 0) | MC_DISCLOSED;
+  }
   for (const [i, side] of saved.sides) {
     const target = map.sides[i];
     if (target) Object.assign(target, side);
@@ -111,6 +128,7 @@ export function loadMapState(store: MapStore, fileName: string, map: DungeonMap)
   });
   map.placedItems.clear();
   for (const [k, v] of saved.items) map.placedItems.set(k, [...v]);
+  if (saved.niches && map.niches && saved.niches.length <= map.niches.length) saved.niches.forEach((items, i) => (map.niches![i]!.items = [...items]));
   return saved;
 }
 
@@ -121,6 +139,7 @@ export function applyScriptState(saved: SavedMapState, script: MapScript): void 
 }
 
 export function applyMobState(saved: SavedMapState, mw: MobWorld): void {
+  mw.flies = (saved.flies ?? []).map((f) => structuredClone(f));
   if (!saved.mobs) return;
   for (const m of mw.mobs) m.vlajky &= ~MOB_LIVE;
   for (const [i, m] of saved.mobs) {

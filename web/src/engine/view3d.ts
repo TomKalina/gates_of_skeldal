@@ -52,6 +52,7 @@ export interface View3dTextures {
   archLeft: ReadonlyMap<number, ShadedTexture>;
   archRight: ReadonlyMap<number, ShadedTexture>;
   item: ReadonlyMap<number, ShadedTexture>;
+  itemShiftup?: (item: number) => number | undefined;
   floor: ReadonlyMap<number, HiColorTexture>;
   ceil: ReadonlyMap<number, HiColorTexture>;
   mobs?: ReadonlyMap<string, MobSprites>;
@@ -842,6 +843,65 @@ export function drawItem(frame: Frame, celx: number, cely: number, posx: number,
   if (clipr > 0) enemyDraw(frame, texture, x, pos.y, paletteBase(cely, dark), pos.scale, pos.y, clipl, clipr);
 }
 
+const ITEM2_INDEX_TAB: readonly (readonly [number, number])[] = [
+  [0, 0],
+  [0, 1],
+  [1, 0],
+  [-1, 0],
+  [1, 2],
+  [-1, 1],
+  [-2, 1],
+  [2, 1],
+];
+
+export function nicheTouchOffset(): { x: number; y: number } {
+  return { x: MIDDLE_X - gx(0, 1, 1), y: MIDDLE_Y + gy(0, 1, 1) };
+}
+
+export function calcItemShiftup(texture: ShadedTexture): number {
+  const { width: xs, height: ys, pixels } = texture;
+  let c = xs * ys - 1;
+  let t = 0;
+  let y = 0;
+  while (y < ys && t < 254) {
+    for (let x = 0; x < xs; x++, c--) if (pixels[c] !== 0) return t;
+    y++;
+    t++;
+  }
+  return t;
+}
+
+export function drawItem2(frame: Frame, celx: number, cely: number, xpos: number, ypos: number, texture: ShadedTexture | undefined, index: number, dark: boolean): void {
+  if (!texture) return;
+  celx--;
+  const asc = celx < 0;
+  let abc = Math.abs(celx);
+  if (asc) abc--;
+  let x = gx(abc, 0, cely + 1);
+  let y = gy(abc, 0, cely + 1);
+  const x3d = xTable[cely]!;
+  const xs = gx(0, 0, cely + 1) < MIDDLE_X ? x3d.pointTotal : MIDDLE_X;
+  const ys = yTable[cely + 1]!.vertSize;
+  const [ix, iy] = ITEM2_INDEX_TAB[7 - index] ?? [0, 0];
+  xpos += ix;
+  ypos += iy;
+  xpos -= texture.width >> 1;
+  xpos = idiv(xs * xpos, 500);
+  ypos = idiv(ys * ypos, 320);
+  if (asc) x = -x;
+  x += MIDDLE_X;
+  y += MIDDLE_Y;
+  x += xpos;
+  y -= ypos;
+  let clipl = 0;
+  if (x < 0) {
+    clipl = -x;
+    x = 0;
+  }
+  const clipr = VIEW_WIDTH - x;
+  if (clipr > 0) enemyDraw(frame, texture, x, y, paletteBase(cely, dark), ys, y, clipl, clipr);
+}
+
 export function drawPlacedTexture(frame: Frame, texture: ShadedTexture | undefined, celx: number, cely: number, posx: number, posy: number, posz: number, turn: boolean, dark: boolean): void {
   if (!texture) return;
   const pos = mapPos(celx, cely, posx, posy, posz);
@@ -1002,6 +1062,7 @@ export function renderScene(frame: Frame, { map, textures, sector, direction, an
           if (cely !== 0) showCel2(frame, celx, cely - 1, texture, 0, 0, 1, dark);
         } else showCel2(frame, celx, cely, texture, ((q.xsec ?? 0) & 0xff) << 1, ((q.ysec ?? 0) & 0xff) << 1, 0, dark);
       }
+      if (q.oblouk & 0x10) drawVyklenek(celx, cely, s, dirs[1], dark);
     }
     if (celx <= 0) {
       q = side(s, dirs[0]);
@@ -1055,6 +1116,18 @@ export function renderScene(frame: Frame, { map, textures, sector, direction, an
       if (q.flags & SD_SPEC) showCel2(frame, celx, cely - 1, texture, 0, 0, 2, dark);
       else showCel2(frame, celx, cely - 1, texture, (((q.xsec ?? 0) & 0xff) << 1) + idiv(celx * (gx(0, 0, cely) - gx(0, 0, cely - 1)), 2), ((q.ysec ?? 0) & 0xff) << 1, 0, dark);
     }
+  }
+
+  function drawVyklenek(celx: number, cely: number, s: number, dir: number, dark: boolean): void {
+    const v = map.niches?.find((n) => n.sector === s && n.dir === dir);
+    if (!v) return;
+    v.items.forEach((j, i) => {
+      const texture = textures.item.get(j);
+      if (!texture) return;
+      const sh = textures.itemShiftup?.(j);
+      const shiftup = sh === undefined || sh === 0xff ? calcItemShiftup(texture) : sh;
+      drawItem2(frame, celx, cely, v.xpos, v.ypos - shiftup, texture, i, dark);
+    });
   }
 
   function drawPlacedItems(celx: number, cely: number, s: number, dark: boolean): void {

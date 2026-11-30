@@ -27,6 +27,7 @@ const BLOCK_MAP_MACR = 0x800d;
 const BLOCK_MAP_END = 0x8000;
 const BLOCK_MAP_MOBS = 0x800f;
 const BLOCK_MOBS = 0x8011;
+const BLOCK_MAP_VYK = 0x8010;
 
 // game/macros.c's tma_gen bitfield: `action:6, cancel:1, once:1` packed into
 // byte 0, `flags:16` (the MC_* trigger mask this instruction responds to)
@@ -257,6 +258,32 @@ export interface MapSector {
   shaded: boolean;
 }
 
+export interface MapNiche {
+  sector: number;
+  dir: number;
+  xpos: number;
+  ypos: number;
+  xs: number;
+  ys: number;
+  items: number[];
+}
+
+export const TVYKLENEK_SIZE = 32;
+
+export function parseNiches(view: DataView): MapNiche[] {
+  const out: MapNiche[] = [];
+  for (let o = 0; o + TVYKLENEK_SIZE <= view.byteLength; o += TVYKLENEK_SIZE) {
+    const items: number[] = [];
+    for (let i = 0; i < 9; i++) {
+      const it = view.getInt16(o + 12 + i * 2, true);
+      if (!it) break;
+      items.push(it);
+    }
+    out.push({ sector: view.getInt16(o, true), dir: view.getInt16(o + 2, true), xpos: view.getInt16(o + 4, true), ypos: view.getInt16(o + 6, true), xs: view.getInt16(o + 8, true), ys: view.getInt16(o + 10, true), items });
+  }
+  return out;
+}
+
 export interface DungeonMap {
   mapName: string;
   startSector: number;
@@ -289,6 +316,7 @@ export interface DungeonMap {
   // state; game/inv.c's pop_item/push_item (floor pickup, see
   // popFloorItemGroup/pushFloorItemGroup) really do rewrite this at runtime.
   placedItems: Map<number, number[]>;
+  niches?: MapNiche[];
   flagMap?: Uint8Array;
   automapped?: Uint8Array;
   mobPlacements?: Uint8Array;
@@ -545,6 +573,7 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
   let archLeftTextures: string[] = [];
   let archRightTextures: string[] = [];
   let placedItems = new Map<number, number[]>();
+  let niches: MapNiche[] = [];
   let mapTransitions = new Map<number, MapTransition>();
   let textTriggers = new Map<number, number>();
   let touchTextTriggers = new Map<number, number>();
@@ -625,6 +654,9 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
       case BLOCK_MOBS:
         mobTemplates = payload.slice();
         break;
+      case BLOCK_MAP_VYK:
+        niches = parseNiches(payloadView);
+        break;
       default:
         break;
     }
@@ -657,6 +689,7 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
     archLeftTextures,
     archRightTextures,
     placedItems,
+    niches,
     flagMap: Uint8Array.from(sides, (side) => side.flags & 0xff),
     ...(mobPlacements ? { mobPlacements } : {}),
     ...(mobTemplates ? { mobTemplates } : {}),

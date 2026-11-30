@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SD_PRIM_VIS, SD_TRANSPARENT, type DungeonMap, type MapSector, type MapSide } from '../formats/map-file';
-import { createMinimap, floorCeilNumber, Frame, paletteShadow, renderScene, showCel, showCel2, VIEW_WIDTH, type ShadedTexture, type View3dTextures } from './view3d';
+import { calcItemShiftup, createMinimap, floorCeilNumber, Frame, paletteShadow, renderScene, showCel, showCel2, VIEW_WIDTH, type ShadedTexture, type View3dTextures } from './view3d';
 
 const BACKGROUND = 0x1234;
 
@@ -177,5 +177,16 @@ describe('palette_shadow', () => {
     expect(shades[256 * 0 + 1]).toBe(0x7fff);
     expect(shades[256 * 4 + 1]! & 31).toBe(Math.trunc((248 * 2) / 14) >> 3);
     expect(shades[256 * 9 + 1]! & 31).toBe(Math.trunc(248 / 5) >> 3);
+  });
+});
+
+describe('calcItemShiftup', () => {
+  it('counts the fully transparent rows at the bottom like calc_item_shiftup', () => {
+    const t = solidTexture(3, 5, 1, 0x7fff);
+    t.pixels.fill(0, 9);
+    expect(calcItemShiftup(t)).toBe(2);
+    t.pixels[14] = 1;
+    expect(calcItemShiftup(t)).toBe(0);
+    expect(calcItemShiftup({ ...t, pixels: new Uint8Array(15) })).toBe(5);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { A_OPEN_CLOSE, mapTransitionAt, parseMapFile, placedItemsAt, popFloorItemGroup, pushFloorItemGroup, sideAt, textTriggerAt, toggleDoor, touchTextTriggerAt, SD_APPLY_2ND, SD_HAS_NICHE, SD_PLAY_IMPS, SD_PRIM_ANIM, SD_PRIM_FORV, SD_PRIM_VIS, SD_SEC_FORV, type DungeonMap, type MapSide } from './map-file';
+import { A_OPEN_CLOSE, mapTransitionAt, parseMapFile, parseNiches, placedItemsAt, popFloorItemGroup, pushFloorItemGroup, sideAt, textTriggerAt, toggleDoor, touchTextTriggerAt, SD_APPLY_2ND, SD_HAS_NICHE, SD_PLAY_IMPS, SD_PRIM_ANIM, SD_PRIM_FORV, SD_PRIM_VIS, SD_SEC_FORV, type DungeonMap, type MapSide } from './map-file';
 
 // Builds a synthetic .MAP buffer following the real block layout (tag +
 // type + size + ignored int32 + payload) — no copyrighted map data involved.
@@ -518,5 +518,16 @@ describe('toggleDoor', () => {
     // into since stepNext[1] loops back to the same sector/side pattern —
     // this test mainly guards against always-mirroring regressions.
     expect((sideAt(map, 0, 1)?.flags ?? 0) & SD_SEC_FORV).toBe(SD_SEC_FORV);
+  });
+});
+
+describe('parseNiches', () => {
+  it('reads TVYKLENEK records with zero-terminated items', () => {
+    const view = new DataView(new ArrayBuffer(64));
+    [18, 3, 340, 134, 80, 60, 68, 5].forEach((v, i) => view.setInt16(i * 2, v, true));
+    const niches = parseNiches(view);
+    expect(niches).toHaveLength(2);
+    expect(niches[0]).toEqual({ sector: 18, dir: 3, xpos: 340, ypos: 134, xs: 80, ys: 60, items: [68, 5] });
+    expect(niches[1]!.items).toEqual([]);
   });
 });
