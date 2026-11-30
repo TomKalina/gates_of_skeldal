@@ -15,6 +15,7 @@ export const SPL_REGEN = 0x100;
 export const SPL_KNOCK = 0x800;
 export const SPL_FEAR = 0x1000;
 export const SPL_STONED = 0x2000;
+export const SPL_DEMON = 0x8000;
 
 export const LEVEL_MAP = [
   400, 1000, 1800, 2800, 5000, 8400, 13000, 20000, 30000, 45000, 70000, 110000, 180000, 300000, 500000, 800000, 1300000, 2000000, 3000000, 4500000,
@@ -182,10 +183,16 @@ export function sendWeaponSkill(f: Fighter, druh: number): void {
   if (f.weaponExpy[druh] >= WEAPON_SKILL[level]!) f.bonusZbrani[druh] = level + 1;
 }
 
+export const demonDeath: { handler?: (f: Fighter) => void } = {};
+
 export function playerCheckDeath(f: Fighter, battle: boolean, afterRound: boolean, items: readonly ItemDef[]): boolean {
   f.dying = false;
   if (f.lives <= 0 && f.groupnum) {
     if (!battle || afterRound) {
+      if (f.stareVls[VLS.KOUZLA]! & SPL_DEMON && demonDeath.handler) {
+        demonDeath.handler(f);
+        return false;
+      }
       const wearing = [...f.character.wearing];
       wearing.forEach((id, i) => {
         if (id && (items[id - 1]?.flags ?? 0) & ITF_NOREMOVE) wearing[i] = 0;

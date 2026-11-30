@@ -860,6 +860,11 @@ export function globEvent(s: MapScript, event: number, sector: number, side: num
   return !ev.cancel;
 }
 
+export function globEvents(s: MapScript, first: number, last: number, sector: number, side: number, param: number): boolean {
+  for (let i = first; i <= last; i++) if (s.globals.events[i]?.param === param) return globEvent(s, i, sector, side);
+  return true;
+}
+
 export function timerEvents(s: MapScript, sector: number, side: number, time: number): boolean {
   for (let i = MAGLOB_ONTIMER1; i <= MAGLOB_ONTIMER4; i++) {
     const ev = s.globals.events[i]!;

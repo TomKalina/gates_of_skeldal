@@ -107,7 +107,11 @@ function hitParty(ctx: FlyContext, sector: number, fl: Fly, it: ItemDef, all: bo
     if (!all && (p.kondice < Math.trunc(p.vlastnosti[VLS.POHYB]! / 2) || p.vlastnosti[VLS.POHYB]! < 4)) kolik = 999;
     else if (!all) p.kondice--;
     const amount = vypocetZasahu(it.zmeny, p.vlastnosti, kolik, fl.damage, fl.hitBonus, false, ctx.world.rnd);
-    playerHit(p, amount, ctx.world.battle, ctx.items);
+    const death = playerHit(p, amount, ctx.world.battle, ctx.items, true);
+    if (death && fl.owner && ctx.world.hlubinaLevel) {
+      const m = ctx.world.mobs[-fl.owner - 1];
+      if (m) m.lives = 0;
+    }
     if (amount > 0) ctx.world.sound?.(`JAUU${ctx.world.rnd(2) + 1}${p.character.female ? 'F' : 'M'}.WAV`, sector);
   }
   return targets.length > 0;
@@ -127,6 +131,7 @@ export function zasahVeci(ctx: FlyContext, sector: number, fl: Fly): boolean {
     if (mobNum && fl.owner >= 0) {
       setAttacker();
       if (it.druh !== ItemType.VRHACI) return true;
+      if (it.magie) world.areaCast?.(it.spell, sector, fl.owner);
       let m1 = world.mobs[mobNum - MOB_START]!;
       let m2 = m1.next ? world.mobs[m1.next - MOB_START]! : null;
       if (m2 && m2.vlajky & MOB_PASSABLE) m2 = null;
@@ -146,6 +151,7 @@ export function zasahVeci(ctx: FlyContext, sector: number, fl: Fly): boolean {
     }
     if (partyHere && (fl.owner <= 0 || livingOn(ctx, sector).length > 2)) {
       if (it.druh !== ItemType.VRHACI) return true;
+      if (it.magie) world.areaCast?.(it.spell, sector, fl.owner);
       return hitParty(ctx, sector, fl, it, true);
     }
     return false;

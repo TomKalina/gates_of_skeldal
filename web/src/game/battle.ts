@@ -1,9 +1,10 @@
 import { vypocetZasahu } from './combat';
 import { calcFly, mobShoot, shootArrow, throwDagger, throwFly, type FlyContext } from './fly';
-import { getAp, playerCheckDeath, selectWeapon, weaponBonus, weightDefect, type Fighter, type HumAction } from './fighters';
+import { getAp, playerCheckDeath, recalcFighter, selectWeapon, SPL_INVIS, weaponBonus, weightDefect, type Fighter, type HumAction } from './fighters';
+import { destroyItems, duplicItem } from './map-script';
 import { pomalaRegeneracePostavy } from './survival';
 import { PO, VLS } from './inventory';
-import { ItemType, ItemPlace } from './items';
+import { ItemType, ItemPlace, type ItemDef } from './items';
 import { MOB_START } from './mobs';
 import { attackSector, chooseTarget, decideDirection, krokMoba, mobBattleAction, mobLive, MOB_IN_BATTLE, MOB_LIVE, MOB_WALK, testBattle, type MobWorld } from './mob-world';
 
@@ -33,6 +34,9 @@ export interface Battle {
   autoattack: boolean;
   noArrows: number;
   onRoundEnd?: () => void;
+  onMagic?: () => void;
+  castSpell?: (p: Fighter, data1: number, data2: number) => void;
+  thingCast?: (spell: number, p: Fighter, victim: number | null, noanim: boolean) => void;
 }
 
 function fighters(b: Battle): Fighter[] {
@@ -177,12 +181,23 @@ export function addPcAction(b: Battle, d: number): void {
     beginRound(b, false);
     return;
   }
-  if (d === AC.MAGIC || d === AC.THROW) return;
+  if (d === AC.THROW) return;
   if (d === AC.RUN) p.utek = 5 + p.actions;
   if (!p.actions) return;
+  if (d === AC.MAGIC) {
+    b.onMagic?.();
+    return;
+  }
   const action: HumAction = { action: d, data1: d === AC.ATTACK ? selectWeapon(p, items, b.world.rnd) : 0, data2: 0 };
   p.program.push(action);
   actionChosen(b, d);
+}
+
+export function addMagicAction(b: Battle, data1: number, data2: number): void {
+  const p = fighters(b)[b.selectPlayer];
+  if (!p || b.phase !== 'programming') return;
+  p.program.push({ action: AC.MAGIC, data1, data2 });
+  actionChosen(b, AC.MAGIC);
 }
 
 function usePohyblivost(b: Battle, index: number): void {
@@ -267,15 +282,40 @@ function useWeapon(b: Battle, p: Fighter, ruka: number): void {
   if (ruka === 2) ruka = b.plrSwitcher[p.index] ? 1 : 0;
   const where = PO.RUKA_L + ruka;
   const itm = p.character.wearing[where] ?? 0;
+  if (p.stareVls[VLS.KOUZLA]! & SPL_INVIS) {
+    p.stareVls[VLS.KOUZLA] = p.stareVls[VLS.KOUZLA]! & ~SPL_INVIS;
+    recalcFighter(p, items);
+  }
   combat.vybranaZbran = itm;
   const bonus = weaponBonus(p, items, itm);
   const it = itm ? items[itm - 1] : undefined;
   for (let k = 0; k < 3; k++) p.vlastnosti[VLS.MGSIL_L + k] = it ? (it.zmeny[VLS.MGSIL_L + k] ?? 0) : 0;
   if (!it || it.druh === ItemType.UTOC) {
     const target = chooseTarget(world, world.party.sector, world.party.direction);
-    if (target) attackSector(world, p, world.mobs[target.mob]!, target.chaos, bonus, !it || it.umisteni === ItemPlace.OBOUR ? 0 : where, world.party.direction, hit(b));
+    if (target && attackSector(world, p, world.mobs[target.mob]!, target.chaos, bonus, !it || it.umisteni === ItemPlace.OBOUR ? 0 : where, world.party.direction, hit(b)) > 0 && it) {
+      const roll = world.rnd(100) + 1;
+      if (roll < it.magie) b.thingCast?.(it.spell, p, target.mob, true);
+    }
   } else if (it.druh === ItemType.VRHACI) throwDagger(flyContext(b), p, where, bonus);
   else if (it.druh === ItemType.STRELNA && !shootArrow(flyContext(b), p, bonus)) b.noArrows = p.index;
+  else if (it.druh === ItemType.SVITEK) pouzijSvitek(b, p, where);
+}
+
+function pouzijSvitek(b: Battle, p: Fighter, ruka: number): void {
+  const items = b.world.combat!.items as ItemDef[];
+  let it = (p.character.wearing[ruka] ?? 0) - 1;
+  b.thingCast?.(items[it]?.spell ?? 0, p, null, false);
+  const wearing = [...p.character.wearing];
+  if (items[it]?.magie === 1) {
+    destroyItems(items, [it + 1]);
+    wearing[ruka] = 0;
+  } else {
+    wearing[ruka] = duplicItem(items, it + 1);
+    it = wearing[ruka] - 1;
+    const copy = items[it];
+    if (copy) copy.magie--;
+  }
+  p.character = { ...p.character, wearing };
 }
 
 export function flyContext(b: Battle): FlyContext {
@@ -368,6 +408,9 @@ function runPlayerAction(b: Battle, index: number): 'repeat' | 'done' {
       case AC.THROW:
         throwFly(flyContext(b), [action.data2], (action.data1 & 0xff) * 4, (action.data1 >> 8) * 2, false, index + 1);
         break;
+      case AC.MAGIC:
+        b.castSpell?.(p, action.data1, action.data2);
+        break;
     }
   }
   b.world.motion = true;
@@ -459,6 +502,7 @@ export function battleTick(b: Battle): StepResult {
   world.mobs.forEach((m, i) => {
     if (m.vlajky & MOB_LIVE) mobLive(world, i);
   });
+  if (world.busy?.()) world.motion = true;
   let busy = world.motion;
   if (busy) {
     if (++b.counter >= b.maxwait && b.maxwait > 0) busy = false;
