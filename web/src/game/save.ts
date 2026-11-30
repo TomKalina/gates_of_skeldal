@@ -3,6 +3,7 @@ import type { SerializedStore } from './map-state';
 import { MAX_SLEEP, type GlobalEventDef, type ScriptGlobals } from './map-script';
 import type { SavedSpell } from './magic';
 import type { SavedDialogInfo } from './dialogs';
+import type { ItemDef } from './items';
 
 // A single implicit localStorage slot — there's no save-slot picker UI,
 // and no inventory/combat state exists yet to persist beyond position and
@@ -30,6 +31,8 @@ export interface DungeonSave {
     enableGlmap?: boolean;
     dialog?: SavedDialogInfo;
     shops?: number[];
+    items?: ItemDef[];
+    destroyed?: number[];
   };
 }
 
@@ -39,6 +42,7 @@ export function restoreGlobals(target: { globals: ScriptGlobals; savedEvents?: G
   g.sleepTicks = script?.sleepTicks ?? MAX_SLEEP;
   g.money = script?.money ?? 0;
   g.enableGlmap = script?.enableGlmap ?? false;
+  g.destroyed = [...(script?.destroyed ?? [])];
   g.runes.fill(0);
   g.runes.set((script?.runes ?? []).slice(0, g.runes.length));
   if (script?.events) target.savedEvents = script.events.map((e) => ({ ...e }));

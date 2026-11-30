@@ -8,9 +8,28 @@ export class SoundBank {
 
   constructor(private readonly load: (name: string) => Uint8Array | null) {}
 
-  play(name: string, volume = 1): void {
+  private readonly tracks = new Map<number, AudioBufferSourceNode>();
+
+  playTrack(track: number, name: string, volume: number, loop: boolean): void {
+    if (this.tracks.has(track)) return;
+    const src = this.play(name, volume, loop);
+    if (!src) return;
+    this.tracks.set(track, src);
+    src.onended = () => {
+      if (this.tracks.get(track) === src) this.tracks.delete(track);
+    };
+  }
+
+  stopTrack(track: number): void {
+    const src = this.tracks.get(track);
+    if (!src) return;
+    src.loop = false;
+    this.tracks.delete(track);
+  }
+
+  play(name: string, volume = 1, loop = false): AudioBufferSourceNode | undefined {
     volume *= this.volumeScale;
-    if (volume <= 0 || typeof AudioContext === 'undefined') return;
+    if (volume <= 0 || typeof AudioContext === 'undefined') return undefined;
     this.ctx ??= new AudioContext();
     const ctx = this.ctx;
     const key = name.toUpperCase();
@@ -28,13 +47,15 @@ export class SoundBank {
       }
       this.cache.set(key, buffer);
     }
-    if (!buffer) return;
+    if (!buffer) return undefined;
     const src = ctx.createBufferSource();
     src.buffer = buffer;
+    src.loop = loop;
     const gain = ctx.createGain();
     gain.gain.value = Math.min(1, volume);
     src.connect(gain).connect(ctx.destination);
     src.start();
+    return src;
   }
 }
 

@@ -113,9 +113,13 @@ export function zmenSkupinuBattle(b: Battle, i: number): void {
   setView(b, r.view.sector, r.view.dir);
 }
 
+export function pozdrzAkci(b: Battle): void {
+  if (b.clock) b.pozdrzeno = b.clock() + Math.trunc((b.battleSpeed * 2000) / 6);
+}
+
 export function prejdiNaPohled(b: Battle, p: Fighter): void {
   setView(b, p.sektor, p.direction);
-  if (b.clock) b.pozdrzeno = b.clock() + Math.trunc((b.battleSpeed * 2000) / 6);
+  pozdrzAkci(b);
 }
 
 export function groupSortOf(b: Battle): number[] {

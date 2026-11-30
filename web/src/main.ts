@@ -4,6 +4,7 @@ import { runMainMenu, type MainMenuAssets } from './game/main-menu';
 import { runCharacterCreation, type CharacterCreationAssets, type ChargenFonts } from './game/character-creation';
 import { parseBitmapFont } from './gfx/bitmap-font';
 import { runDungeonView, type ArrowButton, type DungeonChromeAssets, type DungeonTextureSet, type DungeonViewHandle, type BookFiles, type HumanSprites, type IndexedSprite, type MagicData, type MapLoader, type ScriptWorld } from './game/dungeon-view';
+import type { ItemDef } from './game/items';
 import type { InventoryAssets } from './game/inventory-view';
 import type { Direction } from './game/dungeon';
 import { createCharacter, type Character } from './game/party';
@@ -802,6 +803,8 @@ async function enterDungeon(
     scriptWorld.shops = parseShops(shopsBuffer);
     loadSavedShops(scriptWorld.shops, save?.script?.shops);
   }
+  const itemCountOrgn = itemsFile?.items.length ?? 0;
+  if (itemsFile && save?.script?.items) (itemsFile.items as ItemDef[]).push(...save.script.items);
   const view = runDungeonView(
     ctx,
     { map, sector: start?.sector ?? map.startSector, direction: start?.direction ?? (map.startDirection as Direction) },
@@ -811,7 +814,7 @@ async function enterDungeon(
     loadMap,
     levelTexts,
     inventoryAssets,
-    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), settings: readSettings(), saveSettings: writeSettings, humans: humanSprites(archive, itemsFile), ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
+    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), settings: readSettings(), saveSettings: writeSettings, humans: humanSprites(archive, itemsFile), itemCountOrgn, ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
   );
   onEnter?.(view);
   await view.result; // resolves when KONEC is clicked

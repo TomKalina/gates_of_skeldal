@@ -126,6 +126,7 @@ export interface ScriptGlobals {
   money: number;
   runes: Uint8Array;
   enableGlmap?: boolean;
+  destroyed?: number[];
 }
 
 export const MAX_SLEEP = 4320;
@@ -1057,7 +1058,10 @@ export function popItem(s: MapScript, sect: number, pos: number): number[] | und
 export function pushItem(s: MapScript, sect: number, pos: number, items: readonly number[]): void {
   const st = sectorOf(s, sect)?.sectorType ?? 0;
   if (st === S_DIRA || isTeleport(st) || st === S_SCHODY) sect = sectorOf(s, sect)?.sectorTag ?? 0;
-  if (sect === 0 || st === S_VODA || st === S_LAVA || st === S_SSMRT || st === S_LODKA) return;
+  if (sect === 0 || st === S_VODA || st === S_LAVA || st === S_SSMRT || st === S_LODKA) {
+    if (items.length) s.globals.destroyed = [...items.map((i) => Math.abs(i)), ...(s.globals.destroyed ?? [])];
+    return;
+  }
   if (items.length === 0) return;
   pushFloorItemGroup(s.map, sect, pos, items);
   recheckButton(s, sect, true);
@@ -1185,6 +1189,52 @@ export function destroyItems(items: ItemDef[], list: readonly number[]): void {
     const it = items[Math.abs(id) - 1];
     if (it && it.flags & ITF_DUPLIC) it.flags |= ITF_FREE;
   }
+}
+
+function itemTemplateEligible(it: ItemDef): boolean {
+  if (it.flags & 0x2) return false;
+  if (it.druh === ItemType.PENIZE || it.druh === ItemType.SPECIALNI) return false;
+  if (it.druh === ItemType.SVITEK || it.druh === ItemType.SVITXT) return false;
+  if (it.druh === ItemType.RUNA || it.druh === ItemType.PRACH) return false;
+  if (it.druh === ItemType.JIDLO || it.druh === ItemType.VODA || it.druh === ItemType.LEKTVAR) return false;
+  if (it.umisteni === 0) return false;
+  return true;
+}
+
+export function mobItemScalePct(vlastnosti: readonly number[]): number {
+  const sum = (vlastnosti[VLS.SILA] ?? 0) + (vlastnosti[VLS.OBRAT] ?? 0) + (vlastnosti[VLS.MAXHIT] ?? 0) + (vlastnosti[VLS.SMAGIE] ?? 0);
+  const avg = Math.trunc(sum / 4);
+  let scale = Math.trunc((avg * 100) / 50);
+  if (scale < 50) scale = 50;
+  if (scale > 150) scale = 150;
+  return scale;
+}
+
+export function createRandomScaledItem(items: ItemDef[], itCountOrgn: number, vlastnosti: readonly number[], rnd: Rnd): number {
+  let count = 0;
+  for (let i = 0; i < itCountOrgn; i++) if (items[i] && itemTemplateEligible(items[i]!)) count++;
+  if (count === 0) return 0;
+  let pick = rnd(count);
+  let idx = -1;
+  for (let i = 0; i < itCountOrgn; i++) {
+    if (!items[i] || !itemTemplateEligible(items[i]!)) continue;
+    if (pick-- === 0) {
+      idx = i;
+      break;
+    }
+  }
+  if (idx < 0) return 0;
+  const src = items[idx]!;
+  const scale = mobItemScalePct(vlastnosti);
+  const zmeny = src.zmeny.map((z) => {
+    if (z === 0) return z;
+    let v = Math.trunc((z * scale) / 100);
+    if (v === 0) v = z > 0 ? 1 : -1;
+    return Math.max(-32768, Math.min(32767, v));
+  });
+  let cena = src.cena;
+  if (cena) cena = Math.trunc(((cena * scale) % 0x100000000) / 100) >>> 0;
+  return createUniqueItem(items, { ...src, zmeny, cena, flags: src.flags & ~(ITF_DUPLIC | ITF_FREE) });
 }
 
 export function createItemMoney(items: ItemDef[], obnos: number): number {

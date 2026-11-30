@@ -68,14 +68,18 @@ import { WEAPON_SKILL } from './fighters';
 import { MAX_PARTY_SIZE } from './party';
 import { MOB_IN_BATTLE } from './mob-world';
 import { delayAction } from './map-script';
-import { addSpell, isDemon } from './magic';
+import { addSpell, isDemon, spellTeleport } from './magic';
 import { bar32, zalamovani } from '../gui/primitives';
 import { ANIM_HEIGHT, ANIM_WIDTH } from '../video/mgif-play';
 import { addToGroup, autoGroup as groupsAutoGroup, checkEndGame, chodSPostavama as groupsChod, enterMap, groupAll, mrtvaSkupina, onMap, sortGroups, zmenSkupinu, type GroupMember } from './groups';
 import { groupSortOf, zmenSkupinuBattle } from './battle';
 import { buildItemsWearing } from './human-sprite';
 import { shadedTexture, stonedPalette, type SceneLabel, type ScenePlayers, type ShadedTexture } from '../engine/view3d';
-import { checkMobStoned } from './mob-world';
+import { checkMobStoned, mobReload, regenAllMobs } from './mob-world';
+import { callMobEvent } from './mob-procs';
+import { createItemMoney, createRandomScaledItem } from './map-script';
+import { flagMapOf } from '../formats/map-file';
+import { pozdrzAkci } from './battle';
 
 const SD_THING_IMPS = 0x8;
 const SD_ITPUSH = 0x80;
@@ -121,6 +125,7 @@ export interface DungeonWorld {
   globmap?: Uint8Array;
   minimap?: boolean;
   humans?: HumanSprites;
+  itemCountOrgn?: number;
 }
 
 export interface IndexedSprite {
@@ -413,6 +418,7 @@ export function runDungeonView(
   let textures = initialTextures;
   let levelTexts = initialLevelTexts;
   let party = initialParty;
+  const itCountOrgn = world.itemCountOrgn ?? (world.items ?? []).length;
   let curGroup = world.script?.curGroup ?? 1;
   let arrowAnim: { button: ArrowButton; phase: number } | null = null;
   let compassPhase = compassTarget();
@@ -447,7 +453,71 @@ export function runDungeonView(
       created.sound = (name, sector) => bank.play(name, soundVolume(created, sector));
     }
     created.startDialog = (dialog, mob) => startDialog(dialog, mob);
+    attachMobHooks(created);
     return created;
+  }
+
+  const reloadState = { counter: 0, last: 0 };
+  function reloadMobs(): void {
+    if (mobWorld) mobReload(mobWorld, reloadState, ((world.magic?.extras ?? 0) & 2) !== 0);
+  }
+
+  function attachMobHooks(mw: MobWorld): void {
+    const items = worldItems() as ItemDef[];
+    mw.mobEvent = (p, event) => callMobEvent({ world: mw, aTouch: (sector, dir) => script && aTouch(script, sector, dir), flagMap: (sid) => flagMapOf(state.map)[sid] ?? 0 }, event, p);
+    mw.drops = {
+      money: (z) => createItemMoney(items, z),
+      randomScaled: (p) => createRandomScaledItem(items, itCountOrgn, p.vlastnosti, mw.rnd),
+      push: (sector, pos, list) => {
+        if (script) pushItem(script, sector, pos, list);
+        else if (list.length) pushFloorItemGroup(state.map, sector, pos, list);
+      },
+      pop: (sector, pos) => (script ? popItem(script, sector, pos) : undefined),
+      destroyed: () => {
+        const list = scriptWorld?.globals.destroyed;
+        if (!list?.length) return 0;
+        return list.pop() ?? 0;
+      },
+    };
+    mw.pozdrz = () => {
+      if (battle) pozdrzAkci(battle);
+    };
+    if (world.sounds) {
+      const bank = world.sounds.bank;
+      mw.trackSound = (track, name, sector, loop) => bank.playTrack(track, name, soundVolume(mw, sector), loop);
+      mw.stopTrack = (track) => bank.stopTrack(track);
+    }
+    mw.recheckButton = (sector) => {
+      if (script) recheckButton(script, sector, true);
+    };
+    mw.spectxtr = (sector) => addSpecTexture(mw, sector, 14, 1, 0, 'telep');
+    mw.killPlayersAt = (sector) => withParty((fighters) => {
+      for (const h of fighters) if (h.sektor === sector) playerHit(h, h.lives, battle !== null, worldItems());
+    });
+    mw.corpseItem = (sector, take) => {
+      for (let i = 0; i < party.length; i++) {
+        const h = party[i]!;
+        if ((h.lives ?? 1) || h.sektor !== sector) continue;
+        const r = h.rings.findIndex((x) => x);
+        const w = r < 0 ? h.wearing.findIndex((x) => x) : -1;
+        let v = -1;
+        if (r < 0 && w < 0) for (let k = 0; k < h.invSize; k++) if (h.inv[k]) {
+          v = k;
+          break;
+        }
+        const item = r >= 0 ? h.rings[r]! : w >= 0 ? h.wearing[w]! : v >= 0 ? h.inv[v]! : 0;
+        if (!item) continue;
+        if (take) {
+          const c: Character = { ...h, rings: [...h.rings], wearing: [...h.wearing], inv: [...h.inv] };
+          if (r >= 0) (c.rings as number[])[r] = 0;
+          else if (w >= 0) (c.wearing as number[])[w] = 0;
+          else (c.inv as number[])[v] = 0;
+          party = party.map((m, k) => (k === i ? c : m));
+        }
+        return item;
+      }
+      return 0;
+    };
   }
 
   function soundVolume(mw: MobWorld, sector: number): number {
@@ -1153,6 +1223,7 @@ export function runDungeonView(
     addSleepTicks(globals, Math.trunc(MAX_SLEEP / 12));
     tickTack(globals, 1);
     withMagic((g) => kouzlaKola(g));
+    reloadMobs();
     timerEvents(script, state.sector, state.direction, globals.gameTime);
   }
 
@@ -2329,6 +2400,8 @@ export function runDungeonView(
           enableGlmap: scriptWorld.globals.enableGlmap ?? false,
           ...(scriptWorld.dialogs ? { dialog: saveDialogInfo(scriptWorld.dialogs) } : {}),
           ...(scriptWorld.shops ? { shops: saveShops(scriptWorld.shops) } : {}),
+          items: (world.items ?? []).slice(itCountOrgn).map((it) => structuredClone(it)),
+          destroyed: [...(scriptWorld.globals.destroyed ?? [])],
         },
       });
       statusText = 'Uloženo.';
@@ -2359,6 +2432,9 @@ export function runDungeonView(
       if (scriptWorld.shops) loadSavedShops(scriptWorld.shops, save.script?.shops);
       party = save.party;
       curGroup = save.curGroup ?? 1;
+      const items = (world.items ?? []) as ItemDef[];
+      items.length = itCountOrgn;
+      items.push(...(save.script?.items ?? []));
       heldItem = null;
       applySavedSpells(save.script?.showLives);
       levelLoading = true;
@@ -3394,6 +3470,7 @@ export function runDungeonView(
       context: survivalContext,
       spellRound: () => {
         withMagic((g) => kouzlaKola(g));
+        if (!sleeping) reloadMobs();
       },
       timerEvents: () => (script ? timerEvents(script, state.sector, state.direction, globals.gameTime) : true),
       onRound: () => {
@@ -3513,6 +3590,7 @@ export function runDungeonView(
       while (virSpin && !viewTransition);
     },
     teleportEffect: (effect) => teleportEffectStart(effect, false),
+    teleportMob: (mob) => withMagic((g) => spellTeleport(g, -(mob + 1), -1, -1)),
     boat: () => undefined,
     book: (name, pos) => {
       void addTextToBook(name, pos);
@@ -3553,6 +3631,7 @@ export function runDungeonView(
 
   function leaveMap(): void {
     withMagic((g) => removeAllMobSpells(g));
+    if (mobWorld) regenAllMobs(mobWorld);
     if (!scriptWorld || !script || !pristine) return;
     scriptWorld.store.leaving.set(scriptWorld.fileName, state.sector);
     saveMapState(scriptWorld.store, scriptWorld.fileName, script, pristine, mobWorld);
