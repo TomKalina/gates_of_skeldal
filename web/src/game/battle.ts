@@ -1,5 +1,5 @@
 import { vypocetZasahu } from './combat';
-import { calcFly, shootArrow, throwDagger, throwFly, type FlyContext } from './fly';
+import { calcFly, mobShoot, shootArrow, throwDagger, throwFly, type FlyContext } from './fly';
 import { getAp, playerCheckDeath, selectWeapon, slowRegeneration, weaponBonus, weightDefect, type Fighter, type HumAction } from './fighters';
 import { PO, VLS } from './inventory';
 import { ItemType, ItemPlace } from './items';
@@ -43,6 +43,7 @@ function hit(b: Battle) {
 
 export function createBattle(world: MobWorld): Battle {
   world.hitFormula = (att, def, chaos) => vypocetZasahu(att, def, chaos, 0, 0, true, world.rnd);
+  world.shoot = (m) => mobShoot({ world, items: world.combat!.items, fighters: () => world.combat!.fighters }, m);
   return {
     world,
     phase: 'programming',

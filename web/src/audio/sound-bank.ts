@@ -1,0 +1,58 @@
+import { decodeWav } from './wav';
+import { pcm16ToAudioBuffer } from './playback';
+
+export class SoundBank {
+  private ctx: AudioContext | null = null;
+  private readonly cache = new Map<string, AudioBuffer | null>();
+
+  constructor(private readonly load: (name: string) => Uint8Array | null) {}
+
+  play(name: string, volume = 1): void {
+    if (volume <= 0 || typeof AudioContext === 'undefined') return;
+    this.ctx ??= new AudioContext();
+    const ctx = this.ctx;
+    const key = name.toUpperCase();
+    let buffer = this.cache.get(key);
+    if (buffer === undefined) {
+      const raw = this.load(key);
+      buffer = null;
+      if (raw) {
+        try {
+          const wav = decodeWav(raw);
+          buffer = pcm16ToAudioBuffer(ctx, toPcm16(wav.data, wav.format.bps / Math.max(1, wav.format.freq * wav.format.chans)), wav.format.chans, wav.format.freq);
+        } catch {
+          buffer = null;
+        }
+      }
+      this.cache.set(key, buffer);
+    }
+    if (!buffer) return;
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    const gain = ctx.createGain();
+    gain.gain.value = Math.min(1, volume);
+    src.connect(gain).connect(ctx.destination);
+    src.start();
+  }
+}
+
+export function parseSoundTable(data: Uint8Array): string[] {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  let count = view.getInt32(0, true);
+  const names: string[] = [];
+  let pos = 4;
+  while (count-- > 0 && pos < data.length) {
+    let end = pos;
+    while (end < data.length && data[end] !== 0) end++;
+    names.push(new TextDecoder('latin1').decode(data.subarray(pos, end)));
+    pos = end + 1;
+  }
+  return names;
+}
+
+function toPcm16(data: Uint8Array, bytesPerSample: number): Int16Array {
+  if (bytesPerSample >= 2) return new Int16Array(data.buffer.slice(data.byteOffset, data.byteOffset + (data.byteLength & ~1)));
+  const out = new Int16Array(data.length);
+  for (let i = 0; i < data.length; i++) out[i] = ((data[i] ?? 128) - 128) << 8;
+  return out;
+}

@@ -15,7 +15,7 @@ import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SI
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
 import { MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroHost, type MacroTable } from './macros';
 import { parseLegacyMobTable, parseMobPlacements, type Mob } from './mobs';
-import { calcMobs, checkAllMobs, loadEnemies, mobAlter, type MobWorld } from './mob-world';
+import { calcMobs, calcSpecTextures, checkAllMobs, loadEnemies, mobAlter, type MobWorld } from './mob-world';
 import { AC, addPcAction, addThrow, battleTick, createBattle, endMoving, moverCanStep, moverStepped, nextFighterUser, startBattle, type Battle } from './battle';
 import { buildFlyMap, calcFly, throwFly, type Fly, type FlyContext } from './fly';
 import { createFighter, fighterToCharacter, recalcFighter } from './fighters';
@@ -23,6 +23,7 @@ import { drawBitmapText, transBar } from '../gfx/bitmap-font';
 import { Frame, renderScene, VIEW_HEIGHT, VIEW_WIDTH, type View3dTextures } from '../engine/view3d';
 import { automapLayerExists, drawAutomap, initialAutomapView, type AutomapFonts, type AutomapView, type BackmapTexture } from '../engine/automap';
 import type { HotspotMask } from '../gui/hotspot-mask';
+import type { SoundBank } from '../audio/sound-bank';
 import { transitionBlits, transitionPhase, type TransitionKind } from '../engine/view-transition';
 
 export interface DungeonTextureSet {
@@ -57,6 +58,7 @@ export interface DungeonWorld {
   items?: readonly ItemDef[];
   enemyTemplates?: readonly Mob[];
   mobControl?: { frozen: boolean };
+  sounds?: { bank: SoundBank; table: readonly string[] };
 }
 
 // The real dungeon screen's chrome (TOPBAR.PCX, SIPKY.PCX) — all optional
@@ -88,6 +90,8 @@ export interface BattleChrome {
   labels: string[];
   press?: ImageData;
   hitBadge?: ImageData;
+  blood: ImageData[];
+  tiny: BitmapFont;
 }
 
 export interface AutomapChrome {
@@ -286,7 +290,34 @@ export function runDungeonView(
     const map = state.map;
     const templates = map.mobTemplates ? parseLegacyMobTable(map.mobTemplates) : world.enemyTemplates;
     const placements = map.mobPlacements ? parseMobPlacements(map.mobPlacements) : [];
-    return loadEnemies(map, placements, templates, { sector: state.sector, direction: state.direction, members: party.length });
+    const created = loadEnemies(map, placements, templates, { sector: state.sector, direction: state.direction, members: party.length });
+    if (world.sounds) {
+      const { bank, table } = world.sounds;
+      created.soundTable = table;
+      created.sound = (name, sector) => bank.play(name, soundVolume(created, sector));
+    }
+    return created;
+  }
+
+  function soundVolume(mw: MobWorld, sector: number): number {
+    const from = mw.party.sector;
+    if (sector === from) return 1;
+    const seen = new Map<number, number>([[from, 0]]);
+    const queue = [from];
+    for (let cur = 0; cur < queue.length; cur++) {
+      const s = queue[cur]!;
+      const d = seen.get(s)!;
+      if (d > 8) break;
+      for (let i = 0; i < 4; i++) {
+        if ((state.map.sides[s * 4 + i]?.flags ?? 0) & 0x10) continue;
+        const n = state.map.sectors[s]?.stepNext[i] ?? 0;
+        if (!n || seen.has(n)) continue;
+        if (n === sector) return 1 / ((d + 1) * (d + 1));
+        seen.set(n, d + 1);
+        queue.push(n);
+      }
+    }
+    return 0;
   }
   mobWorld = createMobWorld();
   let cursorX = -1000;
@@ -798,6 +829,8 @@ export function runDungeonView(
     if (!ctx) return;
     if (!battle) calcFly(ctx);
     visibleFlies = buildFlyMap(ctx);
+    calcSpecTextures(ctx.world);
+    if (ctx.world.blood && ctx.world.blood.phase <= 7) ctx.world.blood.phase++;
   }
 
   let battle: Battle | null = null;
@@ -847,6 +880,12 @@ export function runDungeonView(
       return;
     }
     drawProgram(b, assets, okno);
+    const blood = mobWorld?.blood;
+    if (blood && blood.phase <= 7) {
+      const image = assets.blood[blood.block - 1];
+      if (image) ctx.drawImage(imageDataToCanvas(image), 0, 105 * blood.phase, 120, 102, 520, BOTTOM_BAR.y, 120, 102);
+      drawAlignedText(ctx, assets.tiny, String(blood.amount), 580, BOTTOM_BAR.y + 51, 1, 1, fontColors(rgb555(31, 31, 31)));
+    }
     if (battlePress && assets.press && performance.now() < battlePress.until) {
       ctx.drawImage(imageDataToCanvas(assets.press), 0, (battlePress.d - 1) * 105, 120, 102, 520, BOTTOM_BAR.y, 120, 102);
     }
@@ -1122,7 +1161,7 @@ export function runDungeonView(
       const picnum = world.items?.[itemNumber - 1]?.vLetu[(smr << 2) + fly.animPos] ?? 0;
       return picnum ? raster.fly?.get(picnum) : raster.item.get(itemNumber);
     };
-    renderScene(frame, { map: state.map, textures: raster, sector: state.sector, direction: state.direction, ...(mobs ? { mobs } : {}), flies: visibleFlies, flySprite });
+    renderScene(frame, { map: state.map, textures: raster, sector: state.sector, direction: state.direction, ...(mobs ? { mobs } : {}), flies: visibleFlies, flySprite, spectxtrs: mobWorld?.spectxtrs ?? [] });
     frameImage.data.set(frame.toRgba(VIEW_HEIGHT));
     currentView.getContext('2d')?.putImageData(frameImage, 0, 0);
     ctx.putImageData(frameImage, VIEWPORT.x, VIEWPORT.y);

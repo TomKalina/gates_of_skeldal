@@ -3,8 +3,8 @@ import { vypocetZasahu } from './combat';
 import { playerHit, type Fighter } from './fighters';
 import { VLS } from './inventory';
 import { ItemPlace, ItemType, type ItemDef } from './items';
-import { MOB_START } from './mobs';
-import { MOB_BIG, MOB_PASSABLE, mobHit, type MobWorld } from './mob-world';
+import { MOB_START, type Mob } from './mobs';
+import { MOB_BIG, MOB_PASSABLE, mobHit, spreadNoise, type MobWorld } from './mob-world';
 
 export const FLY_NEHMOTNA = 1;
 export const FLY_DESTROY = 2;
@@ -40,7 +40,6 @@ export interface FlyContext {
   world: MobWorld;
   items: readonly ItemDef[];
   fighters: () => Fighter[];
-  onStop?: (sector: number) => void;
 }
 
 function item(ctx: FlyContext, fl: Fly): ItemDef | undefined {
@@ -76,7 +75,7 @@ export function throwFly(ctx: FlyContext, picked: number[], x: number, y: number
 }
 
 function stopFly(ctx: FlyContext, p: Fly, noise: boolean): void {
-  if (noise && ~p.flags & FLY_NEDULEZITA) ctx.onStop?.(p.sector);
+  if (noise && ~p.flags & FLY_NEDULEZITA) spreadNoise(ctx.world, p.sector);
   if (!(p.flags & FLY_DESTROY)) {
     const side = p.xpos >= 0 ? (p.smer + (p.ypos > 0 ? 1 : 0)) & 3 : (p.smer + (p.ypos < 0 ? 1 : 0) + 2) & 3;
     pushFloorItemGroup(ctx.world.map, p.sector, side, p.items);
@@ -106,7 +105,9 @@ function hitParty(ctx: FlyContext, sector: number, fl: Fly, it: ItemDef, all: bo
   for (const p of targets) {
     if (!all && (p.kondice < Math.trunc(p.vlastnosti[VLS.POHYB]! / 2) || p.vlastnosti[VLS.POHYB]! < 4)) kolik = 999;
     else if (!all) p.kondice--;
-    playerHit(p, vypocetZasahu(it.zmeny, p.vlastnosti, kolik, fl.damage, fl.hitBonus, false, ctx.world.rnd), ctx.world.battle, ctx.items);
+    const amount = vypocetZasahu(it.zmeny, p.vlastnosti, kolik, fl.damage, fl.hitBonus, false, ctx.world.rnd);
+    playerHit(p, amount, ctx.world.battle, ctx.items);
+    if (amount > 0) ctx.world.sound?.(`JAUU${ctx.world.rnd(2) + 1}${p.character.female ? 'F' : 'M'}.WAV`, sector);
   }
   return targets.length > 0;
 }
@@ -314,6 +315,33 @@ export function shootArrow(ctx: FlyContext, p: Fighter, bonus: number): boolean 
   const attackRoll = low + ctx.world.rnd(p.vlastnosti[VLS.UTOK_H]! - low);
   fly.hitBonus = attackRoll + Math.trunc(p.vlastnosti[VLS.OBRAT]! / 5) + bonus;
   fly.damage = p.vlastnosti[VLS.DAMAGE]!;
+  ctx.world.sound?.(ctx.world.rnd(2) ? 'SIP1.WAV' : 'SIP2.WAV', ctx.world.party.sector);
   ctx.world.motion = true;
   return true;
+}
+
+export function mobShoot(ctx: FlyContext, m: Mob): void {
+  const arrow = ctx.items.findIndex((it) => it.umisteni === ItemPlace.SIP && it.druh === ItemType.VRHACI);
+  if (arrow < 0) return;
+  const { world } = ctx;
+  const low = m.vlastnosti[VLS.UTOK_L]!;
+  const fly: Fly = {
+    sector: m.sector,
+    smer: m.dir,
+    xpos: -63,
+    ypos: 0,
+    zpos: 80,
+    items: [arrow + 1],
+    counter: 0,
+    animPos: 0,
+    flags: FLY_NEHMOTNA,
+    owner: -(world.mobs.indexOf(m) + 1),
+    speed: 32,
+    velocity: 0,
+    hitBonus: low + world.rnd(m.vlastnosti[VLS.UTOK_H]! - low + 1) + Math.trunc(m.vlastnosti[VLS.OBRAT]! / 5),
+    damage: m.vlastnosti[VLS.DAMAGE]!,
+    lives: ctx.items[arrow]?.userValue ?? 0,
+  };
+  world.flies ??= [];
+  world.flies.unshift(fly);
 }

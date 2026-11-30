@@ -8,6 +8,7 @@ import type { InventoryAssets } from './game/inventory-view';
 import type { Direction } from './game/dungeon';
 import { createCharacter, type Character } from './game/party';
 import { parsePostavyDat, withFullStrength } from './game/postavy';
+import { parseSoundTable, SoundBank } from './audio/sound-bank';
 import { MENU_ITEMS } from './gui/menu-nav';
 import type { HotspotMask } from './gui/hotspot-mask';
 import { openDDLArchive, type DDLArchive } from './formats/ddl-archive';
@@ -371,6 +372,7 @@ function loadRasterTextures(archive: DDLArchive, map: DungeonMap, itemAppearance
     ceil: hiColor(map.ceilTextures),
     mobs: loadMobSpriteSet(archive, map, enemyTemplates),
     fly: shaded(flightTextures),
+    kill: Array.from({ length: 10 }, (_, i) => `KILL${String(i).padStart(2, '0')}.PCX`).map((name) => shaded([name]).get(1)).filter((t): t is ShadedTexture => t !== undefined),
   };
 }
 
@@ -449,6 +451,7 @@ function loadDungeonChromeAssets(archive: DDLArchive, deskPanel: ImageData | und
   const battleMask = loadHotspotMaskIfPresent(archive, 'M_SOUBOJ.PCX');
   const battlePress = decodeIfPresent(archive, 'SOUBOJE2.PCX', 0);
   const battleHitBadge = decodeIfPresent(archive, 'PZASAH.PCX', 0);
+  const blood = ['KREVMIN.PCX', 'KREVMID.PCX', 'KREVMAX.PCX'].map((name) => decodeIfPresent(archive, name, 0));
   const fontBold = archive.extract('SADA16.FON');
   const fontLitt5 = archive.extract('FONT5X8.FON');
   if (battleBar && battleMask && fontBold && fontLitt5) {
@@ -460,6 +463,8 @@ function loadDungeonChromeAssets(archive: DDLArchive, deskPanel: ImageData | und
       labels: [],
       ...(battlePress ? { press: battlePress } : {}),
       ...(battleHitBadge ? { hitBadge: battleHitBadge } : {}),
+      blood: blood.filter((b): b is ImageData => b !== undefined),
+      tiny: tiny ? parseBitmapFont(tiny) : parseBitmapFont(fontLitt5),
     };
   }
   if (symbols && font6 && tiny) {
@@ -590,6 +595,8 @@ async function enterDungeon(
   const itemAppearance = itemsFile?.itemAppearance ?? [];
   const enemyBuffer = await tryAutoLoadMap('ENEMY.DAT');
   const enemyTemplates = enemyBuffer ? parseLegacyMobTable(new Uint8Array(enemyBuffer), 8) : [];
+  const soundDat = await tryAutoLoadMap('SOUND.DAT');
+  const sounds = { bank: new SoundBank((name) => archive.extract(name)), table: soundDat ? parseSoundTable(new Uint8Array(soundDat)) : [] };
 
   // MA_LOADL/MC_PASSFAIL map transitions (dungeon.ts's pendingTransition):
   // ITEMS.DAT is a single global catalog shared by every map (loaded once
@@ -620,7 +627,7 @@ async function enterDungeon(
     loadMap,
     levelTexts,
     inventoryAssets,
-    { items: itemsFile?.items ?? [], enemyTemplates, ...(mobControl ? { mobControl } : {}) },
+    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}) },
   );
   onEnter?.();
   await result; // resolves when KONEC is clicked

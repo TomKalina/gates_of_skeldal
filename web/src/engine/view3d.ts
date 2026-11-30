@@ -56,6 +56,7 @@ export interface View3dTextures {
   ceil: ReadonlyMap<number, HiColorTexture>;
   mobs?: ReadonlyMap<string, MobSprites>;
   fly?: ReadonlyMap<number, ShadedTexture>;
+  kill?: readonly ShadedTexture[];
 }
 
 export interface Rgb {
@@ -579,6 +580,19 @@ export interface SceneMobs {
   sprites: (mob: Mob) => MobSprites | undefined;
 }
 
+export function drawSpecTexture(frame: Frame, texture: ShadedTexture | undefined, celx: number, cely: number, xpos: number, dark: boolean): void {
+  if (!texture) return;
+  const pos = mapPos(celx, cely, 64, 64, 0);
+  let x = pos.x - idiv(((texture.width >> 1) + xpos) * pos.scale * 2, 320);
+  let clipl = 0;
+  if (x < 0) {
+    clipl = -x;
+    x = 0;
+  }
+  const clipr = VIEW_WIDTH - x;
+  if (clipr > 0) enemyDrawTransp(frame, texture, x, pos.y, texture.palettes, paletteBase(cely, dark), pos.scale * 2, pos.y, clipl, clipr, false);
+}
+
 function enemyDrawTransp(frame: Frame, texture: SpriteFrame, x0: number, row0: number, palette: Uint16Array, base: number, scale: number, maxspace: number, clipl: number, clipr: number, mirror: boolean): void {
   if (maxspace >= 470 || scale <= 0) return;
   const pcx = texture.width;
@@ -846,9 +860,10 @@ export interface SceneOptions {
   mobs?: SceneMobs;
   flies?: readonly Fly[];
   flySprite?: (fly: Fly, smr: number) => ShadedTexture | undefined;
+  spectxtrs?: readonly { sector: number; pos: number; xpos: number }[];
 }
 
-export function renderScene(frame: Frame, { map, textures, sector, direction, animCounter = 0, mobs, flies, flySprite }: SceneOptions): Minimap {
+export function renderScene(frame: Frame, { map, textures, sector, direction, animCounter = 0, mobs, flies, flySprite, spectxtrs }: SceneOptions): Minimap {
   const minimap = createMinimap(map, sector, direction, automappedOf(map));
   const dirs = [(direction - 1) & 3, direction, (direction + 1) & 3] as const;
   const backColor = rgb888(map.fadeColor.r, map.fadeColor.g, map.fadeColor.b);
@@ -976,6 +991,10 @@ export function renderScene(frame: Frame, { map, textures, sector, direction, an
     }
   }
 
+  function drawSpecTextures(celx: number, cely: number, s: number, dark: boolean): void {
+    for (const sp of spectxtrs ?? []) if (sp.sector === s) drawSpecTexture(frame, textures.kill?.[sp.pos], celx, cely, sp.xpos, dark);
+  }
+
   function drawFlyItems(celx: number, cely: number, s: number, dark: boolean): void {
     if (!flies || !flySprite) return;
     for (const p of flies) {
@@ -1032,11 +1051,13 @@ export function renderScene(frame: Frame, { map, textures, sector, direction, an
       if (right) {
         drawMob(right, direction, j, i, 0, shaded(right));
         drawFlyItems(j, i, right, shaded(right));
+        drawSpecTextures(j, i, right, shaded(right));
       }
       const left = j ? row[VIEW3D_X - j]! : 0;
       if (left) {
         drawMob(left, direction, -j, i, 0, shaded(left));
         drawFlyItems(-j, i, left, shaded(left));
+        drawSpecTextures(-j, i, left, shaded(left));
       }
     }
   }
