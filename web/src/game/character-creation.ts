@@ -343,7 +343,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     const used = usedPortraitSet();
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
     PORTRAIT_DISPLAY_ORDER.forEach((portrait, slot) => {
-      if (used.has(portrait) && portrait !== selectedPortrait) {
+      if (used.has(portrait)) {
         ctx.fillRect(FACE_GRID.x + slot * FACE_GRID.step, FACE_GRID.y, FACE_GRID.hitWidth, FACE_GRID.height);
       }
     });
@@ -734,7 +734,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     if (mode !== 'select') return;
     const portrait = PORTRAIT_DISPLAY_ORDER[slot];
     if (portrait === undefined) return;
-    if (usedPortraitSet().has(portrait) && portrait !== selectedPortrait) return;
+    if (usedPortraitSet().has(portrait)) return;
     selectedPortrait = portrait;
     bDisables = 0x6;
     if (!wasEnter) nameInput.value = texty(160 + slot);
