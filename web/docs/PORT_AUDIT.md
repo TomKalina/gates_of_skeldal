@@ -17,13 +17,13 @@ Status legend:
 | Area | Original files | State |
 |---|---|---|
 | 3D view and chrome | `engine1.c`, `engine2.c`, `builder.c`, drawing in `interfac.c` | PARTIAL. The static 3D view is a software port of the original renderer and matches the native game pixel for pixel at every compared 3D position; walk/turn transitions are ported. Spell and weapon MGIF animations, teleport/armageddon special textures, halucination, the screen shake, other party groups (`draw_players`), stoned and invisible monsters and the score numbers are drawn. Niche items (`draw_vyklenek`) are drawn. Missing: boat, `check_autofade`, ghost walls. |
-| Inventory, items, chargen | `inv.c`, `chargen.c` | PARTIAL. Inventory screen, equip rules, food/water, eating, drinking, potions and magic food (`thing_cast`), quiver, COMBITEM combining, weight/overload, `do_items_specs` (gold, runes, dust, book scrolls), party gold and `advance_vls` bonus spending are ported. SVITXT scrolls append to the book. Shops (screen, buy/sell, haggling, restock on map entry, state in the save) are ported. Missing: flute bar, rune bar (`bott_disp_rune`), demon item restrictions. |
-| Game loop and world | `realgame.c`, `skeldal.c`, `clk_map.c`, `specproc.c`, `macros.c`, `ach_events.c` | PARTIAL. The real game runs A_MAPMACR through the full macro VM (`game/map-script.ts`): every opcode, `do_action` with delayed actions, codelocks and teleport open/close, global flags and events, sector types (stairs, teleports, pits, plates, water, acid, lava, whirlpool, boat flag) and per-map state kept across map changes and in the save. The game clock (`game_time`) advances on TM_REGEN (every 500 timer ticks) and each battle round, fires MAGLOB timer events and ONROUND, and drives food/water/regeneration (`game/survival.ts`); underwater safe places follow the water-breathing item. Rest (`clk_sleep`/`sleep_players`) runs from the top bar and F4. MA_DIALG/MA_SSHOP, mob dialogs (`mob_alter`, `clk_mob_alter`) and `force_start_dialog` run dialogs and shops. Split party groups (`game/groups.ts`) give every member its own sector, direction, group and map; teleports play TELEPORT.MGF with the frame-6 switch and the whirlpool spins 8 turns. The end of the game shows the death screen and the load screen. Autosave runs on F5, before sleeping, after a battle and after an MA_LOADL map change; MA_STORY and dialog `lecho` append to the story file. Niches take and give items (`clk_touch_vyk`, MC_VYKEVENT). Missing: boat visuals, video and music hooks. |
+| Inventory, items, chargen | `inv.c`, `chargen.c` | PARTIAL. Inventory screen, equip rules, food/water, eating, drinking, potions and magic food (`thing_cast`), quiver, COMBITEM combining, weight/overload, `do_items_specs` (gold, runes, dust, book scrolls), party gold and `advance_vls` bonus spending are ported. SVITXT scrolls append to the book. Shops (screen, buy/sell, haggling, restock on map entry, state in the save) are ported. The flute bar (F key or using the flute) plays notes and checks direction melodies and MAGLOB_ONFLUTE events. Missing: rune bar (`bott_disp_rune`), demon item restrictions. |
+| Game loop and world | `realgame.c`, `skeldal.c`, `clk_map.c`, `specproc.c`, `macros.c`, `ach_events.c` | PARTIAL. The real game runs A_MAPMACR through the full macro VM (`game/map-script.ts`): every opcode, `do_action` with delayed actions, codelocks and teleport open/close, global flags and events, sector types (stairs, teleports, pits, plates, water, acid, lava, whirlpool, boat flag) and per-map state kept across map changes and in the save. The game clock (`game_time`) advances on TM_REGEN (every 500 timer ticks) and each battle round, fires MAGLOB timer events and ONROUND, and drives food/water/regeneration (`game/survival.ts`); underwater safe places follow the water-breathing item. Rest (`clk_sleep`/`sleep_players`) runs from the top bar and F4. MA_DIALG/MA_SSHOP, mob dialogs (`mob_alter`, `clk_mob_alter`) and `force_start_dialog` run dialogs and shops. Split party groups (`game/groups.ts`) give every member its own sector, direction, group and map; teleports play TELEPORT.MGF with the frame-6 switch and the whirlpool spins 8 turns. The end of the game shows the death screen and the load screen. Autosave runs on F5, before sleeping, after a battle and after an MA_LOADL map change; MA_STORY and dialog `lecho` append to the story file. Niches take and give items (`clk_touch_vyk`, MC_VYKEVENT). Map music, MA_MUSIC and MA_SOUND play through the ported mixer. Missing: boat visuals, the video hook (MA_PLAYA). |
 | Enemies | `enemy.c` | PARTIAL. Monsters are loaded, drawn 1:1 (stoned, invisible) and walk, watch, track members per sector, fight, drop money and items, pick up piles and corpses, teleport, run their specprocs, loop walk samples and respawn (MOB_RELOAD); their state and paths are saved. Missing: `send_mob_to`, console summons. |
 | Combat | `souboje.c` | PARTIAL. The turn-based battle runs in the real game: programming bar, initiative, melee, throwing and shooting, magic (rune and power bar, targets, scrolls, weapon spell procs, monster casting), monster attacks and shooting, damage, death, experience and levels, flight, groups by sector with per-member moves and flight, the view jumping to the acting member and weapon swing animations. Missing: the boat group flee. |
 | Magic | `kouzla.c` | DONE with notes. `game/magic.ts` ports the whole spell interpreter, casting, targets, specials, demons, timers and save/load; `game/rune-bar.ts` and `dungeon-view.ts` port the rune/power bar UI and the automap teleport target. Single-member teleports and summons work with split groups. See the Magic section for the remaining engine-side consumers (ghost walls, `set_blind`). |
 | Dialogs and screens | `dialogy.c`, `kniha.c`, `automap.c`, `globmap.c`, `menu.c`, `setup.c`, `console.c` | PARTIAL. Main menu, the full automap with notes and map menu, the world map, the book, the settings window, message boxes and the status line are ported and match the native screens. NPC dialogs (`game/dialogs.ts` interpreter, `game/dialog-screen.ts` window) and shops match the native screens. The console is missing. |
-| Save, sound, misc | `gamesave.c`, `sndandmus.c`, `lang.c`, `advconfig.c` | PARTIAL. Savegames work like the remake's `gamesave.c`: one localStorage entry per save file (`sav.<campaign>.<time>[-autosave]`), typed names, the save and load screens with the story preview, autosave with the autosave cleanup, the main-menu and death-screen load screens; the old single slot is migrated. Each save holds the whole S_SAVE content as JSON (position, settings, gold, runes, picked item, dynamic items, spells, party with demons, dialogs, destroyed items, shops, book, global events, play time, story) and the temp storage of every visited map (sides, sectors, mobs, flag map, dactions, macro states, codelocks, items, niches, flying items, enemy paths, automap, disclosed, notes). The native binary .SAV format is not written. Combat, monster and map-macro sounds play; music and other samples do not. |
+| Save, sound, misc | `gamesave.c`, `sndandmus.c`, `lang.c`, `advconfig.c` | PARTIAL. Savegames work like the remake's `gamesave.c`: one localStorage entry per save file (`sav.<campaign>.<time>[-autosave]`), typed names, the save and load screens with the story preview, autosave with the autosave cleanup, the main-menu and death-screen load screens; the old single slot is migrated. Each save holds the whole S_SAVE content as JSON (position, settings, gold, runes, picked item, dynamic items, spells, party with demons, dialogs, destroyed items, shops, book, global events, play time, story) and the temp storage of every visited map (sides, sectors, mobs, flag map, dactions, macro states, codelocks, items, niches, flying items, enemy paths, automap, disclosed, notes). The native binary .SAV format is not written. Sound is a 1:1 port of `sndandmus.c` and the SDL mixer (`audio/sndandmus.ts`, `audio/sound-device.ts`, `audio/mixer.ts`): 20 effect channels with priorities, the dungeon sound map with stereo by side, looping and offset samples with their own frequency, random stereo, the per-map and menu playlists, MUS streaming with the ring-buffer crossfade, master/music/effect volume, bass, treble and channel swap. The AudioContext starts on the first user gesture. |
 | Not needed | `chargen2.c`, `dlglib.c`, `wizard.c` (not in the CMake build), `transav.c`, `encrypt.c`, `gen_stringtable.c`, `serial.c` (tools) | N/A |
 
 ### Cross-cutting findings
@@ -39,18 +39,18 @@ Status legend:
 
 Ordered by impact on playing the game from start to finish and on the 1:1 look. Each line is a candidate phase.
 
-1. **Map scripting leftovers**: boat drawing and background mode, positional/looping macro sounds.
-2. **Character runtime leftovers**: flute bar, rune bar (`bott_disp_rune`), top-bar `play_fx` sparkle, `utek` kept across the end of a battle, demon item restrictions.
-3. **Monster leftovers**: `send_mob_to`, console summons (`load_enemy_to_map`), stereo for monster samples.
+1. **Map scripting leftovers**: boat drawing and background mode.
+2. **Character runtime leftovers**: rune bar (`bott_disp_rune`), top-bar `play_fx` sparkle, `utek` kept across the end of a battle, demon item restrictions.
+3. **Monster leftovers**: `send_mob_to`, console summons (`load_enemy_to_map`).
 4. **Combat leftovers**: boat group flee (`group_flee`), party bar status icons.
 5. **NPC dialog leftovers**: dialog MGIF animations (`run_anim`, no data uses op 161), `play_fx_at(FX_BOOK)`, `EX_AUTOOPENBOOK`, mouse cursor H_MS_WHO.
 6. **Rendering leftovers**: boat, `check_autofade`, ghost walls / true seeing for walls (alpha `show_cel2`), blood. The core renderer is done (see [Native comparison](#native-comparison)).
 7. **Save/load leftovers**: the `play_fx_at(FX_SAVE)` sparkle, `MAGLOB_AFTERBATTLE` before the after-battle autosave, the blinking input cursor in the save-name window, native .SAV compatibility (out of scope).
 8. **Magic leftovers**: true seeing for walls, `set_blind`.
 9. **Shop leftovers**: blinking input cursor in the haggle window (drawn steady), `isdemon` check in `put_item_to_inv`.
-10. **Audio**: per-map music playlist (`level_texts[0]`), stereo panning, door/item/UI samples. Combat and monster samples play through `audio/sound-bank.ts`.
+10. **Audio**: done in phase 8. Left: the mixer runs on the main thread (ScriptProcessorNode) instead of an audio thread, MUS files are fetched on demand so a new track starts after the download, and the video sound path (`PrepareVideoSound`) belongs to phase 9.
 11. **Navigation screens**: done in phase 4 except the mouse cursors (H_MS_WHO, H_MS_ZARE), `play_fx_at(FX_BOOK)` and the `exploration_minimap` ini option (no ini in the web port; `DungeonWorld.minimap` exists).
-12. **Menus and video**: logo animation, version text, menu music, MGIF player (intro, credits, end text), chargen polish (delete mode, default names, Accept lock until bonus points are spent).
+12. **Menus and video**: logo animation, version text, MGIF player (intro, credits, end text), chargen polish (delete mode, default names, Accept lock until bonus points are spent).
 
 ## Native comparison
 
@@ -153,7 +153,8 @@ Known limits: static frames only, so walk/turn transitions are checked by unit t
 | `other_draw` | `draw`, `drawMagicOverlay` | PARTIAL | `draw_spell` ported; no `draw_fx`, console. |
 | `bott_draw_normal`, `bott_clear` | `party-bar.ts:drawPartyBar`, `dungeon-view.ts:partyBarMembers` | PARTIAL | Group sort (portrait sort setting), group colours and digits (`-` for another map), off-sector `trans_bar25`, selection frame, battle facing arrows and damage badge. Missing the status icons (bonus, spell, water, food). |
 | `bott_disp_text` family | `status-line.ts:drawBottText`, `bottTimerTick`; `statusText` in `drawBottomBar` | DONE | DESK (battle bar in battle) + `create_frame` + FBOLD wrapped at 390, cleared after MSG_DELAY ticks. A repeated identical text does not restart the timer. |
-| `bott_draw_rune`, `bott_disp_rune`, fletna bars, `bott_draw(_proc)` | none | MISSING | |
+| `bott_draw_rune`, `bott_disp_rune`, `bott_draw(_proc)` | none | MISSING | |
+| `bott_fletna_normal`, `bott_draw_fletna` | `dungeon-view.ts:drawFluteBar/bottDrawFletna` | DONE | STUPNICE.PCX, texty[174] and the note names texty[180..191] in yellow TINY.FON. A status text replaces the bar like BOTT_TEXT; clicking the portrait area closes it like `start_invetory`. |
 | `draw_spell`, `display_spell_in_icone`, `chveni` | `rune-bar.ts:drawSpellDef`, `dungeon-view.ts:drawMagicOverlay`, `stepChveni` | DONE | SPELLDEF phases advance once per scene tick. |
 | `draw_small_icone` | `rune-bar.ts:drawSmallIcon` | DONE | Bonus, spell, thirst and hunger icons from POSTUP.PCX. |
 | `draw_blood`, `draw_fx`, `play_fx(_at)` | none | MISSING | |
@@ -181,8 +182,8 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`), `party.ts:deposit
 ### game/inv.c (3279 lines)
 | Original function(s) | Port location | Status | Notes |
 |---|---|---|---|
-| `load_items` | `formats/items-file.ts`, `items.ts`, `map-script.ts:specialItems` | PARTIAL | Item list, faces 0/2/3, weapon attack MGIFs (section 5), `water_breath`/`flute_item`. Skips section 4 (spell effects) and the sound list. |
-| `init_item_sounds`, `item_sound_event` | none | MISSING | |
+| `load_items` | `formats/items-file.ts`, `items.ts`, `map-script.ts:specialItems` | PARTIAL | Item list, faces 0/2/3, weapon attack MGIFs (section 5), the sound list (SV_SNDLIST, empty names kept like `prepare_graphics`), `water_breath`/`flute_item`. Skips section 4 (spell effects). |
+| `init_item_sounds`, `item_sound_event` | `formats/items-file.ts:readHandleNameList`, `dungeon-view.ts:itemSoundEvent`, `fly.ts:stopFly/interruptFly` | DONE | A landing or destroyed flying item plays its sound at its sector. |
 | `ico_extract`, `place_human_item` | `item-icons.ts`, `inventory-view.ts:drawHuman` | DONE | |
 | `expand_itemlist`, `duplic_item`, `create_unique_item`, `destroy_items`, `create_item_money` | none | MISSING | No runtime item creation. |
 | `load_item_map`, `push_item`, `pop_item`, `count_items_*`, `find_item` | `map-file.ts`, `dungeon.ts`, `inventory-logic.ts` | PARTIAL | Pile push/pop works; counters only in unwired code. |
@@ -191,7 +192,7 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`), `party.ts:deposit
 | `put_item_to_inv` | `party.ts:depositItems` | DONE | PL_SIP quiver shortcut and `neprezbrojit`; no demon check. |
 | `prepocitat_postavu` | `inventory.ts:computeVlastnosti`, `clampToVlastnosti`, `fighters.ts:recalcFighter` | DONE | Lives/kondice/food/water clamps after equipment changes. |
 | `definuj_postavy` | `postavy.ts:parsePostavyDat`, `parsePostavyRunes` | PARTIAL | Templates feed the snapshot party, the demon forms and dialog joins (`ScriptWorld.templates`); starting runes come from keys 64-68. |
-| `inv_najist`, `inv_napit`, `inv_quaf`, `inv_use_spec` | `inventory.ts:humanClick/useItem`, `dungeon-view.ts:useItem` | PARTIAL | Food/water raise `jidlo`/`voda` by `user_value*HODINA` up to the max, items destroyed, JIDLO/LEKTVAR samples, potions and magic food run `thing_cast`. Flute goes back to the backpack; the flute bar is missing. |
+| `inv_najist`, `inv_napit`, `inv_quaf`, `inv_use_spec` | `inventory.ts:humanClick/useItem`, `dungeon-view.ts:useItem` | PARTIAL | Food/water raise `jidlo`/`voda` by `user_value*HODINA` up to the max, items destroyed, JIDLO/LEKTVAR samples on channel 1, potions and magic food run `thing_cast`. Using the flute opens the flute bar and puts it back in the backpack. |
 | `check_jidlo_voda`, `check_map_specials`, `umirani_postavy`, `pomala_regenerace_postavy`, `sleep_regenerace`, `real_regeneration` | `survival.ts`, `dungeon-view.ts:regenTimer` | DONE | TM_REGEN every 500 timer ticks while the map view is wired; `E_KOUZLO_KOLO` runs `kouzla_kola`. EX_NOHUNGRY assumed off. |
 | `display_items_in_inv`, `display_rings`, `write_human_big_name`, `write_pocet_sipu` | `inventory-view.ts` | DONE | |
 | `build_items_wearing`, `display_items_wearing` | `inventory-view.ts:drawHuman`, `human-sprite.ts:buildItemsWearing` | PARTIAL | The 3D view sprite is ported with stoned and invisible variants; the inventory screen still draws RGBA sprites without them. |
@@ -257,7 +258,7 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`), `party.ts:deposit
 | Groups (`zmen_skupinu`, `sort_groups`, `add_to_group`, `group_all`, `mrtva_skupina`, `auto_group`) | `groups.ts`, `dungeon-view.ts` | DONE | Per-member sector, direction, group and map (`inmap`, negative sector on another map like `game_big_circle`); keys 1-6, Ctrl+portrait, G/Insert, the group button; current group saved. |
 | Teleports, pits | `map-script.ts:checkPostavyTeleport`, `postavyTeleportGroup/Effect`, `postavyPropadnout`, `dungeon-view.ts:teleportEffectStart` | DONE | Per member bits; TELEPORT.MGF with TELEP spectxtrs switches the view at frame 6 and freezes the game until it ends, nested effects are ignored (`zavora`), teleport sectors with a visible secondary wall play it. |
 | `sleep_players`, `key_break_sleep`, `clk_sleep` | `survival.ts:startSleep/sleepStep/endSleep`, `dungeon-view.ts:clkSleep/sleepTick/drawSleep` | DONE | Black viewport, texty[71] hour counter held 4 timer ticks per hour, key/click break, ME_MESTO refusal. `autosave()` runs after MAGLOB_STARTSLEEP. |
-| `game_keyboard` | `dungeon-view.ts:onKeydown` | PARTIAL | Arrows, I, 1-6 (`add_to_group` + `zmen_skupinu`), G/Insert, Tab/M, Esc, F1-F4, F6, F7. Missing WASD/Q/E, strafe, Space, Enter, F5, flute. |
+| `game_keyboard` | `dungeon-view.ts:onKeydown` | PARTIAL | Arrows, I, 1-6 (`add_to_group` + `zmen_skupinu`), G/Insert, Tab/M, Esc, F1-F4, F6, F7, F (flute bar when a member in the view sector carries the flute). Missing WASD/Q/E, strafe, Space, Enter, F5. |
 | `start_dialog` | `dungeon-view.ts:startDialog` | DONE | Immediate in battle, else deferred to the next `calc_game`/step. |
 | `sector0`, `do_halucinace`, `hide_ms_at` | none | MISSING | |
 
@@ -271,7 +272,7 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`), `party.ts:deposit
 | Timer family (`add_to_timer`, `do_timer`, …) | `platform/events.ts`; `dungeon-view.ts:tickLoop` | PARTIAL | TM_SCENE is the 125 ms tick (5 timer ticks of 25 ms); TM_REGEN is a 500-tick counter on it, reset whenever the map view is unwired. No generic timer list. |
 | `wire_main_functs`, `unwire_main_functs` | `runDungeonView` | PARTIAL | |
 | `real_regeneration`, `check_jidlo_voda`, `check_map_specials` | `survival.ts` | DONE | |
-| `back_music` | none | MISSING | |
+| `back_music` | `audio/web-audio.ts:mixToOutputs` | DONE | `mix_back_sound` runs before every mixed block instead of on TM_BACK_MUSIC; the ring buffer is refilled the same way. |
 | `enter_game`, `game_big_circle` | `main.ts:enterDungeon`, `dungeon-view.ts:enterLevel` | PARTIAL | MC_STARTLEV pass, leaving place, GlobEventList reset, shop reroll, `autosave_on_enter` after MA_LOADL. |
 | `new_game`, `start`, `init_game` | `main.ts:boot` | PARTIAL | No intro movie. |
 | `load_saved_game`, `any_save` | `main.ts:loadSavedGame`, `saveload-screen.ts:runLoadMenu`, `save.ts:anySave` | DONE | TOPBAR_E and DESK with the load screen (`wire_save_load(4)`), all campaigns; a failed load shows texty[79] and the screen again. `any_save` is ported but the intro skip it drives is not (no intro video). |
@@ -290,7 +291,7 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`), `party.ts:deposit
 | `clk_saveload` | `dungeon-view.ts:clkSaveload` | DONE | texty[81] for save in battle, MAGLOB_CLICKSAVE, from the top bar, F2/F3, setup, dialogs and battle. |
 | `spell_casting`, portrait branch of `start_invetory` | `TOPBAR_BUTTONS.spell`, F7, `wireFlyCasting` | DONE | No H_MS_WHO cursor. |
 | `go_map`, `go_book`, `clk_sleep`, `game_setup` | `TOPBAR_BUTTONS`, `openAutomap`, `goBook`, `clkSleep`, `gameSetup`; F1, F4, F6, Tab/M | DONE | Rects follow `game_clk_map`; also wired from battle (`clk_souboje`). F5 runs `do_autosave` outside battle. |
-| `clk_group_all`, `clk_mob_alter`, `clk_throw`, `clk_fly_cursor`, `sing_song_clk`, `clk_enter` | `dungeon-view.ts:onMouseDown` | PARTIAL | `clk_group_all` (499,379), `clk_mob_alter` and `clk_throw` exist; the others are missing. |
+| `clk_group_all`, `clk_mob_alter`, `clk_throw`, `clk_fly_cursor`, `sing_song_clk`, `clk_enter` | `dungeon-view.ts:onMouseDown/onMouseUp/onMouseMove`, `singSongClk` | PARTIAL | `clk_group_all` (499,379), `clk_mob_alter`, `clk_throw` and `sing_song_clk` (STUPNI_M.PCX mask, press starts the note, release or leaving the notes stops it and arms TM_FLETNA for 100 ticks) exist; the others are missing. |
 | Click-map machinery | if-chain in `onMouseDown` | PARTIAL | No fallthrough, cursors, input lock. |
 
 ### game/specproc.c (699 lines)
@@ -314,14 +315,14 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`), `party.ts:deposit
 | `macro_send_act` | MA_SENDA | DONE | |
 | `macro_load_another_map` | `map-script.ts`, `dungeon-view.ts:enterLevel` | DONE | Any trigger; MAGLOB_LEAVEMAP; refused in battle. |
 | MA_ENDGM | `execMacro` | PARTIAL | Overlay text only (`konec_hry` belongs to the ending phase). |
-| `macro_sound` | MA_SOUND | PARTIAL | `sound_side_flags` gate; plays the WAV once through the sound bank with distance volume; no loops, offsets, frequency or random stereo. |
+| `macro_sound` | MA_SOUND, `dungeon-view.ts` script host `sound` | DONE | `sound_side_flags` gate, then `play_effekt` with the source sector and side (or non-positional when the macro has no sector). |
 | `macro_fireball` | MA_FIREB, `dungeon-view.ts:scriptFireball` | DONE | Uses ITF_DESTROY=0x1 from globals.h (fly.ts's own throw path uses 0x10). |
 | `macro_drop_item`, `macro_create_item`, `ma_drop_money`, `create_unique_item`, `create_item_money`, `destroy_items` | `map-script.ts` | DONE | Dynamic items are appended to the item list (ITF_DUPLIC/ITF_FREE). |
 | `swap_sectors`, `propadnout`, `hit_player`, `ma_send_experience`, `ma_move_group`, `ma_control_mob`, `cancel_action`, `macro_register_global_event`, `GlobEvent`, `change_flag`/`test_flag` | `map-script.ts` | DONE | MA_MOVEG moves the triggered members; TRIG_GROUP/TRIG_SECTOR use groups and member sectors; MA_LOADL runs `group_all` first. |
 | MA_WBOOK | `MapScriptHost.book`, `dungeon-view.ts:addTextToBook` | DONE | No `play_fx_at(FX_BOOK)` sparkle. |
 | MA_DIALG, MA_SSHOP | `dungeon-view.ts:scriptHost.dialog/shop` | DONE | |
 | MA_STORY | `dungeon-view.ts:scriptHost.story` | DONE | Appends the level text and a newline to `ScriptWorld.story` (`write_story_text`). |
-| MA_PLAYA, MA_MUSIC | `MapScriptHost` optional hooks | MISSING | Video and music phases. |
+| MA_PLAYA, MA_MUSIC | `MapScriptHost` optional hooks, `dungeon-view.ts` script host `music` | PARTIAL | MA_MUSIC (`macro_change_music`) builds the playlist from the level text and changes the music. MA_PLAYA (and its `mute_all_tracks(1)`) belongs to the video phase. |
 | `save_codelocks`, `load_codelocks`, `save_load_trigger` | `map-state.ts` (codelocks), `callMacroEx` (trigger save/restore) | DONE | |
 
 ### game/ach_events.c (66 lines)
@@ -334,7 +335,7 @@ Steam achievement hooks: MISSING, no gameplay impact.
 | `type_text(_v2)` | `character-creation.ts` | PARTIAL | |
 | `labyrinth_find_path` | `mob-ai.ts:findPath` | PARTIAL | |
 | `enc_open`, `load_string_list_ex` | `enc-file.ts` | DONE | |
-| Flute (`fletna_*`) | none | MISSING | Setup widgets: see the drawing table. `ask_save_dialog` is ported (see the drawing table). |
+| Flute (`fletna_*`, `check_fletna`, `check_global_fletna`, `compareMelody`) | `game/flute.ts`, `dungeon-view.ts:fluteTimerTick` | DONE | The 13-byte note buffer with its shift quirk, the four direction melodies on S_FLT_SMER sectors, the wrong-melody sample from `srand(sector+dir)` with the macOS libc `rand()` sequence, global melodies against MAGLOB_ONFLUTE1..8 level texts. Setup widgets: see the drawing table. `ask_save_dialog` is ported (see the drawing table). |
 | `start_check`, `read_serial`, `crash_event*`, `show_jrc_logo` | none | N/A | |
 
 ## Enemies
@@ -344,7 +345,7 @@ Steam achievement hooks: MISSING, no gameplay impact.
 |---|---|---|---|
 | `load_enemies`, A_MAPMOBS, A_MOBS, ENEMY.DAT legacy records | `mob-world.ts:loadEnemies`, `mobs.ts:parseLegacyMobTable` | DONE | Including the duplicate-sector overwrite and random palette. |
 | `register_mob_graphics`, `col_load` | `main.ts:loadMobSprites` | DONE | |
-| `register_mob_sounds`, `mob_sound_event`, `mob_reload`, `init_mobs` | `mob-world.ts:mobSoundEvent`, `mobReload`, `audio/sound-bank.ts:playTrack` | PARTIAL | Walk samples play on a per-monster track, loop with MOB_SAMPLE_LOOP and stop when the monster halts; MOB_RELOAD respawn every 11 spell rounds (not while sleeping). No stereo. |
+| `register_mob_sounds`, `mob_sound_event`, `mob_reload`, `init_mobs` | `mob-world.ts:mobSoundEvent`, `mobReload`, `audio/sndandmus.ts:playSampleAtSector/stopTrackFree` | DONE | Walk samples play on track 256+mob, loop with MOB_SAMPLE_LOOP, stop with `stop_track_free` when the monster halts and pan by the dungeon sound map; MOB_RELOAD respawn every 11 spell rounds (not while sleeping). |
 | `mob_pocet_vychodu`, `mob_check_next_sector`, `mob_vyber_vychod`, `najdi_cestu` | `mob-ai.ts` | DONE | |
 | `rozhodni_o_smeru`, `mobs_live`, `mob_check`, `mob_step_next`, `otoc_moba`, `calc_mobs`, `return_home`, `stop_mob`, `uhni_mobe`, `miri_middle` | `mob-world.ts` | DONE | Ticks every 125 ms (`gamespeed` 5 × 25 ms). Teleports, MOB_PICK/MOB_PICKING, specproc WALK, plate rechecks and the battle walk sound included. |
 | `je_mozne_videt`, `q_vidis_postavu`, `mob_test_na_bitvu`, `q_zacit_souboj`, `check_all_mobs`, `mob_alter` | `mob-world.ts` | PARTIAL | Per member: invisible members are skipped unless MOB_SENSE, surprise checks each member's facing, `att_sect` picks the battle's first member. A mob that would start a battle stops next to the party; dialog mobs start their dialog (`MobWorld.startDialog`). |
@@ -449,7 +450,7 @@ Steam achievement hooks: MISSING, no gameplay impact.
 ### game/menu.c (655 lines)
 | Original function(s) | Port location | Status | Notes |
 |---|---|---|---|
-| `enter_menu`, `init_menu_entries` | `main-menu.ts`, `main.ts` | PARTIAL | Static LOGO00 only; no menu music, no version text. |
+| `enter_menu`, `init_menu_entries` | `main-menu.ts`, `main.ts` | PARTIAL | Static LOGO00 only, no version text. Menu music: `create_playlist(texty[1])` once, the next track on the first `enter_menu`; returning from a game session restarts it. |
 | `prehraj_animaci_v_menu`, `nahraj_rozdilovy_pcx`, `rozdily` | none | MISSING | 30-frame logo animation. |
 | `zobraz_podle_masky`, `promacknuti`, `vymacknout`, `click`, `klavesnice` | `main-menu.ts`, `gui/menu-nav.ts` | DONE | |
 | Credits (`titles`, `run_titles`, …) | none | MISSING | |
@@ -460,7 +461,7 @@ Steam achievement hooks: MISSING, no gameplay impact.
 | Original function(s) | Port location | Status | Notes |
 |---|---|---|---|
 | `new_setup`, `show_setup_desktop`, `checkbox_animator`, `exit_setup`, `setup_keyboard`, `unwire_setup` | `setup-screen.ts`, `dungeon-view.ts:gameSetup/exitSetup/onSetup*` | DONE | Matches the native window. Settings persist in localStorage (no ini) and ride in every save like S_SAVE (loading a game applies them). |
-| `do_setup_change`, `change_zoom`, `change_turn` | `setup-screen.ts:changeSlider/clickCheckbox`, `applySettings` | PARTIAL | Effect and master volume scale the sound bank, speed slider scales the game timer, walk/turn speed drive the transitions (0 = no animation), fast battles, autoattack, show names (other groups' names) and portrait sort (`sort_groups`) are used. Music, bass, treble, channel swap and the CRT filter are stored only. |
+| `do_setup_change`, `change_zoom`, `change_turn` | `setup-screen.ts:changeSlider/clickCheckbox`, `applySettings` | PARTIAL | Effect and master volume scale the sound bank, speed slider scales the game timer, walk/turn speed drive the transitions (0 = no animation), fast battles, autoattack, show names (other groups' names) and portrait sort (`sort_groups`) are used. Master, music and effect volume, bass, treble and channel swap go to `set_snd_effect` (`audio/sound-device.ts:applySoundSettings`). The CRT filter is stored only. |
 | `GamePause`, `GameResume` | none | N/A | Unreachable in the original (the key is commented out). |
 
 ### game/console.c (814 lines)
@@ -482,12 +483,14 @@ Debug console and commands: MISSING, low priority.
 ### game/sndandmus.c (724 lines)
 | Original function(s) | Port location | Status | Notes |
 |---|---|---|---|
-| `wav_load` | `audio/wav.ts` | UNWIRED | |
-| MUS decode | `audio/mus.ts` | UNWIRED | |
-| Mixer output | `audio/playback.ts` | UNWIRED | No AudioContext anywhere. |
-| Playlist (`create_playlist`, …) | none | MISSING | |
-| `play_effekt`, positional ambient (`build_dungeon_sound_map`) | `dungeon-view.ts` script host `sound` | PARTIAL | MA_SOUND plays once with distance volume; no channels, loops or ambient map. |
-| `play_sample_at_sector/channel`, channel management, sound table, flute | none | MISSING | |
+| `wav_load` | `audio/wav.ts`, `audio/sndandmus.ts:sample` | DONE | Decoded once per name and cached like the handle. |
+| MUS decode (`libs/music.cpp`) | `audio/mus.ts:MusStream` | DONE | Block-by-block streaming with `put_back`, including the zero-code quirk. `decodeMus` stays for the tests. |
+| SDL mixer (`platform/sdl/wave_source.h`, `wave_mixer.h`, `sound_mixer.h`, `sound_filter.cpp`) | `audio/mixer.ts` | DONE | Linear interpolation (the stereo frame quirk too), loops, `break_loop`, `stop_after`, per-sample volume fades at 2e-4, the RBJ low/high shelf at 200/2000 Hz and the clip factor, in float32. |
+| Platform sound (`platform/sdl/sound.cpp`) | `audio/sound-device.ts`, `audio/web-audio.ts` | DONE | Channel presets, master/effect/music volume, swap, bass/treble in dB (`data/25`), the 0x40000-byte music ring buffer with `fade_music`, `stop_music`, the alternating music tracks and the end-of-song callback. Mixed at 44.1 kHz in 1024-sample blocks by a ScriptProcessorNode on the main thread; the AudioContext starts on the first pointer or key event. MUS files load asynchronously, so a new track starts once fetched. `audio/playback.ts` and `audio/sound-bank.ts` (except `parseSoundTable`) are no longer used. |
+| Playlist (`create_playlist`, `get_next_music_from_playlist`, `purge_playlist`) | `audio/sndandmus.ts` | DONE | RANDOM/FORWARD/FIRST, the played marks and the missing-file stop. A file is treated as missing once its fetch failed. |
+| `play_effekt`, `recalc_volumes`, `build_dungeon_sound_map`, `set_channel_volume_from_sector`, `calc_volume` | `audio/sndandmus.ts`, `dungeon-view.ts:recalcVolumes/syncSoundView` | DONE | Distance per listener side through SD_TRANSPARENT sides (BFS with the 128-entry wrapping queue, depth 32), stereo by side, random stereo (bit 8), offsets, own frequency and loops; out-of-earshot looping tracks start when the party comes near. `recalc_volumes` runs whenever the view sector or direction changes and when the main view is wired again (closing inventory, map, book, setup, dialogs, shops, runes, message boxes, battle start and end). |
+| `play_sample_at_sector/channel`, `find_free_channel`, `release_channel`, `stop_track(_free)`, `mute_all_tracks`, `kill_all_sounds`, `test_playing`, `enable_sound` | `audio/sndandmus.ts` | DONE | UI samples on channels 20+ (PUT_INV 0, OBLECI/JIDLO/LEKTVAR/KNIHA/OBCHOD 1, TELEPIN 2, spell sounds 0). Overlays mute positional tracks, sleeping disables sound, map changes and loads kill all sounds and purge the playlist. |
+| `start_play_flute`, `stop_play_flute` | `audio/sndandmus.ts` | DONE | FLETNA.WAV at 16000·2^(note/12) Hz, 0x1665 bytes looping from 0xADE, the tail on release, eight rotating channels from 30. |
 
 ### Other files
 | File | Status | Notes |
