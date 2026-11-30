@@ -33,11 +33,13 @@ import {
   type DungeonMap,
   type MapSide,
 } from '../formats/map-file';
+import { MC } from './macros';
 
 interface ChannelResult {
   packed: number;
   flags: number;
   changed: boolean;
+  settled: number | null;
 }
 
 // One channel's worth of calc_animations' body (the prim block and the
@@ -50,6 +52,7 @@ function stepChannel(packed: number, animFlag: number, forvFlag: number, gabFlag
   let j = packed >> 4;
   const k = packed & 0xf;
   const forv = (flags & forvFlag) !== 0;
+  let settled: number | null = null;
 
   if (flags & animFlag) {
     if ((flags & gabFlag) !== 0 && (j === 0 || j === k)) {
@@ -63,35 +66,43 @@ function stepChannel(packed: number, animFlag: number, forvFlag: number, gabFlag
     if (restore !== undefined && k && j + (forv ? 0 : 1) === k) flags = (flags & ~0xff) | restore;
     if (j > k) j = k;
     else if (j < 0) j = 0;
+    else settled = j;
     if (j === k && (flags & gabFlag) !== 0) flags &= ~forvFlag;
   }
 
-  return { packed: (j << 4) | k, flags, changed: (packed >> 4) !== j };
+  return { packed: (j << 4) | k, flags, changed: (packed >> 4) !== j, settled };
 }
 
 // Mutates the side in place. Returns whether either channel's frame
 // actually changed (callers use this to decide whether a redraw/further
 // tick is warranted).
-export function stepSide(side: MapSide, restore?: number): boolean {
+export function stepSide(side: MapSide, restore?: number, onAnim?: (flags: number, soundFlags: number) => void): boolean {
   const pk = side.primAnim & 0xf;
   const sk = side.secAnim & 0xf;
   if (pk === 0 && sk === 0) return false;
 
+  const soundFlags = side.flags;
   const prim = stepChannel(side.primAnim, SD_PRIM_ANIM, SD_PRIM_FORV, SD_PRIM_GAB, side.flags, restore);
   const sec = stepChannel(side.secAnim, SD_SEC_ANIM, SD_SEC_FORV, SD_SEC_GAB, prim.flags, pk ? undefined : restore);
   side.primAnim = prim.packed;
   side.secAnim = sec.packed;
   side.flags = sec.flags;
 
+  if (onAnim) {
+    const pj = prim.packed >> 4;
+    if (prim.settled !== null) onAnim(MC.ANIM | (pj & 1 ? MC.ANIM2 : 0) | (pj ? 0 : MC.CLOSEDOOR) | (pj === pk ? MC.OPENDOOR : 0), soundFlags);
+    if (sec.settled !== null && !pk) onAnim(MC.ANIM | (sec.settled & 1 ? MC.ANIM2 : 0) | (pj ? 0 : MC.CLOSEDOOR), soundFlags);
+  }
+
   return prim.changed || sec.changed;
 }
 
 // calc_animations() iterates every side in the map once per tick.
-export function stepAllAnimations(map: DungeonMap): boolean {
+export function stepAllAnimations(map: DungeonMap, onAnim?: (side: number, flags: number, soundFlags: number) => void): boolean {
   let changed = false;
   const flagMap = flagMapOf(map);
   map.sides.forEach((side, i) => {
-    if (stepSide(side, flagMap[i])) changed = true;
+    if (stepSide(side, flagMap[i], onAnim && ((flags, soundFlags) => onAnim(i, flags, soundFlags)))) changed = true;
   });
   return changed;
 }

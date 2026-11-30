@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { A_OPEN_CLOSE, flagMapOf, SD_PLAY_IMPS, SD_PRIM_ANIM, SD_PRIM_FORV, SD_PRIM_GAB, SD_SEC_FORV, SD_SEC_GAB, toggleDoor, type DungeonMap, type MapSide } from '../formats/map-file';
 import { stepAllAnimations, stepSide } from './animation';
+import { MC } from './macros';
 
 // A door like the real sector 14/15 one: prim unused (pk=0), sec is a
 // 7-frame sequence (sk=7) starting closed (sj=0), SD_PLAY_IMPS set.
@@ -142,5 +143,30 @@ describe('stepAllAnimations', () => {
   it('reports false once every side has settled (no more frames to advance)', () => {
     const map = singleSideMap(blankSide());
     expect(stepAllAnimations(map)).toBe(false);
+  });
+});
+
+describe('stepAllAnimations macro triggers', () => {
+  function blankSide(): MapSide {
+    return { prim: 0, sec: 0, oblouk: 0, sectorTag: 0, sideTag: 0, flags: 0, primAnim: 0, secAnim: 0, action: 0 };
+  }
+
+  it('fires MC_ANIM with MC_OPENDOOR on the last primary frame', () => {
+    const door: MapSide = { ...blankSide(), prim: 1, primAnim: 2, flags: SD_PRIM_FORV };
+    const map: DungeonMap = { ...singleSideMap(door), sides: [door, blankSide(), blankSide(), blankSide()] };
+    const calls: number[] = [];
+    stepAllAnimations(map, (side, flags) => calls.push(side, flags));
+    stepAllAnimations(map, (side, flags) => calls.push(side, flags));
+    stepAllAnimations(map, (side, flags) => calls.push(side, flags));
+    expect(calls).toEqual([0, MC.ANIM | MC.ANIM2, 0, MC.ANIM | MC.OPENDOOR]);
+  });
+
+  it('fires MC_CLOSEDOOR for secondary-only doors', () => {
+    const door = closedDoor();
+    const map: DungeonMap = { ...singleSideMap(door), sides: [door, blankSide(), blankSide(), blankSide()] };
+    toggleDoor(map, 0, 0);
+    const calls: number[] = [];
+    stepAllAnimations(map, (side, flags) => calls.push(side, flags));
+    expect(calls).toEqual([0, MC.ANIM | MC.ANIM2 | MC.CLOSEDOOR]);
   });
 });
