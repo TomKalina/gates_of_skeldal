@@ -3,11 +3,12 @@ import { parseSnapshotParam } from './snapshot';
 
 describe('parseSnapshotParam', () => {
   it('reads name, map, sector and direction', () => {
-    expect(parseSnapshotParam('hut:lespred.map:120:2')).toEqual({ name: 'hut', mapName: 'LESPRED.MAP', sector: 120, direction: 2 });
+    expect(parseSnapshotParam('hut:lespred.map:120:2')).toEqual({ name: 'hut', mapName: 'LESPRED.MAP', sector: 120, direction: 2, automap: false });
   });
 
   it('falls back to the map start when no sector is given', () => {
-    expect(parseSnapshotParam('start:LESPRED.MAP')).toEqual({ name: 'start', mapName: 'LESPRED.MAP', sector: null, direction: 0 });
+    expect(parseSnapshotParam('start:LESPRED.MAP')).toEqual({ name: 'start', mapName: 'LESPRED.MAP', sector: null, direction: 0, automap: false });
+    expect(parseSnapshotParam('m:LESPRED.MAP:18:3:map')?.automap).toBe(true);
   });
 
   it('rejects unsafe names, non-map files and bad numbers', () => {
@@ -16,5 +17,6 @@ describe('parseSnapshotParam', () => {
     expect(parseSnapshotParam('a:ITEMS.DAT')).toBeNull();
     expect(parseSnapshotParam('a:LESPRED.MAP:1.5')).toBeNull();
     expect(parseSnapshotParam('a:LESPRED.MAP:1:4')).toBeNull();
+    expect(parseSnapshotParam('a:LESPRED.MAP:1:2:x')).toBeNull();
   });
 });

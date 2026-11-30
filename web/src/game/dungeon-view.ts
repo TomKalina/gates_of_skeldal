@@ -8,7 +8,7 @@ import { readSave, writeSave } from './save';
 import { depositItems, type Character } from './party';
 import { faceThumbnail, imageDataToCanvas } from './portraits';
 import { drawPartyBar, faceFrameForLives, partySlotRect, type PartyBarMember } from './party-bar';
-import { drawAlignedText, fontColors, rgb555, type BitmapFont } from '../gfx/bitmap-font';
+import { drawAlignedText, fontColors, rgb555, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
 import { stepAllAnimations } from './animation';
 import { pumpTick } from '../platform/events';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
@@ -16,6 +16,8 @@ import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncou
 import { MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroHost, type MacroTable } from './macros';
 import type { Mob } from './mobs';
 import { Frame, renderScene, VIEW_HEIGHT, VIEW_WIDTH, type View3dTextures } from '../engine/view3d';
+import { automapLayerExists, drawAutomap, initialAutomapView, type AutomapFonts, type AutomapView, type BackmapTexture } from '../engine/automap';
+import type { HotspotMask } from '../gui/hotspot-mask';
 import { transitionBlits, transitionPhase, type TransitionKind } from '../engine/view-transition';
 
 export interface DungeonTextureSet {
@@ -67,6 +69,17 @@ export interface DungeonChromeAssets {
   // POSTAVY.PCX — reused here purely for its baked-in face crops (see
   // portraits.ts), same as the chargen roster box.
   deskPanel?: ImageData;
+  automap?: AutomapChrome;
+}
+
+export interface AutomapChrome {
+  fonts: AutomapFonts;
+  tiny: BitmapFont;
+  labels: string[];
+  backmap?: BackmapTexture;
+  buttonPanel?: ImageData;
+  buttonPanelDisabled?: ImageData;
+  buttonMask?: HotspotMask;
 }
 
 export interface DungeonViewHandle {
@@ -147,7 +160,19 @@ const TOPBAR_BUTTONS = {
   nastaveni: { x: 85, y: 0, width: 60, height: TOPBAR_HEIGHT },
   uloz: { x: 145, y: 0, width: 60, height: TOPBAR_HEIGHT },
   obnov: { x: 205, y: 0, width: 60, height: TOPBAR_HEIGHT },
+  map: { x: 337, y: 0, width: 21, height: 15 },
 } as const;
+const AUTOMAP_PANEL = { x: 520, y: 378 };
+const AUTOMAP_DISABLED_ORIGIN = { x: 524, y: 392 };
+const AUTOMAP_BUTTON_ROWS = [
+  { y: 0, height: 18 },
+  { y: 18, height: 20 },
+  { y: 37, height: 20 },
+  { y: 55, height: 21 },
+];
+const AUTOMAP_DISABLED_BUTTONS = 7;
+const AUTOMAP_BUTTON_ON: FontColors = [0, rgb555(31, 27, 4), rgb555(30, 26, 4), rgb555(29, 25, 4), 0, 0, 0];
+const AUTOMAP_BUTTON_OFF: FontColors = [0, rgb555(10, 10, 10), rgb555(10, 10, 10), rgb555(10, 10, 10), 0, 0, 0];
 const GOLD_TEXT_X = 540;
 
 const DPAD_SIZE = { width: 142, height: 102 };
@@ -742,6 +767,104 @@ export function runDungeonView(
     ctx.fillRect(0, BOTTOM_BAR.y - 1, canvas.width, 1);
     drawHeldItemCursor();
     drawEnding();
+    if (automapView) drawAutomapScreen(automapView);
+  }
+
+  let automapView: AutomapView | null = null;
+
+  function openAutomap(): void {
+    if (!chrome.automap) return;
+    automapView = initialAutomapView(state.map, state.sector);
+    statusText = '';
+    draw();
+  }
+
+  function closeAutomap(): void {
+    automapView = null;
+    draw();
+  }
+
+  function drawAutomapScreen(view: AutomapView): void {
+    const assets = chrome.automap;
+    if (!assets) return;
+    const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    drawAutomap(image, { map: state.map, sector: state.sector, direction: state.direction, view, fonts: assets.fonts, ...(assets.backmap ? { backmap: assets.backmap } : {}) });
+    ctx.putImageData(image, 0, 0);
+    drawAutomapButtons(assets, AUTOMAP_DISABLED_BUTTONS);
+  }
+
+  function drawAutomapButtons(assets: AutomapChrome, disabled: number): void {
+    if (assets.buttonPanel) ctx.drawImage(imageDataToCanvas(assets.buttonPanel), AUTOMAP_PANEL.x, AUTOMAP_PANEL.y);
+    AUTOMAP_BUTTON_ROWS.forEach((row, i) => {
+      const off = (disabled >> i) & 1;
+      if (off && assets.buttonPanelDisabled) {
+        ctx.drawImage(imageDataToCanvas(assets.buttonPanelDisabled), 0, row.y, 96, row.height, AUTOMAP_DISABLED_ORIGIN.x, AUTOMAP_DISABLED_ORIGIN.y + row.y, 96, row.height);
+      }
+      drawAlignedText(ctx, assets.tiny, assets.labels[i] ?? '', AUTOMAP_PANEL.x + 50, AUTOMAP_PANEL.y + 27 + i * 19, 1, 2, off ? AUTOMAP_BUTTON_OFF : AUTOMAP_BUTTON_ON);
+    });
+  }
+
+  function automapButtonAt(x: number, y: number): number | null {
+    const mask = chrome.automap?.buttonMask;
+    if (!mask || x < AUTOMAP_PANEL.x || y < AUTOMAP_PANEL.y) return null;
+    const id = mask.indices[(y - AUTOMAP_PANEL.y | 0) * mask.width + (x - AUTOMAP_PANEL.x | 0)] ?? 0;
+    return id >= 1 && id <= 4 ? id - 1 : null;
+  }
+
+  function onAutomapMouseDown(e: MouseEvent, x: number, y: number): void {
+    if (e.button === 2) {
+      closeAutomap();
+      return;
+    }
+    if (e.button !== 0) return;
+    const button = automapButtonAt(x, y);
+    if (button !== null) {
+      if (!((AUTOMAP_DISABLED_BUTTONS >> button) & 1) && button === 3) closeAutomap();
+      return;
+    }
+    const slot = partySlotAt(x, y);
+    if (slot !== null) {
+      automapView = null;
+      openInventory(slot);
+      draw();
+    }
+  }
+
+  function onAutomapKeydown(e: KeyboardEvent, view: AutomapView): void {
+    switch (e.code) {
+      case 'ArrowUp':
+      case 'KeyW':
+        view.yr--;
+        break;
+      case 'ArrowDown':
+      case 'KeyS':
+        view.yr++;
+        break;
+      case 'ArrowRight':
+      case 'KeyD':
+        view.xr++;
+        break;
+      case 'ArrowLeft':
+      case 'KeyA':
+        view.xr--;
+        break;
+      case 'KeyQ':
+      case 'PageDown':
+        if (automapLayerExists(state.map, view.depth - 1)) view.depth--;
+        break;
+      case 'KeyE':
+      case 'PageUp':
+      case 'End':
+        if (automapLayerExists(state.map, view.depth + 1)) view.depth++;
+        break;
+      case 'Tab':
+      case 'KeyM':
+      case 'Escape':
+        e.preventDefault();
+        closeAutomap();
+        return;
+    }
+    draw();
   }
 
   const frame = new Frame();
@@ -1045,6 +1168,14 @@ export function runDungeonView(
       onInventoryMouseDown(e, x, y);
       return;
     }
+    if (automapView) {
+      onAutomapMouseDown(e, x, y);
+      return;
+    }
+    if (rectContains(TOPBAR_BUTTONS.map, x, y)) {
+      openAutomap();
+      return;
+    }
 
     if (rectContains(TOPBAR_BUTTONS.konec, x, y)) {
       dispose();
@@ -1243,7 +1374,16 @@ export function runDungeonView(
       }
       return;
     }
+    if (automapView) {
+      onAutomapKeydown(e, automapView);
+      return;
+    }
     switch (e.code) {
+      case 'Tab':
+      case 'KeyM':
+        e.preventDefault();
+        openAutomap();
+        return;
       case 'ArrowUp':
         attemptStep(state.direction, stepForward);
         return;

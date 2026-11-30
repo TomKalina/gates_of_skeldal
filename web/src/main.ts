@@ -19,7 +19,8 @@ import { decodePcx, flipImageDataHorizontally, pcxToImageData } from './codecs/p
 import { readSave } from './game/save';
 import { parseSnapshotParam, uploadSnapshot, type SnapshotRequest } from './platform/snapshot';
 import { computeAttributeRanges } from './game/attribute-wheel';
-import { hiColorTexture, shadedTexture, type HiColorTexture, type Rgb, type ShadedTexture, type View3dTextures } from './engine/view3d';
+import type { BackmapTexture } from './engine/automap';
+import { hiColorTexture, rgb888, shadedTexture, type HiColorTexture, type Rgb, type ShadedTexture, type View3dTextures } from './engine/view3d';
 
 const START_MAP = 'LESPRED.MAP'; // skeldal.c: default_map, the real new-game starting map
 
@@ -383,7 +384,44 @@ function loadDungeonChromeAssets(archive: DDLArchive, deskPanel: ImageData | und
   const nameFont = archive.extract('FONT4X8.FON');
   if (nameFont) assets.nameFont = parseBitmapFont(nameFont);
   if (deskPanel) assets.deskPanel = deskPanel;
+  const backmap = loadBackmap(archive);
+  const symbols = archive.extract('IKONES.FON');
+  const font6 = archive.extract('FONT6X9.FON');
+  const tiny = archive.extract('TINY.FON');
+  const buttonPanel = decodeIfPresent(archive, 'CHARGEN.PCX', 0);
+  const buttonPanelDisabled = decodeIfPresent(archive, 'CHARGENB.PCX', 0);
+  const buttonMask = loadHotspotMaskIfPresent(archive, 'CHARGENM.PCX');
+  if (symbols && font6 && tiny) {
+    assets.automap = {
+      fonts: { symbols: parseBitmapFont(symbols), font6: parseBitmapFont(font6) },
+      tiny: parseBitmapFont(tiny),
+      labels: [],
+      ...(backmap ? { backmap } : {}),
+      ...(buttonPanel ? { buttonPanel } : {}),
+      ...(buttonPanelDisabled ? { buttonPanelDisabled } : {}),
+      ...(buttonMask ? { buttonMask } : {}),
+    };
+  }
   return assets;
+}
+
+function loadBackmap(archive: DDLArchive): BackmapTexture | undefined {
+  const raw = archive.extract('BACKMAP.PCX');
+  if (!raw) return undefined;
+  const { width, height, indices } = decodePcx(raw);
+  const palette = new Uint16Array(256);
+  const rgb = raw.subarray(raw.length - 768);
+  for (let i = 0; i < 256; i++) palette[i] = rgb888(rgb[i * 3] ?? 0, rgb[i * 3 + 1] ?? 0, rgb[i * 3 + 2] ?? 0);
+  return { width, height, pixels: indices, palette };
+}
+
+async function loadSystemTexts(): Promise<ReadonlyMap<number, string>> {
+  try {
+    const res = await fetch('/dev-data/POPISY.ENC');
+    return res.ok ? parseEncFile(await res.arrayBuffer()) : new Map();
+  } catch {
+    return new Map();
+  }
 }
 
 // game/inv.c's inventory screen (Phase D2a: chrome + open/close only, see
@@ -531,7 +569,10 @@ async function runSnapshot(ctx: CanvasRenderingContext2D, archive: DDLArchive, c
   const ranges = computeAttributeRanges(0, 0);
   const party = [0, 1, 2].map((portrait) => createCharacter(`P${portrait + 1}`, portrait, ranges, () => 0.5));
   const start = snap.sector !== null ? { sector: snap.sector, direction: snap.direction } : undefined;
-  await enterDungeon(ctx, archive, party, chrome, start, snap.mapName, () => void uploadSnapshot(ctx.canvas, snap.name));
+  await enterDungeon(ctx, archive, party, chrome, start, snap.mapName, () => {
+    if (snap.automap) window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM' }));
+    void uploadSnapshot(ctx.canvas, snap.name);
+  });
 }
 
 async function boot(): Promise<void> {
@@ -539,6 +580,10 @@ async function boot(): Promise<void> {
   const menuAssets = loadMenuAssets(archive);
   const chargenAssets = loadCharacterCreationAssets(archive);
   const dungeonChrome = loadDungeonChromeAssets(archive, chargenAssets.deskPanel);
+  if (dungeonChrome.automap) {
+    const texts = await loadSystemTexts();
+    dungeonChrome.automap.labels = [210, 211, 212, 213].map((i) => texts.get(i) ?? '');
+  }
   const ctx = createScreenCanvas(app);
 
   const snap = import.meta.env.DEV ? parseSnapshotParam(new URLSearchParams(location.search).get('snap')) : null;

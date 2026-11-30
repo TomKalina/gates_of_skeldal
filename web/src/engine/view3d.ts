@@ -579,7 +579,16 @@ const ENTER_TAB: readonly (readonly number[])[] = [
 
 export type Minimap = number[][];
 
-export function createMinimap(map: DungeonMap, sector: number, direction: number): Minimap {
+const MC_AUTOMAP = 0x1;
+
+export function automappedOf(map: DungeonMap): Uint8Array {
+  if (!map.automapped || map.automapped.length !== map.sectors.length) {
+    map.automapped = Uint8Array.from(map.sectors, (sector) => ((sector.mapFlags ?? 0) & MC_AUTOMAP ? 1 : 0));
+  }
+  return map.automapped;
+}
+
+export function createMinimap(map: DungeonMap, sector: number, direction: number, automapped?: Uint8Array): Minimap {
   const minimap: Minimap = Array.from({ length: VIEW3D_Z + 1 }, () => new Array<number>(VIEW3D_X * 2 + 1).fill(0));
   const dirs = [(direction - 1) & 3, direction, (direction + 1) & 3];
   let enter = 0;
@@ -587,18 +596,19 @@ export function createMinimap(map: DungeonMap, sector: number, direction: number
   const sideFlags = (s: number, d: number) => map.sides[s * 4 + d]?.flags ?? 0;
   const enterAt = (y: number, x: number) => ENTER_TAB[y]?.[x] ?? 0;
 
-  function visit(s: number, itrx: number, itry: number): void {
+  function visit(s: number, itrx: number, itry: number, automap: number): void {
     if (itrx === VIEW3D_X && itry === 0) enter = 0;
     if (itrx < 0 || itrx > VIEW3D_X * 2 || itry > VIEW3D_Z) return;
     const row = minimap[itry]!;
     if (row[itrx]) return;
     row[itrx] = s;
+    if (automapped && automap && itrx <= VIEW3D_X + 1 && itrx >= VIEW3D_X - 1) automapped[s] = 1;
     if (itrx <= VIEW3D_X) {
       const next = stepNext(s, dirs[0]!);
       if (next && sideFlags(s, dirs[0]!) & SD_TRANSPARENT && enter >= 0) {
         const saved = enter;
         enter = -enterAt(itry, itrx);
-        visit(next, itrx - 1, itry);
+        visit(next, itrx - 1, itry, automap & sideFlags(s, dirs[0]!) & 1);
         enter = saved;
       }
     }
@@ -607,7 +617,7 @@ export function createMinimap(map: DungeonMap, sector: number, direction: number
       if (next && sideFlags(s, dirs[2]!) & SD_TRANSPARENT && enter <= 0) {
         const saved = enter;
         enter = enterAt(itry, itrx);
-        visit(next, itrx + 1, itry);
+        visit(next, itrx + 1, itry, automap & sideFlags(s, dirs[2]!) & 1);
         enter = saved;
       }
     }
@@ -615,12 +625,12 @@ export function createMinimap(map: DungeonMap, sector: number, direction: number
     if (next && sideFlags(s, dirs[1]!) & SD_TRANSPARENT) {
       const saved = enter;
       enter -= Number(enter > 0) - Number(enter < 0);
-      visit(next, itrx, itry + 1);
+      visit(next, itrx, itry + 1, automap & sideFlags(s, dirs[1]!) & 1);
       enter = saved;
     }
   }
 
-  visit(sector, VIEW3D_X, 0);
+  visit(sector, VIEW3D_X, 0, 1);
   return minimap;
 }
 
@@ -661,7 +671,7 @@ export interface SceneOptions {
 }
 
 export function renderScene(frame: Frame, { map, textures, sector, direction, animCounter = 0 }: SceneOptions): Minimap {
-  const minimap = createMinimap(map, sector, direction);
+  const minimap = createMinimap(map, sector, direction, automappedOf(map));
   const dirs = [(direction - 1) & 3, direction, (direction + 1) & 3] as const;
   const backColor = rgb888(map.fadeColor.r, map.fadeColor.g, map.fadeColor.b);
   const shaded = (s: number) => map.sectors[s]?.shaded ?? false;

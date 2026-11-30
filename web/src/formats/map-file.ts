@@ -241,6 +241,8 @@ export interface MapSector {
   flags?: number;
   x?: number;
   y?: number;
+  layer?: number;
+  mapFlags?: number;
   stepNext: readonly [number, number, number, number];
   // A_MAPINFO's per-sector MC_SHADING bit — see the constant's own comment.
   // Selects palette_shadow's fade-to-black variant for this sector's walls
@@ -281,6 +283,7 @@ export interface DungeonMap {
   // popFloorItemGroup/pushFloorItemGroup) really do rewrite this at runtime.
   placedItems: Map<number, number[]>;
   flagMap?: Uint8Array;
+  automapped?: Uint8Array;
   // A_MAPMACR's MA_LOADL/MC_PASSFAIL instructions only (this port doesn't
   // interpret the general ~40-opcode macro VM — see mapTransitionAt() and
   // dungeon.ts's pendingTransition()), keyed by sector*4+direction.
@@ -360,10 +363,20 @@ function parseSectorShading(bytes: Uint8Array, view: DataView): boolean[] {
   return shaded;
 }
 
-function parseSectorCoords(bytes: Uint8Array, view: DataView): { x: number; y: number }[] {
+interface SectorCoords {
+  x: number;
+  y: number;
+  layer: number;
+  mapFlags: number;
+}
+
+function parseSectorCoords(bytes: Uint8Array, view: DataView): SectorCoords[] {
   const count = Math.floor(bytes.length / MAP_EDIT_INFO_SIZE);
-  const coords: { x: number; y: number }[] = [];
-  for (let i = 0; i < count; i++) coords.push({ x: view.getInt16(i * MAP_EDIT_INFO_SIZE, true), y: view.getInt16(i * MAP_EDIT_INFO_SIZE + 2, true) });
+  const coords: SectorCoords[] = [];
+  for (let i = 0; i < count; i++) {
+    const o = i * MAP_EDIT_INFO_SIZE;
+    coords.push({ x: view.getInt16(o, true), y: view.getInt16(o + 2, true), layer: view.getInt16(o + 4, true), mapFlags: view.getUint16(o + 6, true) });
+  }
   return coords;
 }
 
@@ -496,7 +509,7 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
   let pos = 0;
   let sectors: MapSector[] = [];
   let sectorShading: boolean[] = [];
-  let sectorCoords: { x: number; y: number }[] = [];
+  let sectorCoords: SectorCoords[] = [];
   let sides: MapSide[] = [];
   let mapName = '';
   let startSector = 0;
@@ -592,7 +605,7 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
     sectors = sectors.map((sector, i) => ({ ...sector, shaded: sectorShading[i] ?? false }));
   }
   if (sectorCoords.length > 0) {
-    sectors = sectors.map((sector, i) => ({ ...sector, x: sectorCoords[i]?.x ?? 0, y: sectorCoords[i]?.y ?? 0 }));
+    sectors = sectors.map((sector, i) => ({ ...sector, ...(sectorCoords[i] ?? { x: 0, y: 0, layer: 0, mapFlags: 0 }) }));
   }
 
   return {

@@ -5,17 +5,19 @@ export interface SnapshotRequest {
   mapName: string;
   sector: number | null;
   direction: Direction;
+  automap: boolean;
 }
 
 export function parseSnapshotParam(value: string | null): SnapshotRequest | null {
   if (!value) return null;
-  const [name, mapName, sector, direction] = value.split(':');
+  const [name, mapName, sector, direction, mode] = value.split(':');
   if (!name || !/^[\w-]+$/.test(name) || !mapName || !/^[\w-]+\.MAP$/i.test(mapName)) return null;
   const sectorNumber = sector ? Number(sector) : null;
   if (sectorNumber !== null && !Number.isInteger(sectorNumber)) return null;
   const dir = direction ? Number(direction) : 0;
   if (![0, 1, 2, 3].includes(dir)) return null;
-  return { name, mapName: mapName.toUpperCase(), sector: sectorNumber, direction: dir as Direction };
+  if (mode !== undefined && mode !== 'map') return null;
+  return { name, mapName: mapName.toUpperCase(), sector: sectorNumber, direction: dir as Direction, automap: mode === 'map' };
 }
 
 function settle(): Promise<void> {

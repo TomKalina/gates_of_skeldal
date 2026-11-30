@@ -22,11 +22,12 @@ const DEFAULT_POSITIONS = [
   'window:LESPRED.MAP:18:2',
   'corridor:LESPRED.MAP:13:1',
   'forest:LESPRED.MAP:82:0',
+  'automap:LESPRED.MAP:18:3:map',
 ];
 
 function parsePosition(spec) {
-  const [name, map, sector, dir] = spec.split(':');
-  return { spec, name, map, sector, dir: dir ?? '0' };
+  const [name, map, sector, dir, mode] = spec.split(':');
+  return { spec, name, map, sector, dir: dir ?? '0', automap: mode === 'map' };
 }
 
 function newestDump() {
@@ -42,6 +43,7 @@ function captureNative(pos) {
     env.SKELDAL_SNAP_SECTOR = pos.sector;
     env.SKELDAL_SNAP_DIR = pos.dir;
   }
+  if (pos.automap) env.SKELDAL_SNAP_AUTOMAP = '1';
   execFileSync(NATIVE_BIN, ['-f', NATIVE_INI], { env, stdio: 'ignore', timeout: 60000 });
   const dump = newestDump();
   if (!dump || dump === before) throw new Error(`native produced no dump for ${pos.name}`);

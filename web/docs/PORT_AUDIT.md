@@ -22,7 +22,7 @@ Status legend:
 | Enemies | `enemy.c` | MISSING in the real game. Parsers and BFS exist, run only in the `krypta.html` demo. |
 | Combat | `souboje.c` | MISSING in the real game. Hit formula is faithful; the demo runs a real-time cooldown loop instead of the turn-based battle mode. |
 | Magic | `kouzla.c` | UNWIRED/MISSING. Spell table parser and getters exist, no casting UI, no spell interpreter, no effects. |
-| Dialogs and screens | `dialogy.c`, `kniha.c`, `automap.c`, `globmap.c`, `menu.c`, `setup.c`, `console.c` | Mostly MISSING. Main menu buttons work. Dialog helpers and MGIF decoder exist but are unwired. |
+| Dialogs and screens | `dialogy.c`, `kniha.c`, `automap.c`, `globmap.c`, `menu.c`, `setup.c`, `console.c` | Mostly MISSING. Main menu buttons and the full automap work. Dialog helpers and MGIF decoder exist but are unwired. |
 | Save, sound, misc | `gamesave.c`, `sndandmus.c`, `lang.c`, `advconfig.c` | PARTIAL/UNWIRED. One localStorage slot with position + party. Audio decoders exist but nothing plays. |
 | Not needed | `chargen2.c`, `dlglib.c`, `wizard.c` (not in the CMake build), `transav.c`, `encrypt.c`, `gen_stringtable.c`, `serial.c` (tools) | N/A |
 
@@ -49,7 +49,7 @@ Ordered by impact on playing the game from start to finish and on the 1:1 look. 
 8. **Magic**: spell table loading, rune casting UI, spell script interpreter, active spells and timers, spell effects, animations and sounds, mob/item casting.
 9. **Shops**: wire `shops.ts`, shop screen, buy/sell/haggle, restock, save.
 10. **Audio**: AudioContext, per-map music playlist (`level_texts[0]`), positional samples for doors, mobs, items, combat.
-11. **Navigation screens**: automap (full + minimap, visited tracking, notes, game clock), book/journal, world map, settings, message boxes, status line (DESK + frame + FBOLD, 10 s timeout).
+11. **Navigation screens**: automap leftovers (notes, game clock, battle minimap, world map buttons, save of visited sectors), book/journal, world map, settings, message boxes, status line (DESK + frame + FBOLD, 10 s timeout).
 12. **Menus and video**: logo animation, version text, menu music, MGIF player (intro, credits, end text), chargen polish (delete mode, default names, Accept lock until bonus points are spent).
 
 ## Native comparison
@@ -391,7 +391,14 @@ Steam achievement hooks: MISSING, no gameplay impact.
 Book/journal parser, layout, pictures, page rendering, save/load: all MISSING. MA.WBOOK is ignored and the book icon has no hit rect.
 
 ### game/automap.c (1115 lines)
-Full automap, minimap (`draw_medium_map`), game clock, notes, visited tracking, book controller, teleport-by-map UI, map descriptions: all MISSING.
+| Original function(s) | Port location | Status | Notes |
+|---|---|---|---|
+| `show_automap`, `draw_automap`, `draw_amap_sector`, `map_keyboard`, `shift_map_to_center`, `check_for_layer`, `displ_button` | `engine/automap.ts`, `dungeon-view.ts:openAutomap` | DONE | M/Tab, map icon in the top bar, pan, layers, Zpět, right click to close. Matches the native screen except the game clock line. |
+| Visited tracking (`crt_minimap_itr` MC_AUTOMAP) | `engine/view3d.ts:createMinimap` | DONE | Kept per map in memory only; not saved and lost on map change. |
+| `zobraz_herni_cas`, `herni_cas` | none | MISSING | No game time yet. |
+| `psani_poznamek` family, `ukaz_vsechny_texty_v_mape`, map descriptions | none | MISSING | Notes. |
+| `draw_medium_map` | none | MISSING | Battle / always-on minimap. |
+| `map_menu` buttons 1-3, `wire_glob_map_control`, teleport-by-map UI, book controller | none | MISSING | Buttons are drawn disabled, as the original does while `enable_glmap` is off. |
 
 ### game/globmap.c (721 lines)
 World-map script parser, hotspots, travel: all MISSING. MA.GLOBE is ignored.
