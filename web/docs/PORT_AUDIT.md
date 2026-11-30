@@ -16,7 +16,7 @@ Status legend:
 
 | Area | Original files | State |
 |---|---|---|
-| 3D view and chrome | `engine1.c`, `engine2.c`, `builder.c`, drawing in `interfac.c` | PARTIAL. Front walls, floor/ceiling, compass, arrows, party bar are close. Side walls stretched, wrong sky/background, no walk/turn animation, items and mobs ignore occlusion, shading tints transparent pixels. |
+| 3D view and chrome | `engine1.c`, `engine2.c`, `builder.c`, drawing in `interfac.c` | PARTIAL. The static 3D view is a software port of the original renderer and matches the native game pixel for pixel at all six compared positions; walk/turn transitions are ported. Missing: mobs, niches, pillars/teleports, boat, `check_autofade`, spell effects, ghost walls, true seeing. |
 | Inventory, items, chargen | `inv.c`, `chargen.c` | PARTIAL. Inventory screen and equip rules are faithful. No consumables, shops, quiver, COMBITEM, weight, current HP/mana/stamina. |
 | Game loop and world | `realgame.c`, `skeldal.c`, `clk_map.c`, `specproc.c`, `macros.c`, `ach_events.c` | PARTIAL. Movement, doors via A_OPEN_CLOSE and map transitions through LOADL work. Map macros are reduced to 3 hard-coded patterns, no timers/survival ticks, no sector types, no map-state persistence. |
 | Enemies | `enemy.c` | MISSING in the real game. Parsers and BFS exist, run only in the `krypta.html` demo. |
@@ -44,7 +44,7 @@ Ordered by impact on playing the game from start to finish and on the 1:1 look. 
 3. **Monsters in the real game**: parse A_MAPMOBS, load mob graphics (`.SEQ`, 6×16 frames, `.COL` palettes), `get_enemy_face` poses, sub-cell movement, AI strategies, line of sight, noise.
 4. **Turn-based combat**: battle mode, action programming UI, initiative order (`rozhodni_o_poradi` is ready), weapons and weapon skills, ranged attacks, experience and level-ups, death effects, running away.
 5. **NPC dialogs**: `do_dialog` interpreter, dialog window and choices, join/drop character, dialog shops, dialog state in saves.
-6. **Rendering 1:1**: background/sky colour (`back_color`, `H_BGR_BUFF`), side walls via `show_cel` native placement (incl. secondary side textures, `plac`, SD_SHIFTUP, SD_SPEC), items/mobs drawn per cell, per-depth palette shading instead of rect overlays, colorkey semantics (index 0 always transparent, index 1 ends the row), viewport at y=17 height 360, walk/turn transition animation, `fc_num` floor variants, `check_autofade`, niches.
+6. **Rendering leftovers**: mobs (`draw_mob`, `draw_enemy`), niches (`draw_vyklenek`), `draw_sloup_sector`, boat, `check_autofade`, ghost walls / true seeing, spell effects, blood, shake. The core renderer is done (see [Native comparison](#native-comparison)).
 7. **Save/load**: map-state persistence across map changes, full S_SAVE content, slot UI, autosave, correct map on load.
 8. **Magic**: spell table loading, rune casting UI, spell script interpreter, active spells and timers, spell effects, animations and sounds, mob/item casting.
 9. **Shops**: wire `shops.ts`, shop screen, buy/sell/haggle, restock, save.
@@ -65,19 +65,22 @@ Requirements:
 SKELDAL_NATIVE_BIN=<native build>/bin/skeldal SKELDAL_NATIVE_INI=<native ini> node web/scripts/compare.mjs
 ```
 
-Positions can be passed as arguments (`name:MAP[:sector:dir]`); without them it runs the three below.
+Positions can be passed as arguments (`name:MAP[:sector:dir]`); without them it runs the six below.
 
-Results on 2026-11-30 (percent of differing pixels; the party bar always differs because the parties differ):
+Results on 2026-11-30 after the software renderer port (`src/engine/view3d.ts`; percent of differing pixels; the party bar always differs because the parties differ, which is the whole ~9.7% outside the viewport):
 
-| Position | Viewport | Full screen | Visible differences |
+| Position | Viewport | Full screen | Notes |
 |---|---|---|---|
-| `start` (LESPRED map start, 18 west) | 21.1% | 25.5% | Near side walls stretched over the whole cell instead of native placement; web shows cyan colorkey gaps beside the door frames; whole view shifted about 1 px vertically. |
-| `hut` (sector 27 facing west, outside the hut) | 25.9% | 29.1% | Grass floor brighter and differently shaded; thatch edge and logs off by a pixel row; a small extra texture drawn right of the door in the web. |
-| `library` (sector 18 facing north) | 17.9% | 23.2% | Near-left side wall missing in the web (flat grey); bookshelf side wall stretched; compass letter differs (S vs Z, compass still turning at capture time). |
+| `start` (LESPRED map start, 18 west) | 0.1% | 9.8% | Only the animated candle on the table differs (each side captures a different frame). |
+| `hut` (sector 27 facing west, outside the hut) | 0.0% | 9.7% | |
+| `library` (sector 18 facing north) | 0.0% | 9.7% | |
+| `window` (sector 18 facing east) | 0.0% | 9.7% | Forest visible through the window's transparent pixels. |
+| `corridor` (sector 13 facing east) | 0.0% | 9.7% | Six cells deep through the open door. |
+| `forest` (sector 82 facing north) | 0.0% | 9.7% | Outdoor sector, no ceiling, sky from `back_color`. |
 
-Earlier probe at sector 18 facing south also showed the window's index-1 pixels as solid cyan in the web where the native shows the forest through it.
+Before the port the same first three positions differed by 21.1%, 25.9% and 17.9% in the viewport.
 
-Known limits: static frames only (no animation timing), animated textures may be on different frames, and the web compass animates from its initial heading.
+Known limits: static frames only, so walk/turn transitions are checked by unit tests and by eye, not by the script.
 
 ---
 
@@ -87,26 +90,26 @@ Known limits: static frames only (no animation timing), animated textures may be
 | Original function(s) | Port location | Status | Notes |
 |---|---|---|---|
 | `calc_points` | `perspective.ts:calcPoints` | DONE | Same truncating decay. |
-| `create_tables`, `calc_x_buffer`, `calc_y_buffer` | `perspective.ts:wallCellBounds`, `floorCeilBand` | PARTIAL | Geometry only; zoom tables replaced by Canvas scaling; `used` culling not ported. |
-| `zooming2..7`, `turn1..7`, `calc_zooming`, `create_zooming`, `zooming_forward/backward`, `turn_left/right`, `zoom_speed`, `turn_speed` | none | MISSING | Steps and turns redraw instantly; no walk-zoom or turn-slide (`DxZoomWalk`/`DxTurn`). |
-| `show_cel` (side walls) | `dungeon-view.ts:drawSideWall` | PARTIAL | Original blits at native ratio (`txtsx*point_total/74`, `txtsy*vert_size/320`) with perspective baked into the art and no clipping. Port stretches to the cell bbox and clips to the trapezoid. Missing: `plac`, xsec/ysec of secondary side textures, SD_SPEC, SD_SHIFTUP, wide-texture extension for lateral cells, `alpha`. Secondary side textures are never drawn. |
-| `show_cel2` (front, arch, sec) | `dungeon-view.ts:drawFrontWall`, `wall-textures.ts` | PARTIAL | Placement matches (native ratio vs 500×320, `plac`, centred sec, mirrored right arch). Missing: SD_SHIFTUP sec at `cely-1`, `alpha`. |
-| `sikma_*` pixel semantics | `main.ts` colorkey choice | PARTIAL | Original always skips index 0 and treats index 1 as end of row. Port keys index 1 everywhere but index 0 only for side, arch and niche/door textures; pixels after an index 1 are still drawn. |
-| `draw_floor_ceil` | `dungeon-view.ts:drawFloorCeilCell` | PARTIAL | Equivalent placement. Lateral range ±4 (original ±3); extra stretched full-viewport base layer (`drawFloorCeilBase`) the original doesn't have. |
-| `clear_buff`, `clear_color`, `clear_screen` | `dungeon-view.ts:draw` | PARTIAL | Port fills `#223`; original fills `back_color` (map fade colour, already parsed as `fadeColor`) or the `H_BGR_BUFF` background. Outdoor sky is the wrong colour. |
-| `map_pos` | `perspective.ts:mapPos` | DONE | |
-| `draw_item` | `dungeon-view.ts:drawFloorItem` | PARTIAL | Position, scale, jitter match. Depth shade is a rect fill over the sprite bbox (tints transparent pixels); original uses per-depth palettes. |
+| `create_tables`, `calc_x_buffer`, `calc_y_buffer` | `engine/view3d.ts` (module init) | DONE | Same tables, including the `z_table.used` clobber in the `x_table` loop. |
+| `zooming_forward/backward`, `turn_left/right` (SDL `DxZoomWalk`/`DxTurn`) | `engine/view-transition.ts`, `dungeon-view.ts:drawViewTransition` | DONE | 125 ms in 25 ms timer steps, default speed 1. The DOS `zooming2..7`/`turn1..7` blitters are dead code in the SDL build. `zoom_speed`/`turn_speed` settings not exposed. |
+| `show_cel` (side walls) | `engine/view3d.ts:showCel` | DONE | Missing only the `alpha` (ghost wall) variant. |
+| `show_cel2` (front, arch, sec) | `engine/view3d.ts:showCel2` | DONE | Missing only `alpha`. |
+| `sikma_*` pixel semantics | `engine/view3d.ts:sikma` | DONE | Index 0 skipped, index 1 ends the row, per-depth palette from `palette_shadow`. |
+| `draw_floor_ceil` | `engine/view3d.ts:drawFloorCeil` | DONE | |
+| `clear_buff`, `clear_color`, `clear_screen` | `engine/view3d.ts:renderScene` | DONE | `back_color` fill; `H_BGR_BUFF` is always empty because `trace_for_bgr` is commented out in the original. |
+| `map_pos` | `engine/view3d.ts:mapPos` | DONE | |
+| `draw_item` | `engine/view3d.ts:drawItem` | DONE | |
 | `draw_enemy`, `set_lclip_rclip` | `dungeon-view.ts:drawMob` | PARTIAL (demo only) | Fixed spot, no locx/locy, adjust, mirror, translucency, stoned, clipping, `show_lives`; skips depth 0. |
 | `draw_player` | none | MISSING | Other party groups in view. |
 | `draw_placed_texture`, `draw_spectxtr`, `draw_item2` | none | MISSING | Niche items, special textures. |
-| Viewport placement (`SCREEN_OFFLINE=17`, 640×360) | `dungeon-view.ts:VIEWPORT` | PARTIAL | Port uses y=16, height 362: about 0.6% vertical stretch and 1 px shift. Confirmed by the native comparison. |
+| Viewport placement (`SCREEN_OFFLINE=17`, 640×360) | `dungeon-view.ts:VIEWPORT` | DONE | |
 
 ### game/engine2.c (1239 lines)
 | Original function(s) | Port location | Status | Notes |
 |---|---|---|---|
-| `sikma_zleva/zprava_norm/alpha` | `drawImage` in wall drawing | PARTIAL | Scaling equivalent; index semantics differ; no alpha variant. |
-| `fcdraw` | `drawFloorCeilCell` | DONE | |
-| `enemy_draw` | `drawFloorItem`, `drawMob` | PARTIAL | Scale correct; depth palette replaced by overlay. |
+| `sikma_zleva/zprava_norm/alpha` | `engine/view3d.ts:sikma` | PARTIAL | `norm` ported exactly; no `alpha` variant. |
+| `fcdraw` | `engine/view3d.ts:fcdraw` | DONE | |
+| `enemy_draw` | `engine/view3d.ts:enemyDraw` | PARTIAL | Exact for floor items (index 1 = shadow); mobs still use the demo's Canvas path. |
 | `enemy_draw_transp`, `enemy_draw_mirror(_transp)` | none | MISSING | |
 | `klicovani_anm(_back)` | none | MISSING | Running-animation overlay. |
 | `small_anm_buff`, `small_anm_delta` | none | MISSING | Small video playback. |
@@ -115,13 +118,13 @@ Known limits: static frames only (no animation timing), animated textures may be
 ### game/builder.c (1455 lines)
 | Original function(s) | Port location | Status | Notes |
 |---|---|---|---|
-| `render_scene` | `dungeon-view.ts:draw` | PARTIAL | Far-to-near order matches. Items and mobs drawn after all walls instead of per cell/row; no mobs behind transparent sides; lateral ±4 instead of ±3; missing `back_clear`, `set_blind`, halucination, boat. |
-| `create_minimap`, `crt_minimap_itr` | `dungeon.ts:computeVisibleGrid` | PARTIAL | SD_TRANSPARENT gate same; `enter_tab` rules replaced; no MC_AUTOMAP marking. |
-| `draw_sector`, `draw_basic_sector` | `drawFrontWall`, `drawSideWalls` | PARTIAL | `sector_type` ignored (S_SLOUP, S_SSMRT, S_TELEPORT, S_LODKA); no true seeing, ghost walls, side sec textures, SD_SHIFTUP, SD_SPEC. |
+| `render_scene` | `engine/view3d.ts:renderScene` | PARTIAL | Order, `back_clear`, items per cell and lateral ±3 match. Missing the second pass (players, mobs, fly items, spectxtrs), `set_blind`, halucination, boat. |
+| `create_minimap`, `crt_minimap_itr` | `engine/view3d.ts:createMinimap` | PARTIAL | Exact including `enter_tab`; no MC_AUTOMAP marking. `dungeon.ts:computeVisibleGrid` (approximation) still drives clicks and the demo. |
+| `draw_sector`, `draw_basic_sector` | `engine/view3d.ts:renderScene` | PARTIAL | Arches, prim/sec, SD_SHIFTUP, SD_SPEC, `plac` ported. Pillar/teleport sectors drawn as basic sectors; no true seeing or ghost walls. |
 | `draw_sloup_sector`, `draw_lodku`, `zobraz_lodku`, `hide_boat` | none | MISSING | |
-| `draw_basic_floor`, `fc_num` | `drawFloorCeilCell` | PARTIAL | No checkerboard, direction-dependent or animated floors/ceilings. |
+| `draw_basic_floor`, `fc_num` | `engine/view3d.ts:floorCeilNumber` | PARTIAL | All modes ported; animated variants use counter 0 until `global_anim_counter` exists. |
 | `check_autofade` | none | MISSING | Floor/ceiling fade toward `back_color`. |
-| MC_SHADING / `secnd_shade` | `applyDepthShade`, `shadedDrawable` | PARTIAL | Alpha overlay approximation; front walls masked correctly, side walls, items and mobs tint their whole rect. |
+| MC_SHADING / `secnd_shade` | `engine/view3d.ts:paletteShadow` | DONE | Ten palettes per texture, as `palette_shadow` builds them. |
 | `draw_vyklenek`, `calc_item_shiftup` | none | MISSING | Niche items. |
 | `draw_players`, spectxtr family, `draw_fly_items` | none | MISSING | |
 | `swap_truesee`, `set_blind` | none | MISSING | |
