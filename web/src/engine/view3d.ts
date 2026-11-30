@@ -27,6 +27,9 @@ const CTVR = 128;
 const SD_SPEC = 0x80000;
 const SD_SHIFTUP = 0x80;
 const S_LODKA = 3;
+const S_SLOUP = 10;
+const S_TELEPORT = 12;
+const S_SSMRT = 21;
 
 export interface ShadedTexture {
   width: number;
@@ -882,6 +885,30 @@ export function renderScene(frame: Frame, { map, textures, sector, direction, an
     }
   }
 
+  function drawSloupSector(celx: number, cely: number, s: number, dark: boolean): void {
+    let q = side(s, dirs[1]);
+    if (q) {
+      const obl = (q.oblouk & 0xf) + (q.primAnim >> 4);
+      if (q.flags & SD_LEFT_ARC && q.oblouk) showCel2(frame, celx, cely, textures.archLeft.get(obl), 0, 0, 1, dark);
+      if (q.flags & SD_RIGHT_ARC && q.oblouk) showCel2(frame, celx, cely, textures.archRight.get(obl), 0, 0, 2, dark);
+      if (q.flags & SD_PRIM_VIS && q.prim) showCel2(frame, celx, cely, textures.main.get(q.prim + (q.primAnim >> 4)), 0, 0, 1 + (q.oblouk & SD_POSITION), dark);
+    }
+    if (celx <= 0) {
+      q = side(s, dirs[0]);
+      if (q && q.flags & SD_PRIM_VIS && q.prim) showCel(frame, -celx, cely, textures.left.get(q.prim + (q.primAnim >> 4)), 0, 0, 2 + (q.oblouk & SD_POSITION), dark);
+    }
+    if (celx >= 0) {
+      q = side(s, dirs[2]);
+      if (q && q.flags & SD_PRIM_VIS && q.prim) showCel(frame, celx, cely, textures.right.get(q.prim + (q.primAnim >> 4)), 0, 0, 3 + (q.oblouk & SD_POSITION), dark);
+    }
+    q = side(s, dirs[1]);
+    if (q && q.flags & SD_SEC_VIS && q.sec && cely !== 0) {
+      const texture = textures.main.get(q.sec + (q.secAnim >> 4));
+      if (q.flags & SD_SPEC) showCel2(frame, celx, cely - 1, texture, 0, 0, 2, dark);
+      else showCel2(frame, celx, cely - 1, texture, (((q.xsec ?? 0) & 0xff) << 1) + idiv(celx * (gx(0, 0, cely) - gx(0, 0, cely - 1)), 2), ((q.ysec ?? 0) & 0xff) << 1, 0, dark);
+    }
+  }
+
   function drawPlacedItems(celx: number, cely: number, s: number, dark: boolean): void {
     const count = cely === 0 ? 2 : 4;
     for (let i = 0; i < count; i++) {
@@ -924,8 +951,10 @@ export function renderScene(frame: Frame, { map, textures, sector, direction, an
     const dark = shaded(s);
     drawBasicFloor(celx, cely, s);
     if ((map.sides[s * 4 + direction]?.flags ?? 0) & SD_TRANSPARENT) drawMob(map.sectors[s]?.stepNext[direction] ?? 0, direction, celx, cely, 1, dark);
-    drawBasicSector(celx, cely, s, dark);
-    if (map.sectors[s]?.sectorType !== S_LODKA || cely === 0) drawPlacedItems(celx, cely, s, dark);
+    const type = map.sectors[s]?.sectorType;
+    if (type === S_SLOUP || type === S_SSMRT || type === S_TELEPORT) drawSloupSector(celx, cely, s, dark);
+    else drawBasicSector(celx, cely, s, dark);
+    if (type !== S_LODKA || cely === 0) drawPlacedItems(celx, cely, s, dark);
   }
 
   for (let i = VIEW3D_Z - 1; i >= 0; i--) {
