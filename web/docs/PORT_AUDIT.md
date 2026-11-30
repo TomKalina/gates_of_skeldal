@@ -16,12 +16,12 @@ Status legend:
 
 | Area | Original files | State |
 |---|---|---|
-| 3D view and chrome | `engine1.c`, `engine2.c`, `builder.c`, drawing in `interfac.c` | PARTIAL. The static 3D view is a software port of the original renderer and matches the native game pixel for pixel at all six compared positions; walk/turn transitions are ported. Missing: mobs, niches, pillars/teleports, boat, `check_autofade`, spell effects, ghost walls, true seeing. |
-| Inventory, items, chargen | `inv.c`, `chargen.c` | PARTIAL. Inventory screen, equip rules, food/water, eating, drinking, potions (spell effect stubbed until phase 3), quiver, COMBITEM combining, weight/overload, `do_items_specs` (gold, runes, dust, book scrolls), party gold and `advance_vls` bonus spending are ported. Missing: shops, spell casting from potions/food/scrolls, flute bar, rune bar and book display. |
+| 3D view and chrome | `engine1.c`, `engine2.c`, `builder.c`, drawing in `interfac.c` | PARTIAL. The static 3D view is a software port of the original renderer and matches the native game pixel for pixel at all six compared positions; walk/turn transitions are ported. Spell MGIF animations, teleport/armageddon special textures, halucination and the screen shake are drawn. Missing: niches, boat, `check_autofade`, ghost walls, true seeing, score over monsters. |
+| Inventory, items, chargen | `inv.c`, `chargen.c` | PARTIAL. Inventory screen, equip rules, food/water, eating, drinking, potions and magic food (`thing_cast`), quiver, COMBITEM combining, weight/overload, `do_items_specs` (gold, runes, dust, book scrolls), party gold and `advance_vls` bonus spending are ported. Missing: shops, flute bar, rune bar (`bott_disp_rune`) and book display, demon item restrictions. |
 | Game loop and world | `realgame.c`, `skeldal.c`, `clk_map.c`, `specproc.c`, `macros.c`, `ach_events.c` | PARTIAL. The real game runs A_MAPMACR through the full macro VM (`game/map-script.ts`): every opcode, `do_action` with delayed actions, codelocks and teleport open/close, global flags and events, sector types (stairs, teleports, pits, plates, water, acid, lava, whirlpool, boat flag) and per-map state kept across map changes and in the save. The game clock (`game_time`) advances on TM_REGEN (every 500 timer ticks) and each battle round, fires MAGLOB timer events and ONROUND, and drives food/water/regeneration (`game/survival.ts`); underwater safe places follow the water-breathing item. Missing: split party groups, rest button UI (the `sleep_players` logic is ported, unwired), teleport/boat visuals, dialogs, shops, book, video and music hooks. |
 | Enemies | `enemy.c` | PARTIAL. Monsters are loaded, drawn 1:1 and walk, watch and approach the party in the real game; attacks, damage, death, noise and paths are missing (see Combat). |
-| Combat | `souboje.c` | PARTIAL. The turn-based battle runs in the real game: programming bar, initiative, melee, throwing and shooting, monster attacks and shooting, damage, death, experience and levels, flight. Magic, scrolls and split party groups are missing. |
-| Magic | `kouzla.c` | UNWIRED/MISSING. Spell table parser and getters exist, no casting UI, no spell interpreter, no effects. |
+| Combat | `souboje.c` | PARTIAL. The turn-based battle runs in the real game: programming bar, initiative, melee, throwing and shooting, magic (rune and power bar, targets, scrolls, weapon spell procs, monster casting), monster attacks and shooting, damage, death, experience and levels, flight. Split party groups and weapon swing animations are missing. |
+| Magic | `kouzla.c` | DONE with notes. `game/magic.ts` ports the whole spell interpreter, casting, targets, specials, demons, timers and save/load; `game/rune-bar.ts` and `dungeon-view.ts` port the rune/power bar UI and the automap teleport target. See the Magic section for the remaining engine-side consumers (true seeing, score, split groups). |
 | Dialogs and screens | `dialogy.c`, `kniha.c`, `automap.c`, `globmap.c`, `menu.c`, `setup.c`, `console.c` | Mostly MISSING. Main menu buttons and the full automap work. Dialog helpers and MGIF decoder exist but are unwired. |
 | Save, sound, misc | `gamesave.c`, `sndandmus.c`, `lang.c`, `advconfig.c` | PARTIAL. One localStorage slot with map file, position, party (including lives, mana, stamina, food, water, experience), global flags, global events, game time, gold, runes and per-map state. Combat, monster and map-macro sounds play; music and other samples do not. |
 | Not needed | `chargen2.c`, `dlglib.c`, `wizard.c` (not in the CMake build), `transav.c`, `encrypt.c`, `gen_stringtable.c`, `serial.c` (tools) | N/A |
@@ -29,7 +29,7 @@ Status legend:
 ### Cross-cutting findings
 
 1. **The real game wires the map view, the inventory, monsters, combat and map scripting.** `main.ts:enterDungeon` passes items, enemy templates, sounds and a `script` world (map file, system texts, map store, global flags) to `runDungeonView`. Consumables and gold still run only in the `krypta.html` demo, which keeps its own synthetic macro path.
-2. **Written but unwired modules** (imported only by their tests): `audio/*`, `game/dialogs.ts`, `game/shops.ts`, `game/spells.ts`, `game/savegame.ts`, `video/mgif.ts`; `game/mobs.ts` and `game/mob-ai.ts` are reached only through the demo's encounter.
+2. **Written but unwired modules** (imported only by their tests): `game/dialogs.ts`, `game/shops.ts`, `game/savegame.ts`. `game/spells.ts` and `video/mgif.ts` are now used by the magic system (`video/mgif-play.ts` decodes frames).
 3. **Duplicate logic consolidated:** the unwired `inventory-logic.ts` and `stats.ts` were removed; weight lives in `fighters.ts` (`calculateWeight`, `weightDefect`), the quiver shortcut in `party.ts:depositItems`, the food/water clamps in `recalcFighter`/`clampToVlastnosti`.
 4. **`Character` carries lives, mana, stamina, food and water** (optional, defaulting to the maximum), written back from fighters and saved.
 5. **Global game flags exist; `texty[]` is only partly used.** `ScriptGlobals.flags` is the 32-byte `_flag_map` (MA_ISFLG/MA_CHFLG, saved). Macro and lock messages read `texty[]` from POPISY.ENC; other engine messages are still hard-coded in a mix of English and Czech.
@@ -40,13 +40,13 @@ Status legend:
 Ordered by impact on playing the game from start to finish and on the 1:1 look. Each line is a candidate phase.
 
 1. **Map scripting leftovers**: split party groups (per-member sectors for teleports, pits, MA_MOVEG, `group_all`), teleport animation (`postavy_teleport_effect` MGIF + spectxtr), boat drawing and background mode, `MC_VYKEVENT` niches, positional/looping macro sounds.
-2. **Character runtime leftovers**: `thing_cast` for potions/food/scrolls (phase 3), flute bar, rune bar (`bott_disp_rune`), top-bar `play_fx` sparkle, rest button wiring for the ported `sleep_players`, `utek` kept across the end of a battle.
+2. **Character runtime leftovers**: flute bar, rune bar (`bott_disp_rune`), top-bar `play_fx` sparkle, rest button wiring for the ported `sleep_players`, `utek` kept across the end of a battle, demon item restrictions.
 3. **Monster leftovers**: money and random scaled drops (need dynamic items), picking items, teleports, special procs, invisibility/stoned, looping walk samples, state in saves.
-4. **Combat leftovers**: magic (`AC_MAGIC`, rune bar, scrolls, weapon spell procs, monster casting), separate party groups (per-member move/flee, `draw_players`), weapon swing MGIF animations, end-game load screen, autoattack setting.
+4. **Combat leftovers**: separate party groups (per-member move/flee, `draw_players`), weapon swing MGIF animations, end-game load screen, autoattack setting.
 5. **NPC dialogs**: `do_dialog` interpreter, dialog window and choices, join/drop character, dialog shops, dialog state in saves.
-6. **Rendering leftovers**: niches (`draw_vyklenek`), boat, `check_autofade`, ghost walls / true seeing, spell effects, blood, shake. The core renderer is done (see [Native comparison](#native-comparison)).
+6. **Rendering leftovers**: niches (`draw_vyklenek`), boat, `check_autofade`, ghost walls / true seeing (alpha `show_cel2`), score over monsters (`show_lives`), blood. The core renderer is done (see [Native comparison](#native-comparison)).
 7. **Save/load**: full S_SAVE content, slot UI, autosave.
-8. **Magic**: spell table loading, rune casting UI, spell script interpreter, active spells and timers, spell effects, animations and sounds, mob/item casting.
+8. **Magic leftovers**: per-member teleport/summon (needs split groups), dialog spells (phase 5), true seeing and score rendering.
 9. **Shops**: wire `shops.ts`, shop screen, buy/sell/haggle, restock, save.
 10. **Audio**: per-map music playlist (`level_texts[0]`), stereo panning, door/item/UI samples. Combat and monster samples play through `audio/sound-bank.ts`.
 11. **Navigation screens**: automap leftovers (notes, game clock, battle minimap, world map buttons, save of visited sectors), book/journal, world map, settings, message boxes, status line (DESK + frame + FBOLD, 10 s timeout).
@@ -127,17 +127,19 @@ Known limits: static frames only, so walk/turn transitions are checked by unit t
 | `check_autofade` | none | MISSING | Floor/ceiling fade toward `back_color`. |
 | MC_SHADING / `secnd_shade` | `engine/view3d.ts:paletteShadow` | DONE | Ten palettes per texture, as `palette_shadow` builds them. |
 | `draw_vyklenek`, `calc_item_shiftup` | none | MISSING | Niche items. |
-| `draw_players`, spectxtr family, `draw_fly_items` | none | MISSING | |
-| `swap_truesee`, `set_blind` | none | MISSING | |
-| `ukaz_kompas`, `objekty_mimo` | `drawTopBar`, `stepCompass`, `tickLoop` | DONE | `chveni` not ported. |
+| `draw_players`, spectxtr family, `draw_fly_items` | `view3d.ts:drawSpecTexture`, `mob-world.ts:addSpecTexture` | PARTIAL | KILL, TELEP and ARMA special textures and flying items draw; `draw_players` missing (one group). |
+| `swap_truesee`, `set_blind`, true seeing (`SD_TRUESEE` + alpha `show_cel2`) | none | MISSING | `true_seeing` is set by the spell but walls are not drawn ghosted. |
+| `ukaz_kompas`, `objekty_mimo` | `drawTopBar`, `stepCompass`, `tickLoop` | DONE | `chveni` shifts the canvas 8 px on alternate chrome ticks. |
 | `show_money` | `drawTopBar` | DONE | Party gold from `ScriptGlobals.money` (the krypta demo still shows its encounter gold). |
 | `anim_sipky` | `drawArrows`, `stepArrows` | DONE | |
-| `other_draw` | `draw` | PARTIAL | No `draw_spell`, `draw_fx`, console. |
+| `other_draw` | `draw`, `drawMagicOverlay` | PARTIAL | `draw_spell` ported; no `draw_fx`, console. |
 | `bott_draw_normal`, `bott_clear` | `party-bar.ts:drawPartyBar` | PARTIAL | Missing group colours, group digit, selection frame, status icons, off-sector dimming, damage badge, battle bar; stamina always full, mana 1 or 0. |
 | `bott_disp_text` family | `statusText` in `drawBottomBar` | PARTIAL | Port: red 11px monospace inside the 3D view, no timeout. Original: DESK + `create_frame` + FBOLD for MSG_DELAY. |
 | `bott_draw_rune`, `bott_disp_rune`, fletna bars, `bott_draw(_proc)` | none | MISSING | |
-| `draw_spell`, `display_spell_in_icone`, `draw_blood`, `chveni`, `draw_fx`, `play_fx(_at)` | none | MISSING | |
-| `redraw_scene`, `refresh_scene` | `draw`, `tickLoop` | PARTIAL | No `global_anim_counter`, no E_KOUZLO_ANM. |
+| `draw_spell`, `display_spell_in_icone`, `chveni` | `rune-bar.ts:drawSpellDef`, `dungeon-view.ts:drawMagicOverlay`, `stepChveni` | DONE | SPELLDEF phases advance once per scene tick. |
+| `draw_small_icone` | `rune-bar.ts:drawSmallIcon` | DONE | Bonus, spell, thirst and hunger icons from POSTUP.PCX. |
+| `draw_blood`, `draw_fx`, `play_fx(_at)` | none | MISSING | |
+| `redraw_scene`, `refresh_scene` | `draw`, `tickLoop`, `magicFrame` | PARTIAL | No `global_anim_counter`; E_KOUZLO_ANM (`kouzla_anm`, spell animation frame) runs once per scene tick, `klicovani_anm` keys the frame onto the 3D view. Halucination renders from `hal_sector`/`hal_dir`. |
 | `death_screen` | `drawEnding` | PARTIAL (demo only) | Plain text overlay instead of `trans_bar` + FBOLD `texty[65]`. |
 | `display_ver` | none | MISSING | |
 
@@ -166,11 +168,11 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`), `party.ts:deposit
 | `load_item_map`, `push_item`, `pop_item`, `count_items_*`, `find_item` | `map-file.ts`, `dungeon.ts`, `inventory-logic.ts` | PARTIAL | Pile push/pop works; counters only in unwired code. |
 | `pick_item_`, `check_pick`, `get_top_of_next` | `dungeon-view.ts` | PARTIAL | Current sector's 2 corners only; no next-sector piles, throw, hole drop, bag scoop. |
 | `do_items_specs` | `map-script.ts:doItemsSpecs` | PARTIAL | MAGLOB_ONPICKITEM, runes bits, gold, dust (texty[134]), SVITXT destroyed and passed to the unimplemented book hook. No `play_fx_at` sparkle, no `bott_disp_rune`, no achievements. |
-| `put_item_to_inv` | `party.ts:depositItems` | DONE | PL_SIP quiver shortcut and `neprezbrojit`; no demon check (no demon form yet). |
+| `put_item_to_inv` | `party.ts:depositItems` | DONE | PL_SIP quiver shortcut and `neprezbrojit`; no demon check. |
 | `prepocitat_postavu` | `inventory.ts:computeVlastnosti`, `clampToVlastnosti`, `fighters.ts:recalcFighter` | DONE | Lives/kondice/food/water clamps after equipment changes. |
-| `definuj_postavy` | none | MISSING | POSTAVY.DAT NPC templates. |
-| `inv_najist`, `inv_napit`, `inv_quaf`, `inv_use_spec` | `inventory.ts:humanClick/useItem`, `dungeon-view.ts:useItem` | PARTIAL | Food/water raise `jidlo`/`voda` by `user_value*HODINA` up to the max, items destroyed, JIDLO/LEKTVAR samples. `thing_cast` (potion effects, magic food) is a stub until the spell interpreter (phase 3). Flute goes back to the backpack; the flute bar is missing. |
-| `check_jidlo_voda`, `check_map_specials`, `umirani_postavy`, `pomala_regenerace_postavy`, `sleep_regenerace`, `real_regeneration` | `survival.ts`, `dungeon-view.ts:regenTimer` | DONE | TM_REGEN every 500 timer ticks while the map view is wired; `E_KOUZLO_KOLO` spell round is a stub. EX_NOHUNGRY assumed off. |
+| `definuj_postavy` | `postavy.ts:parsePostavyDat`, `parsePostavyRunes` | PARTIAL | Templates feed the snapshot party and the demon forms; starting runes come from keys 64-68. Dialog joins still missing. |
+| `inv_najist`, `inv_napit`, `inv_quaf`, `inv_use_spec` | `inventory.ts:humanClick/useItem`, `dungeon-view.ts:useItem` | PARTIAL | Food/water raise `jidlo`/`voda` by `user_value*HODINA` up to the max, items destroyed, JIDLO/LEKTVAR samples, potions and magic food run `thing_cast`. Flute goes back to the backpack; the flute bar is missing. |
+| `check_jidlo_voda`, `check_map_specials`, `umirani_postavy`, `pomala_regenerace_postavy`, `sleep_regenerace`, `real_regeneration` | `survival.ts`, `dungeon-view.ts:regenTimer` | DONE | TM_REGEN every 500 timer ticks while the map view is wired; `E_KOUZLO_KOLO` runs `kouzla_kola`. EX_NOHUNGRY assumed off. |
 | `display_items_in_inv`, `display_rings`, `write_human_big_name`, `write_pocet_sipu` | `inventory-view.ts` | DONE | |
 | `build_items_wearing`, `display_items_wearing` | `inventory-view.ts:drawHuman` | PARTIAL | No stoned greyscale or invisible silhouette. |
 | `percent_bar`, `inv_display_vlastnosti`, `calc_value` | `chargen-sheet.ts:drawStatsSheet` | DONE | Labels are hard-coded copies of texty[]. |
@@ -218,7 +220,7 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`), `party.ts:deposit
 | `load_level_texts` | `main.ts:loadLevelTexts`, `enc-file.ts` | PARTIAL | `.ENC` only, no playlist. |
 | `fnv1a_hash`, `map_hash_*`, `translate_map_name`, `sanitize_map` | none | MISSING | |
 | `add/set/get_leaving_place` | `map-state.ts:MapStore.leaving`, `dungeon-view.ts:enterLevel` | DONE | Including the first-open-side direction pick. |
-| `leave_current_map` | `dungeon-view.ts:leaveMap`, `enterLevel` | PARTIAL | Saves the leaving place and the map state; no `regen_all_mobs`, mob spells or fly cleanup. |
+| `leave_current_map` | `dungeon-view.ts:leaveMap`, `enterLevel` | PARTIAL | Saves the leaving place and the map state and runs `remove_all_mob_spells`; no `regen_all_mobs` or fly cleanup. |
 | `actn_flags` | `map-file.ts:actnFlags` | DONE | |
 | `do_action` | `map-script.ts:doAction` (visibility cases via `actions.ts:applyAction`) | DONE | All 19 action codes, `sound_side_flags`, MC_INCOMING/MC_SUCC_DONE, SD_COPY/SEND_ACTION, SD_APPLY_2ND. The krypta demo still uses `dungeon.ts:runConfiguredAction`. |
 | `delay_action`, `do_delay_actions`, `cancel_action` | `map-script.ts` | DONE | Linked list in C order, flags stored as `flags>>16`, tag-0 guard. |
@@ -264,7 +266,8 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`), `party.ts:deposit
 | `start_invetory` | portrait branch | PARTIAL | Empty-hand click attacks instead of opening the inventory. |
 | `konec` | `TOPBAR_BUTTONS.konec` | PARTIAL | No confirmation; rect x 26-85 vs 30-85. |
 | `clk_saveload` | `saveGame`/`loadGame` | PARTIAL | No save/load screen. |
-| `go_map`, `go_book`, `spell_casting`, `clk_sleep`, `clk_group_all`, `clk_mob_alter`, `clk_throw`, `clk_fly_cursor`, `sing_song_clk`, `clk_enter`, `game_setup` | none | MISSING | |
+| `spell_casting`, portrait branch of `start_invetory` | `TOPBAR_BUTTONS.spell`, F7, `wireFlyCasting` | DONE | No H_MS_WHO cursor. |
+| `go_map`, `go_book`, `clk_sleep`, `clk_group_all`, `clk_mob_alter`, `clk_throw`, `clk_fly_cursor`, `sing_song_clk`, `clk_enter`, `game_setup` | none | MISSING | |
 | Click-map machinery | if-chain in `onMouseDown` | PARTIAL | No fallthrough, cursors, input lock. |
 
 ### game/specproc.c (699 lines)
@@ -272,7 +275,7 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`), `party.ts:deposit
 |---|---|---|---|
 | `call_map_event` | `map-script.ts:callMapEvent` | PARTIAL | MA_CALLS dispatches procs 1-4. |
 | `call_item_event`, `call_mob_event` | none | MISSING | |
-| `map_teleport`, `map_liana`, `map_test` | `map-script.ts` | PARTIAL | Party teleport and liana death work; teleporting a mob is a `teleportMob` hook for the magic phase (`spell_teleport`); C reads the party direction from past the end of `postavy`, the port uses the view direction. |
+| `map_teleport`, `map_liana`, `map_test` | `map-script.ts` | PARTIAL | Party teleport and liana death work; teleporting a mob is a `teleportMob` hook (unwired, `magic.ts:spellTeleport` is ready for it); C reads the party direction from past the end of `postavy`, the port uses the view direction. |
 | `map_identify`, `item_test` | `identify` hook | MISSING | Needs the message box. |
 | Mob behaviours (`mob_open_door`, `mob_dokola`, `mob_carodej`, `mob_strelec`, `mob_krikloun`, `mob_taktik`, `mob_stoji`, …) | none | MISSING | |
 
@@ -321,7 +324,7 @@ Steam achievement hooks: MISSING, no gameplay impact.
 | `je_mozne_videt`, `q_vidis_postavu`, `mob_test_na_bitvu`, `q_zacit_souboj`, `check_all_mobs`, `mob_alter` | `mob-world.ts` | PARTIAL | A mob that would start a battle stops next to the party; there is no battle yet. Dialog mobs do not start dialogs. |
 | Path storage (`register_mob_path`, `send_mob_to`, `save/load_enemy_paths`), `track_mob` | `mob-world.ts:followPath` (consumer only) | PARTIAL | Nothing creates paths yet. |
 | `reakce_na_hluk`, `sirit_zvuk` | none | MISSING | |
-| `akce_moba_zac`, `flee_monster_zac`, `mobs_hit`, `PodporaStitu`, `knock_player_back`, `mob_strelba`, mob casting | none in the real game | MISSING | Demo-only stand-ins in `encounter.ts`. |
+| `akce_moba_zac`, `flee_monster_zac`, `mobs_hit`, `PodporaStitu`, `knock_player_back`, `mob_strelba`, mob casting | `mob-world.ts:mobBattleAction`, `mobsHit` | PARTIAL | MBA_SPELL calls `mob_cast`; casters of track spells stop at range like rogues and `q_zacit_souboj` starts battle for them; a hlubina kill takes the monster with the victim. `PodporaStitu` only matters with EX_SHIELD_BLOCKING (off). |
 | `vyber_potvoru`, `utok_na_sektor`, `knock_mob_back`, `mob_hit`, `mob_check_death`, drops | none in the real game | MISSING | Demo-only stand-ins in `encounter.ts`. |
 | `pick_item_corpse`, `seber_predmet` | none | MISSING | |
 | `get_enemy_face` | `mob-world.ts:enemyFace` | DONE | Default (non-diagonal) walking. |
@@ -338,16 +341,16 @@ Steam achievement hooks: MISSING, no gameplay impact.
 | `q_zacit_souboj`, `zacni_souboj`, `start_battle` | `mob-world.ts:testBattle`, `battle.ts:startBattle` | DONE | Surprise when the party is not facing the monster. |
 | `zacatek_kola`, `pc_gain_action`, `vyber_hrace`, `auto_group` | `battle.ts:startRound` | DONE | One party group. |
 | `zahajit_kolo`, `rozhodni_o_poradi` | `battle.ts:beginRound` | DONE | `autoattack` fixed off (setup screen missing). |
-| Programming (`add_pc_action`, `mask_click`, `zrusit_akce`, `souboje_vybrano`, `souboje_dalsi`, `programming_keyboard`, `souboje_clk_throw`) | `battle.ts`, `dungeon-view.ts:onBattleKeydown` | DONE | `AC_MAGIC` ignored. |
+| Programming (`add_pc_action`, `mask_click`, `zrusit_akce`, `souboje_vybrano`, `souboje_dalsi`, `programming_keyboard`, `souboje_clk_throw`) | `battle.ts`, `dungeon-view.ts:onBattleKeydown` | DONE | `AC_MAGIC` opens the rune bar and queues the spell (`addMagicAction`). |
 | `program_draw`, `souboje_stisknout`, battle `bott_draw_normal` | `dungeon-view.ts:drawBattleBar`, `drawProgram` | DONE | No direction arrows (one group). |
-| `jadro_souboje`, `hrat_souboj`, `konec_kola` | `battle.ts:battleTick`, `core`, `endRound`, `dungeon-view.ts:battleRoundEnd` | DONE | `neco_v_pohybu` waits as minwait/maxwait counters. Round end ticks the clock, sleep pool, ONROUND and timer events; the stoned-member compaction and spell round are not ported. |
-| `pouzij_zbran`, `select_weapon`, `vypocti_bonus`, `utok_na_sektor` | `battle.ts:useWeapon`, `fighters.ts`, `mob-world.ts:attackSector` | PARTIAL | Weapon swing MGIF animation and weapon spell procs missing. |
-| `hod_dykou`, `vystrel_sip`, `trace_path`, `zasah_veci`, `throw_fly` | `fly.ts` | DONE | Arrow template magic not copied from the bow. |
+| `jadro_souboje`, `hrat_souboj`, `konec_kola` | `battle.ts:battleTick`, `core`, `endRound`, `dungeon-view.ts:battleRoundEnd` | DONE | `neco_v_pohybu` waits as minwait/maxwait counters. Round end ticks the clock, sleep pool, ONROUND, `kouzla_kola` and timer events; the stoned-member compaction is not ported. Spell waits and animations hold the round like `neco_v_pohybu`. |
+| `pouzij_zbran`, `select_weapon`, `vypocti_bonus`, `utok_na_sektor`, `pouzij_svitek` | `battle.ts:useWeapon`, `pouzijSvitek`, `fighters.ts`, `mob-world.ts:attackSector` | PARTIAL | Invisibility breaks, weapon spell procs and scrolls cast; the weapon swing MGIF animation is missing. |
+| `hod_dykou`, `vystrel_sip`, `trace_path`, `zasah_veci`, `throw_fly` | `fly.ts` | DONE | Magic items `area_cast` on impact, hlubina kills the throwing monster. Arrow template magic not copied from the bow. |
 | Move/flee (`wire_presun_postavy`, `utek_postavy`, `presun_krok`) | `battle.ts`, `dungeon-view.ts` | PARTIAL | Moves the whole party. |
 | `souboje_prezbrojeni` | inventory during battle | DONE | |
-| Scrolls, rune and power bar | none | MISSING | Magic phase. |
-| `player_hit`, `player_check_death`, `vymaz_zasahy`, `umirani_postavy` | `fighters.ts`, `dungeon-view.ts:syncFighters` | DONE | No manashield (magic). |
-| `send_experience`, `send_weapon_skill`, `check_player_new_level`, `rozdelit_skryte_bonusy` | `mob-world.ts`, `fighters.ts` | DONE | |
+| Rune and power bar (`display_rune_bar`, `fill_rune`, `runes_mask`, `display_power_bar`, `power`, `power_info`, `ask_who_proc`, `vyber_cil`, `cancel_*`, `select_rune_kbd`, `wire_fly_casting`, `wire_cast_spell`) | `rune-bar.ts`, `dungeon-view.ts` | DONE | The power highlight flash (one frame in C) is not drawn; no H_MS_WHO cursor. |
+| `player_hit`, `player_check_death`, `vymaz_zasahy`, `umirani_postavy`, `manashield_check` | `fighters.ts`, `dungeon-view.ts:syncFighters` | DONE | Manashield for monster, flying item and spell hits; dead demons run `unaffect_demon`. |
+| `send_experience`, `send_weapon_skill`, `check_player_new_level`, `rozdelit_skryte_bonusy` | `mob-world.ts`, `fighters.ts` | DONE | Demons gain nothing; hlubina level 1 kills the attacker. |
 | `check_end_game`, `wire_end_game` | `battle.ts:battleOver`, `drawEnding` | PARTIAL | Shows the end text; no load screen. |
 | `uprav_podle_kondice`, `pomala_regenerace_postavy` | `mob-world.ts`, `survival.ts` | DONE | AC_STAND now includes `check_map_specials` and `check_jidlo_voda`. |
 
@@ -356,22 +359,21 @@ Steam achievement hooks: MISSING, no gameplay impact.
 ### game/kouzla.c (2205 lines)
 | Original function(s) | Port location | Status | Notes |
 |---|---|---|---|
-| `load_spells_legacy_format` | `spells.ts:parseLegacySpellTable` | UNWIRED | Faithful; never loaded at runtime. |
-| Spell script bytecode (31 `S_*` opcodes) | none | MISSING | |
-| `get_spell_mana/um/used/track/teleport` | `spells.ts` | UNWIRED | |
-| `get_spell_color`, `get_spell_info`, `get_rune_enable`, `get_rune_name` | none | MISSING | No rune UI. |
-| `cast` | none | MISSING | No current mana stat. |
-| `mob_cast`, `thing_cast`, `area_cast`, `ask_who` | none | MISSING | |
-| `add_spell`, `add_group_spell`, `call_spell` | none | MISSING | |
-| `kouzla_kola`, `kouzla_anm`, `kouzla_init` | none | MISSING | |
-| `spell_end`, `unaffect`, `remove_all_mob_spells`, `reinit_kouzla_full` | none | MISSING | |
-| `zmen_vlastnost(_percent)`, `set_flag` | none | MISSING | SPL_* flags read by combat are never set. |
-| `hod_na_uspech` | `spells.ts:hodNaUspech` | UNWIRED | |
-| Damage, drain, mana steal, burning, create, throw | none | MISSING | |
-| `spell_special` (automap, teleport, phase door, summon, mana battery, speed, true seeing, …) | none | MISSING | |
-| Demon transform family | none | MISSING | |
-| `play_anim`, `animace_kouzla`, `spell_anim`, `spell_sound` | none | MISSING | |
-| `save_spells`, `load_spells` | none | MISSING | |
+| `load_spells_legacy_format` | `spells.ts:parseLegacySpellTable`, `main.ts:loadMagicData` | DONE | KOUZLA.DAT loaded at runtime; names decoded from Kamenický (no spells.csv translation). |
+| Spell script bytecode (every `S_*` opcode), `call_spell` | `magic.ts:callSpell` | DONE | Twins pairing, short/word widths, unknown-opcode text as in C. |
+| `get_spell_mana/um/used/track/teleport` | `spells.ts` | DONE | |
+| `get_spell_color`, `get_spell_info`, `get_rune_enable`, `get_rune_name`, `ask_who` | `magic.ts` | DONE | |
+| `cast` | `magic.ts:cast` | DONE | Range check, trace in battle, skill/backfire roll, BEFOREMAGIC/ONSPELLID/AFTERMAGIC, mana battery. EX_RANDOM_BACKFIRES supported but `game_extras` is 0. |
+| `mob_cast`, `thing_cast`, `area_cast`, `add_group_spell`, `add_spell` | `magic.ts` | DONE | New spells take the highest free slot like C. |
+| `kouzla_kola`, `kouzla_anm`, `kouzla_init` | `magic.ts`, `dungeon-view.ts:magicFrame`, `battleRoundEnd`, `regenHost` | DONE | |
+| `spell_end`, `spell_end_global`, `unaffect`, `unaffect_demon`, `remove_all_mob_spells`, `reinit_kouzla_full` | `magic.ts` | DONE | `remove_all_mob_spells` runs on leaving a map. The NULL dereference after a spell ends inside those loops is guarded. |
+| `zmen_vlastnost(_percent)`, `set_flag`, `hod_na_uspech` | `magic.ts` | DONE | SPL_* flags now reach combat. |
+| `spell_hit`, `spell_hit_zivel`, `spell_drain`, `set_kondice_mana`, `spell_mana_steal`, `calc_rand_value`, `spell_create`, `spell_create_weapon`, `spell_throw`, `spell_vzplanuti*` | `magic.ts` | DONE | Unsigned `rnd()` and unsigned zivel scaling emulated; vzplanuti timers in port timer units (25 ms). |
+| `spell_special` (automap, pripojeni, chveni, default effect, true seeing, score, halucinace, teleport, phase door, summon, hlubina, mana battery, vahy, speed, demon, vzplanuti, teleport sector, open teleport) | `magic.ts:spellSpecial` | PARTIAL | One party group: summon/teleport of a single member moves the whole party (phase 6). `calculatePhaseDoor` uses `rand()` with RAND_MAX 0x7fff. |
+| Demon transform family (`zmena_na_demona`, `zmena_z_demona`, `zmena_demona`, `spell_demon`, `unaffect_after_demon`) | `magic.ts` | DONE | Demons are POSTAVY.DAT templates 3-5; the saved character rides in `Character.demonSave`. |
+| `play_anim`, `animace_kouzla`, `spell_anim`, `spell_sound`, `play_big_mgif_animation` | `video/mgif-play.ts`, `dungeon-view.ts:startSpellAnim` | PARTIAL | LZW/delta/copy decoding and keying match C; `anim_mirror` is always 0 (weapon swings not ported). Teleport effect plays TELEPORT.MGF but moves the party at frame 0 instead of frame 6. |
+| `save_spells`, `load_spells` | `magic.ts`, `save.ts`, `dungeon-view.ts:saveGame/loadGame` | DONE | JSON in the localStorage save; loaded spells fill slots 0..n-1 like C. |
+| Consumers: true seeing walls, `show_lives` numbers, `set_blind` | none | MISSING | Flags are set; renderer support missing. |
 
 ## Dialogs and secondary screens
 
@@ -383,7 +385,7 @@ Steam achievement hooks: MISSING, no gameplay impact.
 | Dialog window, text, choices, input | none | MISSING | MA.DIALG is a no-op. |
 | `dialog_anim`, `run_anim` | `video/mgif.ts` (decoder only) | MISSING | |
 | `join_character`, `drop_character`, `dlg_ask_who` | none | MISSING | |
-| Helper actions (`pract`, `spat`, `cast_spell`, `teleport_group`, `dlg_start_battle`, …), item checks | none | MISSING | |
+| Helper actions (`pract`, `spat`, `cast_spell`, `teleport_group`, `dlg_start_battle`, …), item checks | none | MISSING | `cast_spell` can call `magic.ts:addSpell` once dialogs exist. |
 | `save_dialog_info`, `load_dialog_info` | none | MISSING | |
 
 `dlglib.c` (standalone test harness) and `wizard.c` are not in the CMake build: N/A.
