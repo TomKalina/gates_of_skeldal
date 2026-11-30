@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DungeonMap, MapSector, MapSide } from '../formats/map-file';
 import { createMapScript, delayAction, type MapScriptHost } from './map-script';
-import { applyScriptState, capturePristine, createMapStore, deserializeStore, loadMapState, refreshMobMap, saveMapState, serializeStore } from './map-state';
+import { applyMobState, applyScriptState, capturePristine, createMapStore, deserializeStore, loadMapState, refreshMobMap, saveMapState, serializeStore } from './map-state';
 import { MOB_LIVE, type MobWorld } from './mob-world';
 import type { Mob } from './mobs';
 
@@ -61,6 +61,26 @@ describe('map state', () => {
     expect([...s2.states]).toEqual([0, 1]);
     expect(s2.globals.codelocks[3]).toBe(0x31);
     expect(s2.dActions).toMatchObject({ action: 4, sector: 2, side: 1, delay: 3, next: null });
+  });
+
+  it('keeps the rest of each enemy path and drops unsaved summons', () => {
+    const store = createMapStore();
+    const m = map();
+    const pristine = capturePristine(m);
+    const s = createMapScript(m, { records: new Map(), count: 2 }, host);
+    const mobs = [
+      { vlajky: MOB_LIVE, vlajky2: 0, sector: 1, next: 0 },
+      { vlajky: MOB_LIVE, vlajky2: 1, sector: 2, next: 0 },
+    ] as unknown as Mob[];
+    const mw = { mobs, mobMap: new Uint8Array(3), paths: [[5, 6, 7], null], pathPtr: [1, 0] } as unknown as MobWorld;
+    saveMapState(store, 'T.MAP', s, pristine, mw);
+    const saved = store.maps.get('T.MAP')!;
+    expect(saved.mobs!.map(([i]) => i)).toEqual([0]);
+    expect(saved.paths).toEqual([[0, [6, 7]]]);
+    const target = { mobs: mobs.map((x) => ({ ...x })), mobMap: new Uint8Array(3), paths: [null, null], pathPtr: [0, 0] } as unknown as MobWorld;
+    applyMobState(saved, target);
+    expect(target.paths[0]).toEqual([6, 7]);
+    expect(target.mobs[1]!.vlajky & MOB_LIVE).toBe(0);
   });
 
   it('refreshMobMap links live mobs per sector', () => {

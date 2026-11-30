@@ -19,6 +19,7 @@ export interface SavedMapState {
   sides: [number, MapSide][];
   sectors: [number, MapSector][];
   mobs: [number, Mob][] | null;
+  paths?: [number, number[]][];
   flagMap: number[];
   dActions: SavedDelayedAction[];
   states: number[];
@@ -81,7 +82,8 @@ export function saveMapState(store: MapStore, fileName: string, script: MapScrip
     automap,
     sides,
     sectors,
-    mobs: mobs ? mobs.mobs.flatMap((m, i): [number, Mob][] => (m.vlajky & MOB_LIVE ? [[i, structuredClone(m)]] : [])) : null,
+    mobs: mobs ? mobs.mobs.flatMap((m, i): [number, Mob][] => (m.vlajky & MOB_LIVE && !(m.vlajky2 & 1) ? [[i, structuredClone(m)]] : [])) : null,
+    paths: mobs ? mobs.paths.flatMap((p, i): [number, number[]][] => (p ? [[i, p.slice(mobs.pathPtr[i] ?? 0)]] : [])) : [],
     flagMap: [...flagMapOf(map)],
     dActions: saveDActions(script.dActions),
     states: [...script.states],
@@ -132,6 +134,9 @@ export function applyMobState(saved: SavedMapState, mw: MobWorld): void {
   refreshMobMap(mw);
   mw.paths.fill(null);
   mw.pathPtr.fill(0);
+  for (const [i, p] of saved.paths ?? []) {
+    if (i < mw.paths.length) mw.paths[i] = [...p];
+  }
 }
 
 export function refreshMobMap(mw: MobWorld): void {
