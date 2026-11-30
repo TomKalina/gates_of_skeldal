@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SD_PLAY_IMPS, SD_TRANSPARENT, type DungeonMap, type MapSector, type MapSide } from '../formats/map-file';
-import { buildFlyMap, calcFly, FLY_BURNT, throwFly, tracePath, type FlyContext } from './fly';
+import { buildFlyMap, calcFly, FLY_BURNT, FLY_DESTROY, throwFly, tracePath, type FlyContext } from './fly';
 import type { ItemDef } from './items';
 import { loadEnemies, MOB_IN_BATTLE } from './mob-world';
 import { createMob } from './mobs';
@@ -36,6 +36,13 @@ describe('throw_fly', () => {
     const ctx = context(false);
     const fly = throwFly(ctx, [1], 400, 100, false, 1);
     expect(fly).toMatchObject({ sector: 1, smer: 0, ypos: 32, zpos: 93, speed: 51, xpos: 52, velocity: -3 });
+  });
+
+  it('marks items with ITF_DESTROY (0x1) to destroy themselves', () => {
+    const ctx = context(false);
+    ctx.items = [{ ...dagger, flags: 0x1 }, { ...dagger, flags: 0x10 }];
+    expect(throwFly(ctx, [1], 400, 100, false, 1).flags & FLY_DESTROY).toBe(FLY_DESTROY);
+    expect(throwFly(ctx, [2], 400, 100, false, 1).flags & FLY_DESTROY).toBe(0);
   });
 });
 
