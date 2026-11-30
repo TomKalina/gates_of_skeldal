@@ -55,6 +55,8 @@ import { SPL_INVIS } from './fighters';
 import { MOB_START } from './mobs';
 import { MOB_PASSABLE } from './mob-world';
 import { MAGLOB_AFTERBOOK, MAGLOB_BEFOREBOOK } from './map-script';
+const MAGLOB_ONDEADALL = 16;
+const MOB_LIVE_FLAG = 0x80;
 import { animateCheckbox, changeSlider, clickCheckbox, defaultSettings, drawSetup, newSetup, setupObjectAt, sliderValue, TIMERSPEED, unwireSetup, type GameSettings, type SetupAssets, type SetupObject, type SetupScreen } from './setup-screen';
 import { bottDispText, bottTimerTick, drawBottText, type BottTimer } from './status-line';
 import { drawMessageBox, messageButtonAt, messageKey, openMessageWin, type MessageBox } from '../gui/message-box';
@@ -79,7 +81,7 @@ import { checkMobStoned, mobReload, regenAllMobs } from './mob-world';
 import { callMobEvent } from './mob-procs';
 import { createItemMoney, createRandomScaledItem } from './map-script';
 import { flagMapOf } from '../formats/map-file';
-import { pozdrzAkci } from './battle';
+import { konecKola, pozdrzAkci } from './battle';
 
 const SD_THING_IMPS = 0x8;
 const SD_ITPUSH = 0x80;
@@ -197,6 +199,8 @@ export interface DungeonChromeAssets {
   globmap?: GlobMapAssets;
   dialog?: DialogAssets;
   shop?: ShopAssets;
+  saveload?: ImageData;
+  svitek?: ImageData;
 }
 
 export interface GlobMapAssets {
@@ -545,6 +549,7 @@ export function runDungeonView(
   let cursorY = -1000;
   const encounter = world.encounter;
   let ending: 'victory' | 'defeat' | null = null;
+  let endGame: { phase: 'dead' | 'load'; wait: number; hover: number } | null = null;
 
   let resolveResult!: () => void;
   const result = new Promise<void>((resolve) => {
@@ -1261,8 +1266,11 @@ export function runDungeonView(
       battle.noArrows = -1;
     }
     if (result.defeated) {
-      ending = 'defeat';
-      battle = null;
+      if (script) wireEndGame();
+      else {
+        ending = 'defeat';
+        battle = null;
+      }
       return;
     }
     if (result.ended) {
@@ -1348,6 +1356,16 @@ export function runDungeonView(
       drawHeldItemCursor();
       return;
     }
+    if (endGame?.phase === 'load') {
+      drawTopBar();
+      transBar(ctx, 0, 0, 640, TOPBAR_HEIGHT, 0);
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, TOPBAR_HEIGHT, canvas.width, 1);
+      drawEndGame();
+      drawBottomBar();
+      ctx.fillRect(0, BOTTOM_BAR.y - 1, canvas.width, 1);
+      return;
+    }
     const grid = computeVisibleGrid(state.map, state.sector, state.direction);
     if (textures.raster) drawRasterView(textures.raster, grid);
     else drawCanvasView(grid);
@@ -1361,6 +1379,7 @@ export function runDungeonView(
     ctx.fillRect(0, BOTTOM_BAR.y - 1, canvas.width, 1);
     drawHeldItemCursor();
     drawEnding();
+    drawEndGame();
     if (automapView) drawAutomapScreen(automapView);
     drawGlobalMap();
     if (teleportPick) drawAutomapScreen(teleportPick.view, teleportPick.marked);
@@ -2261,6 +2280,126 @@ export function runDungeonView(
     }
   }
 
+  function wireEndGame(): void {
+    if (endGame) return;
+    if (battle) konecKola(battle);
+    else konecKolaOutside();
+    battle = null;
+    if (mobWorld) {
+      for (const m of mobWorld.mobs) if (m.vlajky & MOB_LIVE_FLAG) m.vlajky &= ~MOB_IN_BATTLE;
+      mobWorld.battle = false;
+      delete mobWorld.combat;
+    }
+    const away = party.find((m) => (m.lives ?? 1) && (m.sektor ?? 0) < 0 && m.inmap);
+    if (away && script) {
+      curGroup = away.groupnum ?? 1;
+      groupAllNow();
+      if (!globEvent(script, MAGLOB_LEAVEMAP, state.sector, state.direction)) return;
+      script.pendingLevel = { name: away.inmap!, startPos: -(away.sektor ?? 0), dir: away.direction ?? 0 };
+      return;
+    }
+    endGame = { phase: 'dead', wait: 0, hover: -1 };
+    if (script) {
+      buildPlayerMap(script);
+      globEvent(script, MAGLOB_ONDEADALL, state.sector, state.direction);
+      const ev = scriptWorld?.globals.events[MAGLOB_ONDEADALL];
+      if (ev) {
+        ev.sector = 0;
+        ev.side = 0;
+      }
+    }
+  }
+
+  function konecKolaOutside(): void {
+    const items = worldItems();
+    withParty((fighters) => {
+      for (const h of fighters) {
+        h.program = [];
+        h.programovano = 0;
+        if (h.vlastnosti[VLS.KOUZLA]! & 0x100 && h.lives) h.lives += 3;
+        playerCheckDeath(h, false, true, items);
+        if (h.lives > h.vlastnosti[VLS.MAXHIT]!) h.lives = h.vlastnosti[VLS.MAXHIT]!;
+      }
+    });
+    for (const m of mobWorld?.mobs ?? []) {
+      if (m.vlajky & MOB_LIVE_FLAG && m.vlastnosti[VLS.KOUZLA]! & 0x100) m.lives = Math.min(m.vlastnosti[VLS.MAXHIT]!, m.lives + 3);
+    }
+    autoGroupNow();
+    battleRoundEnd();
+  }
+
+  const LOAD_SLOT_S = 372 + 34;
+  const LOAD_SLOT_E = 372 + 34 + 203;
+  const SLOT_SPACE = 33;
+
+  function endGameSlots(): string[] {
+    const save = readSave();
+    return save?.fileName ? [save.mapName] : [];
+  }
+
+  function drawEndGame(): void {
+    if (!endGame) return;
+    if (endGame.phase === 'dead') {
+      transBar(ctx, 0, 0, 640, 480, 0);
+      const font = chrome.bold;
+      if (!font) return;
+      let y = 160;
+      for (const line of zalamovani(font, texty(65), 440).lines) {
+        drawAlignedText(ctx, font, line, 320, y, 1, 1, fontColors(rgb555(31, 31, 31) | BG_BLEND));
+        y += 2 * textHeight(font, line);
+      }
+      return;
+    }
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, VIEWPORT.y, 640, 361);
+    if (chrome.svitek) ctx.putImageData(chrome.svitek, 0, VIEWPORT.y);
+    if (chrome.saveload) ctx.putImageData(chrome.saveload, 372, VIEWPORT.y);
+    const font = chrome.bold;
+    if (!font) return;
+    endGameSlots().forEach((name, i) => {
+      if (i >= 10) return;
+      drawBitmapText(ctx, font, name, LOAD_SLOT_S, i * SLOT_SPACE + 21 + VIEWPORT.y, fontColors(endGame?.hover === i ? rgb555(31, 31, 31) : rgb555(16, 31, 16)));
+    });
+  }
+
+  function endGameSlotAt(x: number, y: number): number {
+    if (x < LOAD_SLOT_S || x > LOAD_SLOT_E || y < VIEWPORT.y || y > 350) return -1;
+    return Math.trunc((y - VIEWPORT.y - 18) / SLOT_SPACE);
+  }
+
+  function onEndGameMouseDown(e: MouseEvent, x: number, y: number): void {
+    const eg = endGame;
+    if (!eg) return;
+    if (eg.phase === 'dead') {
+      if (eg.wait < 3) return;
+      eg.phase = 'load';
+      draw();
+      return;
+    }
+    if (e.button !== 0) return;
+    if (x >= 30 && x <= 85 && y >= 0 && y <= 14) {
+      dispose();
+      resolveResult();
+      return;
+    }
+    const id = endGameSlotAt(x, y);
+    eg.hover = id;
+    if (id >= 0 && id < endGameSlots().length) {
+      endGame = null;
+      loadGame();
+    }
+    draw();
+  }
+
+  function onEndGameMouseMove(x: number, y: number): void {
+    const eg = endGame;
+    if (!eg || eg.phase !== 'load') return;
+    const id = endGameSlotAt(x, y);
+    if (id < 0 || id === eg.hover) return;
+    eg.hover = id;
+    draw();
+  }
+
   function drawEnding(): void {
     if (!ending) return;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
@@ -2632,6 +2771,11 @@ export function runDungeonView(
 
   function onMouseDown(e: MouseEvent): void {
     if (teleEffect || virSpin) return;
+    if (endGame) {
+      const pt = canvasPoint(e);
+      onEndGameMouseDown(e, pt.x, pt.y);
+      return;
+    }
     const rect = canvas.getBoundingClientRect();
     const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
     const offX = rect.left + (rect.width - canvas.width * scale) / 2;
@@ -3012,6 +3156,10 @@ export function runDungeonView(
     const x = (e.clientX - offX) / scale;
     const y = (e.clientY - offY) / scale;
 
+    if (endGame) {
+      onEndGameMouseMove(x, y);
+      return;
+    }
     if (setup) {
       onSetupMouseMove(x, y, e.buttons);
       return;
@@ -3206,6 +3354,13 @@ export function runDungeonView(
 
   function onKeydown(e: KeyboardEvent): void {
     if (teleEffect || virSpin) return;
+    if (endGame) {
+      if (endGame.phase === 'dead' && endGame.wait >= 3) {
+        endGame.phase = 'load';
+        draw();
+      }
+      return;
+    }
     if (messageBox) {
       const id = messageKey(messageBox.box, e.key);
       if (id !== null) {
@@ -3416,6 +3571,8 @@ export function runDungeonView(
       while (virSpin && !viewTransition) virTurn();
       return;
     }
+    if (endGame?.phase === 'load') return;
+    if (endGame) endGame.wait += TICK_MS / 25;
     if (teleEffect) {
       stepAllAnimations(state.map, animationMacros());
       draw();
@@ -3480,7 +3637,7 @@ export function runDungeonView(
   }
 
   function regenTimer(): void {
-    if (!scriptWorld || !script || inventoryOpen || automapView || battle || levelLoading || ending || world.mobControl?.frozen) {
+    if (!scriptWorld || !script || inventoryOpen || automapView || battle || levelLoading || ending || endGame || world.mobControl?.frozen) {
       regenCounter = REGEN_TIMER;
       return;
     }
@@ -3694,7 +3851,7 @@ export function runDungeonView(
     }
     if (!ending && party.length > 0 && !battle) {
       const d = checkEndGame(groupMembers(), curGroup);
-      if (d === 1) ending = 'defeat';
+      if (d === 1) wireEndGame();
       else if (d === 2) {
         const i = mrtvaSkupina(groupMembers());
         if (i >= 0) zmenSkupinuMember(i);
@@ -5193,6 +5350,12 @@ export function runDungeonView(
         if (script) buildPlayerMap(script);
         break;
       }
+      case 'dead':
+        withParty((fighters) => {
+          for (const h of fighters) h.lives = 0;
+        });
+        afterScriptEvent();
+        break;
       case 'stoned':
         for (const m of mobWorld?.mobs ?? []) if (m.vlajky & 0x80) m.vlastnosti[VLS.KOUZLA] = (m.vlastnosti[VLS.KOUZLA] ?? 0) | 0x2000;
         magicState.showLives = true;

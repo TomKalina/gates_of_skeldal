@@ -455,6 +455,10 @@ function loadDungeonChromeAssets(archive: DDLArchive, deskPanel: ImageData | und
   const nameFont = archive.extract('FONT4X8.FON');
   if (nameFont) assets.nameFont = parseBitmapFont(nameFont);
   if (deskPanel) assets.deskPanel = deskPanel;
+  const saveload = decodeIfPresent(archive, 'SAVELOAD.PCX');
+  if (saveload) assets.saveload = saveload;
+  const svitek = decodeIfPresent(archive, 'SVITEK.PCX');
+  if (svitek) assets.svitek = svitek;
   const backmap = loadBackmap(archive);
   const symbols = archive.extract('IKONES.FON');
   const font6 = archive.extract('FONT6X9.FON');

@@ -383,6 +383,10 @@ export function addThrow(b: Battle, item: number, xa: number, ya: number): boole
   return true;
 }
 
+export function konecKola(b: Battle): void {
+  endRound(b);
+}
+
 function endRound(b: Battle): void {
   const items = b.world.combat!.items;
   for (const h of fighters(b)) {
