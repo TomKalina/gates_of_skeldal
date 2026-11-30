@@ -1,7 +1,7 @@
 import { behind, canStep, computeVisibleGrid, stepToward, passageTextTrigger, pendingTransition, pickUpFloorItem, putBackFloorItem, runConfiguredAction, stepBackward, stepForward, touchFrontWall, turnLeft, turnRight, type DungeonState, type FloorItem, type ViewCell } from './dungeon';
-import type { DungeonMap } from '../formats/map-file';
+import { SD_PLAY_IMPS, SD_PRIM_VIS, type DungeonMap } from '../formats/map-file';
 import { BAG_RECT, drawInventoryScreen, HUMAN_RECT, INV_X, INV_Y, RING_RECTS, SWAP_DESK_RECT, wornSlotAt, type InfoBox, type InventoryAssets } from './inventory-view';
-import { bagClick, bagSlotAt, canWear, computeVlastnosti, humanClick, itemRequirements, ringClick, type InventoryResult } from './inventory';
+import { bagClick, bagSlotAt, canWear, computeVlastnosti, humanClick, itemRequirements, ringClick, VLS, type InventoryResult } from './inventory';
 import type { ItemDef } from './items';
 import { primaryWallRect, secondaryWallRect, type WallRect } from './wall-textures';
 import { readSave, writeSave } from './save';
@@ -13,12 +13,15 @@ import { stepAllAnimations } from './animation';
 import { pumpTick } from '../platform/events';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
-import { MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroHost, type MacroTable } from './macros';
+import { loadMacros, MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroFireball, type MacroHost, type MacroLoadLevel, type MacroSound, type MacroTable } from './macros';
+import { aPass, aTouch, callMacro, canStepSide, checkPlayersPlace, checkPostavyTeleport, createMapScript, doDelayActions, emptyGlobalEvents, globEvent, MAGLOB_ONSTEP, MAGLOB_ONTURN, moveLodka, popItem, postavyPropadnout, pushItem, recheckButton, S_SCHODY, startLevel, type MapScript, type MapScriptHost, type ScriptGlobals } from './map-script';
+import { applyMobState, applyScriptState, capturePristine, deserializeStore, loadMapState, saveMapState, serializeStore, type MapStore, type Pristine } from './map-state';
+import { FLY_DESTROY, FLY_IN_FLY, FLY_NEDULEZITA, FLY_NEHMOTNA } from './fly';
 import { parseLegacyMobTable, parseMobPlacements, type Mob } from './mobs';
-import { calcMobs, calcSpecTextures, checkAllMobs, loadEnemies, mobAlter, type MobWorld } from './mob-world';
+import { calcMobs, calcSpecTextures, checkAllMobs, loadEnemies, mobAlter, spreadNoise, type MobWorld } from './mob-world';
 import { AC, addPcAction, addThrow, battleTick, createBattle, endMoving, moverCanStep, moverStepped, nextFighterUser, startBattle, type Battle } from './battle';
 import { buildFlyMap, calcFly, throwFly, type Fly, type FlyContext } from './fly';
-import { createFighter, fighterToCharacter, recalcFighter } from './fighters';
+import { createFighter, fighterToCharacter, recalcFighter, type Fighter } from './fighters';
 import { drawBitmapText, transBar } from '../gfx/bitmap-font';
 import { Frame, renderScene, VIEW_HEIGHT, VIEW_WIDTH, type View3dTextures } from '../engine/view3d';
 import { automapLayerExists, drawAutomap, initialAutomapView, type AutomapFonts, type AutomapView, type BackmapTexture } from '../engine/automap';
@@ -59,6 +62,14 @@ export interface DungeonWorld {
   enemyTemplates?: readonly Mob[];
   mobControl?: { frozen: boolean };
   sounds?: { bank: SoundBank; table: readonly string[] };
+  script?: ScriptWorld;
+}
+
+export interface ScriptWorld {
+  fileName: string;
+  systemTexts: ReadonlyMap<number, string>;
+  store: MapStore;
+  globals: ScriptGlobals;
 }
 
 // The real dungeon screen's chrome (TOPBAR.PCX, SIPKY.PCX) — all optional
@@ -1333,12 +1344,48 @@ export function runDungeonView(
   }
 
   function saveGame(): void {
+    if (scriptWorld) {
+      snapshotMap();
+      writeSave({
+        mapName: state.map.mapName,
+        fileName: scriptWorld.fileName,
+        sector: state.sector,
+        direction: state.direction,
+        party,
+        script: { flags: [...scriptWorld.globals.flags], store: serializeStore(scriptWorld.store) },
+      });
+      statusText = 'Uloženo.';
+      draw();
+      return;
+    }
     writeSave({ mapName: state.map.mapName, sector: state.sector, direction: state.direction, party });
     statusText = 'Uloženo.';
     draw();
   }
 
   function loadGame(): void {
+    if (scriptWorld) {
+      const save = readSave();
+      if (!save?.fileName || levelLoading) {
+        statusText = 'Nic k obnovení.';
+        draw();
+        return;
+      }
+      const restored = deserializeStore(save.script?.store);
+      scriptWorld.store.maps = restored.maps;
+      scriptWorld.store.leaving = restored.leaving;
+      scriptWorld.globals.flags.fill(0);
+      scriptWorld.globals.flags.set((save.script?.flags ?? []).slice(0, scriptWorld.globals.flags.length));
+      party = save.party;
+      heldItem = null;
+      levelLoading = true;
+      void enterLevel({ name: save.fileName, startPos: save.sector, dir: save.direction }, false).finally(() => {
+        levelLoading = false;
+        statusText = 'Obnoveno.';
+        draw();
+      });
+      return;
+    }
     const save = readSave();
     if (!save || save.mapName !== state.map.mapName) {
       statusText = 'Nic k obnovení.';
@@ -1507,12 +1554,13 @@ export function runDungeonView(
     if (rectContains(PICK_ITEM_REGION, x, y)) {
       const corner: 0 | 1 = x < PICK_ITEM_REGION.x + PICK_ITEM_REGION.width / 2 ? 0 : 1;
       if (heldItem) {
-        putBackFloorItem(state.map, state.sector, state.direction, corner, heldItem);
+        if (script) pushItem(script, state.sector, (corner + state.direction) & 3, heldItem);
+        else putBackFloorItem(state.map, state.sector, state.direction, corner, heldItem);
         heldItem = null;
         statusText = 'Odloženo.';
         draw();
       } else {
-        const popped = pickUpFloorItem(state.map, state.sector, state.direction, corner);
+        const popped = script ? popItem(script, state.sector, (corner + state.direction) & 3) : pickUpFloorItem(state.map, state.sector, state.direction, corner);
         if (popped) {
           heldItem = popped;
           statusText = 'Zvednuto.';
@@ -1561,6 +1609,10 @@ export function runDungeonView(
     // sprite-bbox case (a door's own art is usually smaller than the full
     // wall), but far closer than accepting anywhere in the viewport.
     if (rectContains(rectAtDepthLateral(1, 0), x, y)) {
+      if (script) {
+        scriptTouch();
+        return;
+      }
       lockCancelled = false;
       runSideMacros(state.sector * 4 + state.direction, MC.TOUCHSUC);
       if (lockCancelled) {
@@ -1600,10 +1652,29 @@ export function runDungeonView(
   }
 
   function turn(button: 'turnLeft' | 'turnRight'): void {
+    if (script) {
+      if (script.passZavora || levelLoading) return;
+      if (!globEvent(script, MAGLOB_ONTURN, state.sector, state.direction)) {
+        afterScriptEvent();
+        draw();
+        return;
+      }
+    }
     state = { ...state, direction: button === 'turnLeft' ? turnLeft(state.direction) : turnRight(state.direction) };
     startViewTransition('turn', button === 'turnRight' ? 1 : -1);
     startArrowAnim(button);
-    statusText = '';
+    if (script) {
+      if (!battle) {
+        stepAllAnimations(state.map, animationMacros());
+        if (mobWorld && !world.mobControl?.frozen) {
+          syncParty(mobWorld);
+          calcMobs(mobWorld);
+        }
+        scriptCalcGame();
+        if (mobWorld?.battle) startBattleNow();
+      }
+      afterScriptEvent();
+    } else statusText = '';
     draw();
   }
 
@@ -1658,6 +1729,10 @@ export function runDungeonView(
   // dungeon.ts's passageTextTrigger) — shown via the same bottom-bar
   // statusText every other in-view message already uses.
   function attemptStep(dir: DungeonState['direction'], step: (s: DungeonState) => DungeonState): void {
+    if (script) {
+      scriptStep((dir - state.direction + 4) % 4);
+      return;
+    }
     const transition = pendingTransition(state.map, state.sector, dir);
     if (transition) {
       void performTransition(transition);
@@ -1773,7 +1848,7 @@ export function runDungeonView(
     if (now - lastTickAt < TICK_MS) return;
     lastTickAt = now;
     pumpTick();
-    let changed = stepAllAnimations(state.map);
+    let changed = stepAllAnimations(state.map, animationMacros());
     tickFlies();
     if (battle) {
       battleStep();
@@ -1782,6 +1857,11 @@ export function runDungeonView(
       syncParty(mobWorld);
       calcMobs(mobWorld);
       if (mobWorld.battle) startBattleNow();
+      changed = true;
+    }
+    if (script && !battle && !world.mobControl?.frozen && !levelLoading) {
+      scriptCalcGame();
+      afterScriptEvent();
       changed = true;
     }
     if (encounter && !ending) {
@@ -1794,6 +1874,296 @@ export function runDungeonView(
     if (changed) draw();
   }
 
+
+  const scriptWorld = world.script;
+  let script: MapScript | null = null;
+  let pristine: Pristine | null = null;
+
+  function scriptVolume(sector: number | null): number {
+    if (sector === null) return 1;
+    return mobWorld ? soundVolume(mobWorld, sector) : sector === state.sector ? 1 : 0;
+  }
+
+  function withParty<T>(fn: (fighters: Fighter[]) => T): T {
+    const items = world.items ?? [];
+    const combat = mobWorld?.combat?.fighters;
+    if (combat) {
+      const r = fn(combat);
+      syncFighters();
+      return r;
+    }
+    const fighters = party.map((m, i) => createFighter(m, i, items));
+    const r = fn(fighters);
+    party = fighters.map(fighterToCharacter);
+    return r;
+  }
+
+  function scriptFireball(p: MacroFireball, sector: number, dir: number): void {
+    if (!mobWorld) return;
+    const it = world.items?.[p.item - 1];
+    const destroy = ((it?.flags ?? 0) & 0x1) !== 0;
+    const fly: Fly = {
+      sector,
+      smer: (dir + 2) & 3,
+      xpos: p.xpos,
+      ypos: Math.trunc((p.ypos * 128) / 500) - 64,
+      zpos: Math.trunc((p.zpos * 128) / 320),
+      items: [p.item],
+      counter: 0,
+      animPos: 0,
+      flags: FLY_IN_FLY | (!it?.hmotnost ? FLY_NEHMOTNA : 0) | (destroy ? FLY_DESTROY : 0) | FLY_NEDULEZITA,
+      owner: 0,
+      speed: p.speed,
+      velocity: 0,
+      hitBonus: 0,
+      damage: 0,
+      lives: destroy ? (it?.userValue ?? 0) : 0,
+      noDrop: true,
+    };
+    mobWorld.flies ??= [];
+    mobWorld.flies.unshift(fly);
+  }
+
+  const scriptHost: MapScriptHost = {
+    view: () => ({ sector: state.sector, dir: state.direction }),
+    setView: (sector, dir) => {
+      state = { ...state, sector, direction: (dir & 3) as DungeonState['direction'] };
+    },
+    battle: () => battle !== null,
+    selectPlayer: () => (battle ? battle.selectPlayer : -1),
+    withParty,
+    text: (message) => {
+      statusText = message;
+    },
+    sound: (p: MacroSound, sector) => {
+      if (world.sounds && p.filename) world.sounds.bank.play(p.filename, (p.volume / 100) * scriptVolume(sector));
+    },
+    sample: (name, sector) => world.sounds?.bank.play(name, scriptVolume(sector)),
+    picked: () => heldItem,
+    setPicked: (items) => {
+      heldItem = items;
+    },
+    placePicked: () => {
+      if (!heldItem) return;
+      for (let i = 0; i < party.length && heldItem; i++) {
+        const { character, leftover } = depositItems(party[i]!, heldItem);
+        if (leftover.length === 0) {
+          party = party.map((m, idx) => (idx === i ? character : m));
+          heldItem = null;
+        }
+      }
+      if (heldItem && script) pushItem(script, state.sector, state.direction, heldItem);
+      heldItem = null;
+    },
+    loadLevel: () => undefined,
+    endGame: () => {
+      ending = 'victory';
+    },
+    fireball: scriptFireball,
+    spin: () => {
+      if (!viewTransition) startViewTransition('turn', Math.random() < 0.5 ? -1 : 1);
+    },
+    boat: () => undefined,
+  };
+
+  function setupScript(): void {
+    if (!scriptWorld) return;
+    const map = state.map;
+    pristine = capturePristine(map);
+    const saved = loadMapState(scriptWorld.store, scriptWorld.fileName, map);
+    const table = map.macroBlock ? loadMacros(map.macroBlock) : { records: new Map(), count: 0 };
+    script = createMapScript(map, table, scriptHost, {
+      levelTexts,
+      systemTexts: scriptWorld.systemTexts,
+      items: (world.items ?? []) as ItemDef[],
+      globals: scriptWorld.globals,
+    });
+    if (saved) {
+      applyScriptState(saved, script);
+      if (mobWorld) applyMobState(saved, mobWorld);
+    }
+    script.mobs = mobWorld;
+    scriptWorld.globals.events = emptyGlobalEvents();
+    startLevel(script);
+  }
+
+  function leaveMap(): void {
+    if (!scriptWorld || !script || !pristine) return;
+    scriptWorld.store.leaving.set(scriptWorld.fileName, state.sector);
+    saveMapState(scriptWorld.store, scriptWorld.fileName, script, pristine, mobWorld);
+  }
+
+  function snapshotMap(): void {
+    if (!scriptWorld || !script || !pristine) return;
+    saveMapState(scriptWorld.store, scriptWorld.fileName, script, pristine, mobWorld);
+  }
+
+  async function enterLevel(level: MacroLoadLevel, keepCurrent = true): Promise<void> {
+    if (!scriptWorld) return;
+    const fileName = level.name.toUpperCase();
+    const loaded = await loadMap(fileName);
+    if (!loaded) return;
+    if (keepCurrent) leaveMap();
+    scriptWorld.fileName = fileName;
+    let sector = level.startPos;
+    let direction = level.dir & 3;
+    if (sector === 0) {
+      sector = scriptWorld.store.leaving.get(fileName) ?? 0;
+      if (sector === 0) {
+        sector = loaded.map.startSector;
+        direction = loaded.map.startDirection & 3;
+      } else {
+        direction = 0;
+        for (let i = 0; i < 4; i++) {
+          if (~(loaded.map.sides[sector * 4 + i]?.flags ?? 0) & (SD_PLAY_IMPS | SD_PRIM_VIS)) {
+            direction = i;
+            break;
+          }
+        }
+      }
+    }
+    state = { map: loaded.map, sector, direction: direction as DungeonState['direction'] };
+    textures = loaded.textures;
+    levelTexts = loaded.levelTexts;
+    battle = null;
+    mobWorld = createMobWorld();
+    statusText = '';
+    setupScript();
+    draw();
+  }
+
+  let levelLoading = false;
+  function afterScriptEvent(): void {
+    if (script?.pendingLevel && !levelLoading) {
+      const level = script.pendingLevel;
+      script.pendingLevel = null;
+      levelLoading = true;
+      void enterLevel(level).finally(() => {
+        levelLoading = false;
+      });
+    }
+    if (!ending && party.length > 0 && party.every((m) => (m.lives ?? 1) <= 0)) ending = 'defeat';
+  }
+
+  function scriptCalcGame(): void {
+    if (!script) return;
+    if (script.dActions) doDelayActions(script);
+    checkPlayersPlace(script, 0);
+  }
+
+  function animationMacros(): ((side: number, flags: number, soundFlags: number) => void) | undefined {
+    const s = script;
+    if (!s) return undefined;
+    return (side, flags, soundFlags) => {
+      s.soundSideFlags = soundFlags;
+      callMacro(s, side, flags);
+      s.soundSideFlags = 0;
+    };
+  }
+
+  function testCanWalk(): boolean {
+    return withParty((fighters) => !fighters.some((h) => h.groupnum === 1 && h.lives && (h.vlastnosti[VLS.POHYB] === 0 || h.kondice === 0)));
+  }
+
+  function scriptStep(smer: number): void {
+    const s = script;
+    if (!s || ending || levelLoading) return;
+    if (s.passZavora) return;
+    if (s.lodka && (smer === 1 || smer === 3)) return;
+    s.cancelPass = false;
+    const drs = (state.direction + smer) & 3;
+    const sid = state.sector * 4 + drs;
+    const sect = state.sector;
+    callMacro(s, sid, MC.EXIT);
+    let nopass = !canStepSide(s, sid);
+    callMacro(s, sid, nopass ? MC.PASSFAIL : MC.PASSSUC);
+    let canGo = true;
+    if (battle && battle.phase === 'moving') {
+      if (!moverCanStep(battle)) nopass = true;
+    } else canGo = testCanWalk();
+    if (!canGo) {
+      statusText = scriptWorld?.systemTexts.get(220) ?? '';
+      afterScriptEvent();
+      draw();
+      return;
+    }
+    if (s.cancelPass || !globEvent(s, MAGLOB_ONSTEP, state.sector, state.direction)) {
+      afterScriptEvent();
+      draw();
+      return;
+    }
+    let nsect: number;
+    if (state.sector !== sect) {
+      nsect = state.sector;
+      state = { ...state, sector: sect };
+    } else nsect = state.map.sectors[state.sector]?.stepNext[drs] ?? 0;
+    const target = state.map.sectors[nsect];
+    if (target?.sectorType === S_SCHODY) {
+      state = { ...state, direction: ((state.direction + (target.sideTag ?? 0)) & 3) as DungeonState['direction'] };
+      nsect = target.sectorTag ?? 0;
+      if (mobWorld) {
+        let i = mobWorld.mobMap[nsect] ?? 0;
+        while (i !== 0) {
+          i--;
+          const m = mobWorld.mobs[i]!;
+          m.sector = m.homePos;
+          i = m.next;
+        }
+        mobWorld.mobMap[nsect] = 0;
+      }
+    } else if (mobWorld?.mobMap[nsect] && !nopass) {
+      if (battle || !mobAlter(mobWorld, nsect)) {
+        draw();
+        return;
+      }
+    }
+    s.passZavora = true;
+    startArrowAnim(RELATIVE_STEP_ARROWS[smer]!);
+    if (s.pendingLevel) {
+      if (!battle) {
+        s.passZavora = false;
+        afterScriptEvent();
+        draw();
+        return;
+      }
+      nopass = true;
+      s.pendingLevel = null;
+    }
+    const before = state.sector;
+    if (!nopass) {
+      aPass(s, state.sector, drs, mobWorld ? (sector) => spreadNoise(mobWorld!, sector) : undefined);
+      state = { ...state, sector: nsect };
+      moveLodka(s, sect, nsect);
+      if (mobWorld && !battle) {
+        syncParty(mobWorld);
+        checkAllMobs(mobWorld);
+      }
+      stepAllAnimations(state.map, animationMacros());
+      if (mobWorld && !battle) calcMobs(mobWorld);
+      scriptCalcGame();
+    }
+    if (!s.cancelPass && !nopass) startViewTransition(smer % 2 === 0 ? 'walk' : 'turn', smer === 0 || smer === 1 ? 1 : -1);
+    postavyPropadnout(s, state.sector);
+    checkPostavyTeleport(s);
+    recheckButton(s, sect, true);
+    recheckButton(s, state.sector, true);
+    checkPlayersPlace(s, 1);
+    s.cancelPass = false;
+    s.passZavora = false;
+    if (battle && state.sector !== before) moverStepped(battle);
+    if (mobWorld) syncParty(mobWorld);
+    if (mobWorld?.battle && !battle) startBattleNow();
+    afterScriptEvent();
+    draw();
+  }
+
+  function scriptTouch(): void {
+    if (!script) return;
+    aTouch(script, state.sector, state.direction);
+    afterScriptEvent();
+    draw();
+  }
+
   function dispose(): void {
     canvas.removeEventListener('mousedown', onMouseDown);
     canvas.removeEventListener('mousemove', onMouseMove);
@@ -1802,6 +2172,7 @@ export function runDungeonView(
     cancelAnimationFrame(animationFrameId);
   }
 
+  setupScript();
   canvas.addEventListener('mousedown', onMouseDown);
   canvas.addEventListener('mousemove', onMouseMove);
   canvas.addEventListener('contextmenu', onContextMenu);

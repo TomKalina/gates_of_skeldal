@@ -34,6 +34,7 @@ export interface Fly {
   hitBonus: number;
   damage: number;
   lives: number;
+  noDrop?: boolean;
 }
 
 export interface FlyContext {
@@ -76,7 +77,7 @@ export function throwFly(ctx: FlyContext, picked: number[], x: number, y: number
 
 function stopFly(ctx: FlyContext, p: Fly, noise: boolean): void {
   if (noise && ~p.flags & FLY_NEDULEZITA) spreadNoise(ctx.world, p.sector);
-  if (!(p.flags & FLY_DESTROY)) {
+  if (!(p.flags & FLY_DESTROY) && !p.noDrop) {
     const side = p.xpos >= 0 ? (p.smer + (p.ypos > 0 ? 1 : 0)) & 3 : (p.smer + (p.ypos < 0 ? 1 : 0) + 2) & 3;
     pushFloorItemGroup(ctx.world.map, p.sector, side, p.items);
   }

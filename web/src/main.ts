@@ -18,7 +18,9 @@ import { decodeIcon, iconLibName } from './game/item-icons';
 import { orientWallTextures } from './game/wall-textures';
 import { kamenickyToUnicode, parseEncFile } from './formats/enc-file';
 import { decodePcx, flipImageDataHorizontally, pcxToImageData } from './codecs/pcx';
-import { readSave } from './game/save';
+import { readSave, type DungeonSave } from './game/save';
+import { createScriptGlobals } from './game/map-script';
+import { createMapStore, deserializeStore } from './game/map-state';
 import { parseSnapshotParam, uploadSnapshot, type SnapshotRequest } from './platform/snapshot';
 import { computeAttributeRanges } from './game/attribute-wheel';
 import type { BackmapTexture } from './engine/automap';
@@ -587,6 +589,7 @@ async function enterDungeon(
   mapName = START_MAP,
   onEnter?: () => void,
   mobControl?: { frozen: boolean },
+  save?: DungeonSave,
 ): Promise<boolean> {
   const mapBuffer = await tryAutoLoadMap(mapName);
   if (!mapBuffer) return false;
@@ -618,6 +621,8 @@ async function enterDungeon(
   const textures = loadDungeonTextures(archive, map, itemAppearance, enemyTemplates, itemsFile?.flightTextures ?? []);
   const levelTexts = await loadLevelTexts(mapName);
   const inventoryAssets = loadInventoryAssets(archive, itemsFile);
+  const globals = createScriptGlobals();
+  globals.flags.set((save?.script?.flags ?? []).slice(0, globals.flags.length));
   const { result } = runDungeonView(
     ctx,
     { map, sector: start?.sector ?? map.startSector, direction: start?.direction ?? (map.startDirection as Direction) },
@@ -627,7 +632,7 @@ async function enterDungeon(
     loadMap,
     levelTexts,
     inventoryAssets,
-    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}) },
+    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: { fileName: mapName, systemTexts: await loadSystemTexts(), store: save?.script ? deserializeStore(save.script.store) : createMapStore(), globals } },
   );
   onEnter?.();
   await result; // resolves when KONEC is clicked
@@ -643,7 +648,7 @@ async function enterDungeon(
 async function loadSavedGame(ctx: CanvasRenderingContext2D, archive: DDLArchive, chrome: DungeonChromeAssets): Promise<boolean> {
   const save = readSave();
   if (!save || save.party.length === 0) return false;
-  return enterDungeon(ctx, archive, save.party, chrome, { sector: save.sector, direction: save.direction as Direction });
+  return enterDungeon(ctx, archive, save.party, chrome, { sector: save.sector, direction: save.direction as Direction }, save.fileName ?? START_MAP, undefined, undefined, save);
 }
 
 async function loadPredefinedParty(): Promise<Character[]> {
