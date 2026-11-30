@@ -26,6 +26,16 @@ export const VLS = {
   KOUZLA: 23,
 } as const;
 
+export const HODINA = 360;
+
+export function maxHlad(vls: readonly number[]): number {
+  return (Math.trunc((vls[VLS.MAXHIT] ?? 0) / 2) + 2 * 24) * HODINA;
+}
+
+export function maxZizen(vls: readonly number[]): number {
+  return (Math.trunc((vls[VLS.MAXHIT] ?? 0) / 3) + 24) * HODINA;
+}
+
 export const PO = { BATOH: 0, TELO_H: 1, TELO_D: 2, HLAVA: 3, NOHY: 4, KUTNA: 5, KRK: 6, RUKA_L: 7, RUKA_R: 8 } as const;
 
 const VLS_COUNT = 24;
@@ -38,10 +48,30 @@ const ITF_NOREMOVE = 0x2;
 
 export type Held = readonly number[] | null;
 
+export interface ItemUse {
+  kind: 'eat' | 'drink' | 'quaff' | 'flute';
+  item: number;
+}
+
 export interface InventoryResult {
   character: Character;
   held: Held;
   dropped: readonly (readonly number[])[];
+  used?: ItemUse;
+}
+
+export interface CombRule {
+  src1: number;
+  src2: number;
+  trg1: number;
+  trg2: number;
+  cnt: number;
+}
+
+export interface InventoryOptions {
+  flute?: number;
+  combinations?: readonly CombRule[];
+  neprezbrojit?: boolean;
 }
 
 interface Work {
@@ -53,6 +83,7 @@ interface Work {
   rings: number[];
   dropped: number[][];
   partyIndex: number | undefined;
+  recalc: boolean;
 }
 
 function item(items: readonly ItemDef[], id: number): ItemDef | undefined {
@@ -130,6 +161,7 @@ function start(character: Character, items: readonly ItemDef[], partyIndex?: num
     rings: pad(character.rings, 4),
     dropped: [],
     partyIndex,
+    recalc: false,
   };
 }
 
@@ -137,9 +169,19 @@ function vlsOf(w: Work): number[] {
   return recompute(w.base, w.items, w.wearing, w.rings, w.partyIndex);
 }
 
+export function clampToVlastnosti(c: Character, vls: readonly number[]): Character {
+  const out = { ...c };
+  if (out.lives !== undefined && out.lives > vls[VLS.MAXHIT]!) out.lives = vls[VLS.MAXHIT]!;
+  if (out.kondice !== undefined && out.kondice > vls[VLS.KONDIC]!) out.kondice = vls[VLS.KONDIC]!;
+  if (out.jidlo !== undefined) out.jidlo = Math.min(out.jidlo, maxHlad(vls));
+  if (out.voda !== undefined) out.voda = Math.min(out.voda, maxZizen(vls));
+  return out;
+}
+
 function finish(w: Work, held: Held): InventoryResult {
+  const character = { ...w.base, inv: w.inv, invSize: w.invSize, wearing: w.wearing, rings: w.rings };
   return {
-    character: { ...w.base, inv: w.inv, invSize: w.invSize, wearing: w.wearing, rings: w.rings },
+    character: w.recalc ? clampToVlastnosti(character, vlsOf(w)) : character,
     held: held && held.length > 0 && held[0] ? held : null,
     dropped: w.dropped,
   };
@@ -171,6 +213,7 @@ function checkDoubleWield(w: Work, vls: readonly number[]): boolean {
 }
 
 function checkCharacter(w: Work): void {
+  w.recalc = true;
   const vls = vlsOf(w);
   for (let i = 0; i < HUMAN_PLACES; i++) {
     const id = w.wearing[i]!;
@@ -185,12 +228,71 @@ function freeSlotsShort(w: Work, count: number): boolean {
   return left > 0;
 }
 
-export function bagClick(character: Character, held: Held, slot: number, items: readonly ItemDef[], partyIndex?: number): InventoryResult | null {
+export function makeItemCombinations(rules: readonly CombRule[], itm1: number, itm2: number): [number, number] | null {
+  const i1 = itm1 - 1;
+  const i2 = itm2 - 1;
+  for (const r of rules) {
+    if (r.src1 === i1 && r.src2 === i2) return r.cnt === 3 ? [0, r.trg1 + 1] : [r.trg1 + 1, r.trg2 + 1];
+    if (r.src1 === i2 && r.src2 === i1) return r.cnt === 3 ? [0, r.trg1 + 1] : [r.trg2 + 1, r.trg1 + 1];
+  }
+  return null;
+}
+
+export function parseCombItems(text: string): CombRule[] {
+  const rules: CombRule[] = [];
+  let pos = 0;
+  const ws = () => {
+    while (pos < text.length && /\s/.test(text[pos]!)) pos++;
+  };
+  const int = (): number | null => {
+    ws();
+    const m = /^[+-]?\d+/.exec(text.slice(pos));
+    if (!m) return null;
+    pos += m[0].length;
+    return Number.parseInt(m[0], 10);
+  };
+  const scan = (): { v: number[]; cnt: number } => {
+    const v: number[] = [];
+    ws();
+    if (pos >= text.length) return { v, cnt: -1 };
+    for (let k = 0; k < 4; k++) {
+      if (k === 2) {
+        ws();
+        if (text[pos] !== '-') break;
+        pos++;
+        if (text[pos] !== '>') break;
+        pos++;
+      }
+      const n = int();
+      if (n === null) break;
+      v.push(n);
+    }
+    return { v, cnt: v.length };
+  };
+  let r = scan();
+  while (r.cnt >= 3) {
+    rules.push({ src1: r.v[0]!, src2: r.v[1]!, trg1: r.v[2]!, trg2: r.v[3] ?? 0, cnt: r.cnt });
+    ws();
+    if (pos >= text.length) break;
+    if (text[pos] === ';') pos++;
+    r = scan();
+  }
+  return rules;
+}
+
+export function bagClick(character: Character, held: Held, slot: number, items: readonly ItemDef[], partyIndex?: number, options: InventoryOptions = {}): InventoryResult | null {
   const w = start(character, items, partyIndex);
   if (slot < 0 || slot >= w.invSize) return null;
   if (held) {
     const picked = [...held];
     if (picked.length > 1 && freeSlotsShort(w, picked.length)) return null;
+    if (picked.length === 1 && w.inv[slot] && options.combinations) {
+      const comb = makeItemCombinations(options.combinations, picked[0]!, w.inv[slot]);
+      if (comb) {
+        w.inv[slot] = comb[1];
+        return finish(w, comb[0] ? [comb[0]] : null);
+      }
+    }
     let id = slot;
     for (let k = 0; k < picked.length && picked[k]; ) {
       const displaced = w.inv[id]!;
@@ -254,6 +356,7 @@ export function humanClick(
   pointed: number | null,
   items: readonly ItemDef[],
   partyIndex?: number,
+  options: InventoryOptions = {},
 ): InventoryResult | null {
   const w = start(character, items, partyIndex);
   let place = -1;
@@ -267,7 +370,7 @@ export function humanClick(
     if (it.umisteni === ItemPlace.BATOH) return swapBackpack(character, held, items, partyIndex);
     if (held.length !== 1) return null;
     um = place = it.umisteni;
-    if (!place) return null;
+    if (!place) return useItem(w, held, first, it, options);
     if (place === ItemPlace.RUKA) place = xr < 94 ? PO.RUKA_R : PO.RUKA_L;
     else if (place === ItemPlace.OBOUR) place = PO.RUKA_R;
     else place--;
@@ -307,6 +410,68 @@ export function humanClick(
   if (checkDoubleWield(w, vlsOf(w))) removeItem(w, place === PO.RUKA_L ? PO.RUKA_R : PO.RUKA_L);
   checkCharacter(w);
   return finish(w, next);
+}
+
+function useItem(w: Work, held: readonly number[], first: number, it: ItemDef, options: InventoryOptions): InventoryResult | null {
+  const vls = vlsOf(w);
+  switch (it.druh) {
+    case ItemType.LEKTVAR:
+      return { ...finish(w, null), used: { kind: 'quaff', item: first } };
+    case ItemType.JIDLO: {
+      const mhlad = maxHlad(vls);
+      let jidlo = (w.base.jidlo ?? mhlad) + it.userValue * HODINA;
+      if (jidlo > mhlad) jidlo = mhlad;
+      w.base = { ...w.base, jidlo };
+      return { ...finish(w, null), used: { kind: 'eat', item: first } };
+    }
+    case ItemType.VODA: {
+      const mvoda = maxZizen(vls);
+      let voda = (w.base.voda ?? mvoda) + it.userValue * HODINA;
+      if (voda > mvoda) voda = mvoda;
+      w.base = { ...w.base, voda };
+      return { ...finish(w, null), used: { kind: 'drink', item: first } };
+    }
+    case ItemType.SPECIALNI:
+      if (first - 1 === options.flute) return { ...finish(w, held), used: { kind: 'flute', item: first } };
+      return null;
+    default:
+      return null;
+  }
+}
+
+export function ulozSipAction(character: Character, held: Held, items: readonly ItemDef[], fastKey: boolean, options: InventoryOptions = {}): InventoryResult | null {
+  if (options.neprezbrojit) return null;
+  let sipy = character.arrows;
+  let next: Held = held;
+  const first = held?.[0] ?? 0;
+  if (held && first && !held[1] && item(items, first)?.umisteni === ItemPlace.SIP) {
+    const pocet = item(items, first)!.userValue || 1;
+    if (sipy + pocet > 99) return { character, held, dropped: [] };
+    sipy += pocet;
+    next = null;
+  } else if (!held && sipy) {
+    if (fastKey) {
+      let best = -1;
+      let maxArrows = 1;
+      items.forEach((it, i) => {
+        if (it.umisteni === ItemPlace.SIP && it.userValue > maxArrows && it.userValue <= sipy) {
+          maxArrows = it.userValue;
+          best = i;
+        }
+      });
+      if (best >= 0) {
+        next = [best + 1];
+        sipy -= maxArrows;
+      }
+    } else {
+      const i = items.findIndex((it) => it.umisteni === ItemPlace.SIP && it.userValue === 0);
+      if (i >= 0) {
+        next = [i + 1];
+        sipy--;
+      }
+    }
+  }
+  return { character: { ...character, arrows: sipy }, held: next, dropped: [] };
 }
 
 export function bagSlotAt(xr: number, yr: number): number {

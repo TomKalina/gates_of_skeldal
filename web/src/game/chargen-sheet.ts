@@ -1,11 +1,12 @@
 import { BG_BLEND, drawAlignedText, fontColors, glyphSize, rgb555, transBar, type Align, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
-import { baseVlastnosti, VLS } from './inventory';
+import { LEVEL_MAP } from './fighters';
+import { baseVlastnosti, maxHlad, maxZizen, VLS } from './inventory';
 import type { Character, PrimaryStat } from './party';
 
 export const SHEET_ORIGIN = { x: 325, y: 67 };
 const COL_STEP = 8;
 const LINE_STEP = 6;
-const FIRST_LEVEL_EXP = 400;
+const PLAYER_MAX_LEVEL = 40;
 const AP_MULTIPLIER = 15;
 const MAX_PRIMARY_FOR_BONUS = 100;
 
@@ -47,15 +48,15 @@ const RESISTANCES = ['Oheň', 'Voda', 'Země', 'Vzduch', 'Mysl'];
 
 const SCRIPT: readonly SheetEntry[] = [
   ...PRIMARY.map((p) => right(15, p.line, value((_, v) => v[p.vls]!), true)),
-  right(15, 5, value((_, v) => `${v[VLS.MAXHIT]}/${v[VLS.MAXHIT]}`)),
-  right(15, 7, value((_, v) => `${v[VLS.MAXMANA]}/${v[VLS.MAXMANA]}`)),
-  right(15, 9, value((_, v) => `${v[VLS.KONDIC]}/${v[VLS.KONDIC]}`)),
+  right(15, 5, value((c, v) => `${c.lives ?? v[VLS.MAXHIT]}/${v[VLS.MAXHIT]}`)),
+  right(15, 7, value((c, v) => `${c.mana ?? v[VLS.MAXMANA]}/${v[VLS.MAXMANA]}`)),
+  right(15, 9, value((c, v) => `${c.kondice ?? v[VLS.KONDIC]}/${v[VLS.KONDIC]}`)),
   right(15, 20, value((c) => c.bonusPoints)),
-  ...WEAPONS.map((_, i) => right(15, 25 + i * 2, fixed('0'))),
+  ...WEAPONS.map((_, i) => right(15, 25 + i * 2, value((c) => c.bonusZbrani?.[i] ?? 0))),
   label(0, 0, 'Úroveň'),
   label(0, 2, 'Zk.'),
   right(15, 0, value((c) => c.level)),
-  right(30, 2, value((c) => `${c.exp} [${c.level === 1 ? FIRST_LEVEL_EXP - c.exp : 0}]`)),
+  right(30, 2, value((c) => `${c.exp} [${c.level < PLAYER_MAX_LEVEL ? LEVEL_MAP[c.level - 1]! - c.exp : 0}]`)),
   label(0, 5, 'Životy'),
   label(0, 7, 'Mana'),
   label(0, 9, 'Kondice'),
@@ -79,14 +80,6 @@ function entryColor(entry: SheetEntry, character: Character): number {
   return entry.label ? BONUS_LABEL : BONUS_VALUE;
 }
 
-export function maxFood(vls: readonly number[]): number {
-  return Math.floor(vls[VLS.MAXHIT]! / 2) + 48;
-}
-
-export function maxWater(vls: readonly number[]): number {
-  return Math.floor(vls[VLS.MAXHIT]! / 3) + 24;
-}
-
 function sunkenBorder(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number): void {
   const white = rgb555(31, 31, 31);
   for (let i = 1; i >= 0; i--) {
@@ -106,11 +99,11 @@ function fillRgb555(ctx: CanvasRenderingContext2D, color: number, x: number, y: 
 function percentBar(ctx: CanvasRenderingContext2D, font: BitmapFont, x: number, y: number, current: number, max: number, color: number, caption: string): void {
   const width = 90;
   const height = 10;
-  fillRgb555(ctx, color, x, y, Math.floor((width * current) / max) + 1, height + 1);
+  fillRgb555(ctx, color, x, y, Math.trunc((width * current) / max) + 1, height + 1);
   sunkenBorder(ctx, x - 2, y - 2, width + 5, height + 5);
   const colors = fontColors(BLACK_NO_SHADOW);
   drawAlignedText(ctx, font, caption, x, y - 5, 0, 2, colors);
-  drawAlignedText(ctx, font, `${current}/${max}`, x + width / 2, y + height / 2, 1, 1, colors);
+  drawAlignedText(ctx, font, `${Math.trunc(current / 360)}/${Math.trunc(max / 360)}`, x + width / 2, y + height / 2, 1, 1, colors);
 }
 
 function entryPosition(col: number, line: number): { x: number; y: number } {
@@ -122,10 +115,12 @@ export function drawStatsSheet(ctx: CanvasRenderingContext2D, fonts: SheetFonts,
     const { x, y } = entryPosition(entry.col, entry.line);
     drawAlignedText(ctx, fonts.text, entry.text(character, vls), x, y, entry.align, 0, fontColors(entryColor(entry, character)));
   }
-  percentBar(ctx, fonts.text, SHEET_ORIGIN.x + 140, SHEET_ORIGIN.y + 170, maxFood(vls), maxFood(vls), FOOD_COLOR, 'Jídlo');
-  percentBar(ctx, fonts.text, SHEET_ORIGIN.x + 140, SHEET_ORIGIN.y + 210, maxWater(vls), maxWater(vls), WATER_COLOR, 'Voda');
-  for (const rect of Object.values(plusButtonRects(fonts, character))) {
-    drawAlignedText(ctx, fonts.symbols, '+', rect.x, rect.y, 0, 0, PLUS_COLORS);
+  percentBar(ctx, fonts.text, SHEET_ORIGIN.x + 140, SHEET_ORIGIN.y + 170, character.jidlo ?? maxHlad(vls), maxHlad(vls), FOOD_COLOR, 'Jídlo');
+  percentBar(ctx, fonts.text, SHEET_ORIGIN.x + 140, SHEET_ORIGIN.y + 210, character.voda ?? maxZizen(vls), maxZizen(vls), WATER_COLOR, 'Voda');
+  const rects = plusButtonRects(fonts, character);
+  for (const p of PRIMARY) {
+    const rect = rects[p.stat];
+    if (rect && vls[p.vls]! < MAX_PRIMARY_FOR_BONUS) drawAlignedText(ctx, fonts.symbols, '+', rect.x, rect.y, 0, 0, PLUS_COLORS);
   }
 }
 
@@ -137,7 +132,6 @@ export function plusButtonRects(
   if (character.bonusPoints === 0) return rects;
   const size = glyphSize(fonts.symbols, '+'.charCodeAt(0));
   for (const p of PRIMARY) {
-    if (character.stats[p.stat] >= MAX_PRIMARY_FOR_BONUS) continue;
     const { x, y } = entryPosition(15, p.line);
     rects[p.stat] = { x: x + 1, y, width: size.width, height: size.height };
   }

@@ -3,6 +3,7 @@ import {
   createCharacter,
   createEmptyRoster,
   depositItems,
+  finishGenerator,
   firstEmptySlot,
   HUMAN_PLACES,
   HUMAN_RINGS,
@@ -67,8 +68,34 @@ describe('spendBonusPoint', () => {
 
     const upgraded = spendBonusPoint(character, 'strength');
     expect(upgraded.bonusPoints).toBe(4);
-    expect(upgraded.stats.strength).toBe(11);
-    expect(upgraded.stats.maxHp).toBe(Math.floor((11 * 3 + 8) / 2));
+    expect(upgraded.stareVls![0]).toBe(11);
+    expect(upgraded.stareVls![4]).toBe(Math.floor((10 * 3 + 8) / 2) + 1);
+    expect(upgraded.lives).toBe(Math.floor((10 * 3 + 8) / 2) + 1);
+    expect(upgraded.stareVls![16]).toBe(2);
+  });
+
+  it('adds the incremental advance_vls amounts per stat', () => {
+    const character = createCharacter('Hero', 0, RANGES, () => 0);
+    let c = character;
+    for (let i = 0; i < 5; i++) c = spendBonusPoint(c, 'dexterity');
+    expect(c.stareVls![3]).toBe(11);
+    expect(c.stareVls![5]).toBe(12 + 2);
+    expect(c.kondice).toBe(12 + 2);
+    expect(c.stareVls![18]).toBe(2 + 1);
+    let m = character;
+    for (let i = 0; i < 5; i++) m = spendBonusPoint(m, 'magic');
+    expect(m.stareVls![6]).toBe(10 + 10);
+    expect(m.stareVls![17]).toBe(3 + 1);
+    let p = character;
+    for (let i = 0; i < 4; i++) p = spendBonusPoint(p, 'speed');
+    expect(p.stareVls![4]).toBe(19 + 2);
+    expect(p.stareVls![5]).toBe(12 + 1);
+  });
+
+  it('keeps the food and water ratio after the recompute', () => {
+    const character = { ...createCharacter('Hero', 0, RANGES, () => 0), jidlo: 360 * 33 };
+    const up = spendBonusPoint(character, 'strength');
+    expect(up.jidlo).toBe(Math.trunc(Math.fround(Math.fround((360 * 33) / (360 * 57)) * 360 * 58)));
   });
 
   it('does nothing once the pool is empty', () => {
@@ -89,6 +116,16 @@ describe('createCharacter — inventory fields', () => {
     expect(character.arrows).toBe(0);
     expect(character.invSize).toBe(6);
     expect(character.inv).toEqual(new Array(MAX_INV).fill(0));
+  });
+});
+
+describe('finishGenerator', () => {
+  it('bumps UTOK_H/OBRAN_H for the first three members over 20', () => {
+    const strong = createCharacter('Hero', 0, { ...RANGES, strengthLow: 21, strengthHigh: 21, dexterityLow: 25, dexterityHigh: 25 }, () => 0);
+    const [a, , , d] = finishGenerator([strong, strong, strong, strong]);
+    expect(a!.stareVls![10]).toBe(3);
+    expect(a!.stareVls![8]).toBe(3);
+    expect(d!.stareVls).toBeUndefined();
   });
 });
 
@@ -156,5 +193,15 @@ describe('party roster', () => {
     }
     expect(firstEmptySlot(roster)).toBe(-1);
     expect(partySize(roster)).toBe(MAX_PARTY_SIZE);
+  });
+});
+
+describe('put_item_to_inv quiver shortcut', () => {
+  it('puts arrows into the quiver instead of a slot', () => {
+    const arrow = { umisteni: 11, userValue: 10 } as unknown as import('./items').ItemDef;
+    const character = createCharacter('Hero', 0, RANGES, () => 0);
+    expect(depositItems(character, [1], [arrow]).character.arrows).toBe(10);
+    expect(depositItems({ ...character, arrows: 95 }, [1], [arrow]).character.inv[0]).toBe(1);
+    expect(depositItems(character, [1], [arrow], true).character.arrows).toBe(0);
   });
 });

@@ -1,4 +1,4 @@
-import { computeVlastnosti, PO, VLS } from './inventory';
+import { computeVlastnosti, maxHlad, maxZizen, PO, VLS } from './inventory';
 import type { ItemDef } from './items';
 import { HUMAN_PLACES, HUMAN_RINGS, MAX_INV, type Character } from './party';
 
@@ -79,5 +79,5 @@ export function parsePostavyDat(text: string, items: readonly ItemDef[]): Charac
 
 export function withFullStrength(character: Character, items: readonly ItemDef[]): Character {
   const vls = computeVlastnosti(character, items);
-  return { ...character, lives: vls[VLS.MAXHIT]!, kondice: vls[VLS.KONDIC]!, mana: vls[VLS.MAXMANA]! };
+  return { ...character, lives: vls[VLS.MAXHIT]!, kondice: vls[VLS.KONDIC]!, mana: vls[VLS.MAXMANA]!, jidlo: maxHlad(vls), voda: maxZizen(vls) };
 }

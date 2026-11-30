@@ -10,6 +10,7 @@ import {
   firstEmptySlot,
   isPartyReady,
   spendBonusPoint,
+  finishGenerator,
   validateCharacterName,
   withMember,
   type Character,
@@ -771,7 +772,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
       draw();
       return;
     }
-    const members = roster.filter((m): m is Character => m !== null);
+    const members = finishGenerator(roster.filter((m): m is Character => m !== null));
     dispose();
     resolveResult(members);
   }

@@ -11,6 +11,12 @@ import {
   A_OPEN_TELEPORT,
   aPass,
   aTouch,
+  buildPlayerMap,
+  doItemsSpecs,
+  MAGLOB_ONTIMER1,
+  ME_PVODA,
+  specialItems,
+  timerEvents,
   callMacro,
   cancelAction,
   checkPlayersPlace,
@@ -462,5 +468,86 @@ describe('dynamic items', () => {
     destroyItems(items, [id]);
     expect(items[2]!.flags & ITF_FREE).toBe(ITF_FREE);
     expect(createItemMoney(items, 5)).toBe(3);
+  });
+});
+
+describe('TimerEvents', () => {
+  it('fires the first due timer once and clears it', () => {
+    const map = corridor(3);
+    const s = script(map, [[2 * 4 + 1, [textl(MC.INCOMING, 1)]]]);
+    s.globals.events[MAGLOB_ONTIMER1] = { sector: 2, side: 1, cancel: 1, param: 10 };
+    expect(timerEvents(s, 1, 1, 9)).toBe(true);
+    expect(s.host.texts).toEqual([]);
+    expect(timerEvents(s, 1, 1, 10)).toBe(false);
+    expect(s.host.texts).toEqual(['one']);
+    expect(s.globals.events[MAGLOB_ONTIMER1].param).toBe(0);
+    expect(timerEvents(s, 1, 1, 11)).toBe(true);
+  });
+});
+
+describe('underwater safe places', () => {
+  const water = { druh: ItemType.SPECIALNI, userValue: 1, flags: 0, cena: 0 } as unknown as ItemDef;
+  const flute = { druh: ItemType.SPECIALNI, userValue: 2, flags: 0, cena: 0 } as unknown as ItemDef;
+
+  it('finds the water breathing item and the flute', () => {
+    expect(specialItems([keyItem(1), water, flute])).toEqual({ waterBreath: 1, flute: 2 });
+    expect(specialItems([keyItem(1)])).toEqual({ waterBreath: -1, flute: -1 });
+  });
+
+  it('spares the party from drowning while someone carries the item', () => {
+    const map = { ...corridor(3), mapEffector: ME_PVODA };
+    const host = testHost(1);
+    const s = createMapScript(map, loadMacros(macroFile([])), host, { items: [keyItem(1), water], waterBreath: 1 });
+    const k = host.fighters[0]!.kondice;
+    buildPlayerMap(s);
+    checkPlayersPlace(s, 0);
+    expect(host.fighters[0]!.kondice).toBe(k - 2);
+    host.fighters[0]!.character = { ...host.fighters[0]!.character, inv: [2, ...host.fighters[0]!.character.inv.slice(1)] };
+    buildPlayerMap(s);
+    expect(s.safePlace).toBe(true);
+    checkPlayersPlace(s, 0);
+    expect(host.fighters[0]!.kondice).toBe(k - 2);
+  });
+
+  it('treats an empty slot as the item when the game has none (water_breath = -1)', () => {
+    const map = { ...corridor(3), mapEffector: ME_PVODA };
+    const host = testHost(1);
+    const s = createMapScript(map, loadMacros(macroFile([])), host, { items: [keyItem(1)] });
+    buildPlayerMap(s);
+    expect(s.safePlace).toBe(true);
+  });
+});
+
+describe('do_items_specs', () => {
+  const item = (druh: number, extra: Partial<ItemDef> = {}) => ({ druh, flags: 0, cena: 0, userValue: 0, popis: '', ...extra }) as unknown as ItemDef;
+
+  it('turns money into party gold and destroys it', () => {
+    const items = [item(ItemType.PENIZE, { cena: 25, flags: ITF_DUPLIC })];
+    const s = script(corridor(3), [], testHost(), items);
+    s.host.held = [1];
+    doItemsSpecs(s);
+    expect(s.globals.money).toBe(25);
+    expect(s.host.held).toBeNull();
+    expect(items[0]!.flags & ITF_FREE).toBe(ITF_FREE);
+  });
+
+  it('learns a rune bit and crumbles dust with texty[134]', () => {
+    const items = [item(ItemType.RUNA, { userValue: 23 }), item(ItemType.PRACH)];
+    const s = createMapScript(corridor(3), loadMacros(macroFile([])), testHost(), { items, systemTexts: new Map([[134, 'prach']]) });
+    const host = s.host as TestHost;
+    host.held = [1];
+    doItemsSpecs(s);
+    expect(s.globals.runes[2]).toBe(8);
+    host.held = [2];
+    doItemsSpecs(s);
+    expect(host.texts).toEqual(['prach']);
+    expect(host.held).toBeNull();
+  });
+
+  it('keeps ordinary items on the cursor', () => {
+    const s = script(corridor(3), [], testHost(), [item(ItemType.UTOC)]);
+    s.host.held = [1];
+    doItemsSpecs(s);
+    expect(s.host.held).toEqual([1]);
   });
 });

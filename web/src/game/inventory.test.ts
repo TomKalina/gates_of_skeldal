@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bagClick, computeVlastnosti, humanClick, itemRequirements, PO, ringClick, swapBackpack, VLS } from './inventory';
+import { bagClick, computeVlastnosti, HODINA, humanClick, itemRequirements, makeItemCombinations, maxHlad, maxZizen, parseCombItems, PO, ringClick, swapBackpack, ulozSipAction, VLS } from './inventory';
 import { ItemPlace, ItemType, type ItemDef } from './items';
 import type { Character } from './party';
 
@@ -51,6 +51,11 @@ const BAG = 5;
 const HEAVY = 6;
 const AXE = 7;
 const POTION = 8;
+const BREAD = 9;
+const FLASK = 10;
+const ARROW = 11;
+const QUIVER10 = 12;
+const FLUTE = 13;
 
 const items: ItemDef[] = [
   def({ druh: ItemType.UTOC, umisteni: ItemPlace.RUKA, zmeny: zmeny({ [VLS.UTOK_L]: 2, [VLS.UTOK_H]: 5 }) }),
@@ -61,6 +66,11 @@ const items: ItemDef[] = [
   def({ druh: ItemType.ZBROJ, umisteni: ItemPlace.TELO_H, podminky: [99, 0, 0, 0] }),
   def({ druh: ItemType.UTOC, umisteni: ItemPlace.RUKA, podminky: [10, 0, 0, 0] }),
   def({ druh: ItemType.LEKTVAR }),
+  def({ druh: ItemType.JIDLO, userValue: 10 }),
+  def({ druh: ItemType.VODA, userValue: 5 }),
+  def({ umisteni: ItemPlace.SIP }),
+  def({ umisteni: ItemPlace.SIP, userValue: 10 }),
+  def({ druh: ItemType.SPECIALNI, userValue: 2 }),
 ];
 
 function hero(over: Partial<Character> = {}): Character {
@@ -151,7 +161,6 @@ describe('humanClick', () => {
 
   it('refuses items the hero cannot wear and items with no body slot', () => {
     expect(humanClick(hero(), [HEAVY], 0, null, items)).toBeNull();
-    expect(humanClick(hero(), [POTION], 0, null, items)).toBeNull();
     expect(humanClick(hero(), [RING], 0, null, items)).toBeNull();
   });
 
@@ -195,5 +204,75 @@ describe('itemRequirements', () => {
   it('formats requirements like texty 200-203', () => {
     expect(itemRequirements(items, AXE)).toBe('Síla: 10');
     expect(itemRequirements(items, SWORD)).toBeNull();
+  });
+});
+
+describe('inv_quaf, inv_najist, inv_napit', () => {
+  it('drinks a potion and consumes it for thing_cast', () => {
+    const r = humanClick(hero(), [POTION], 0, null, items)!;
+    expect(r.held).toBeNull();
+    expect(r.used).toEqual({ kind: 'quaff', item: POTION });
+  });
+
+  it('eats food up to MAX_HLAD', () => {
+    const vls = computeVlastnosti(hero(), items);
+    const r = humanClick(hero({ jidlo: 100 }), [BREAD], 0, null, items)!;
+    expect(r.character.jidlo).toBe(100 + 10 * HODINA);
+    expect(r.used).toEqual({ kind: 'eat', item: BREAD });
+    expect(humanClick(hero({ jidlo: maxHlad(vls) - 5 }), [BREAD], 0, null, items)!.character.jidlo).toBe(maxHlad(vls));
+  });
+
+  it('drinks water up to MAX_ZIZEN', () => {
+    const vls = computeVlastnosti(hero(), items);
+    expect(humanClick(hero({ voda: 0 }), [FLASK], 0, null, items)!.character.voda).toBe(5 * HODINA);
+    expect(humanClick(hero({ voda: maxZizen(vls) }), [FLASK], 0, null, items)!.character.voda).toBe(maxZizen(vls));
+  });
+
+  it('only uses the flute among special items', () => {
+    expect(humanClick(hero(), [FLUTE], 0, null, items, 0, { flute: FLUTE - 1 })!.used).toEqual({ kind: 'flute', item: FLUTE });
+    expect(humanClick(hero(), [FLUTE], 0, null, items, 0, { flute: 99 })).toBeNull();
+  });
+});
+
+describe('uloz_sip_action', () => {
+  it('stores held arrows in the quiver up to 99', () => {
+    expect(ulozSipAction(hero({ arrows: 5 }), [QUIVER10], items, false)!).toMatchObject({ held: null, character: { arrows: 15 } });
+    expect(ulozSipAction(hero({ arrows: 95 }), [QUIVER10], items, false)!).toMatchObject({ held: [QUIVER10], character: { arrows: 95 } });
+  });
+
+  it('takes one arrow, or the biggest bundle with the fast key', () => {
+    expect(ulozSipAction(hero({ arrows: 15 }), null, items, false)!).toMatchObject({ held: [ARROW], character: { arrows: 14 } });
+    expect(ulozSipAction(hero({ arrows: 15 }), null, items, true)!).toMatchObject({ held: [QUIVER10], character: { arrows: 5 } });
+    expect(ulozSipAction(hero({ arrows: 5 }), null, items, true)!).toMatchObject({ held: null, character: { arrows: 5 } });
+  });
+
+  it('refuses while the party may not re-arm', () => {
+    expect(ulozSipAction(hero({ arrows: 5 }), null, items, false, { neprezbrojit: true })).toBeNull();
+  });
+});
+
+describe('MakeItemCombinations', () => {
+  it('parses COMBITEM.DAT like fscanf', () => {
+    expect(parseCombItems('1 2 -> 3 4;\n5 6->7 ;\n')).toEqual([
+      { src1: 1, src2: 2, trg1: 3, trg2: 4, cnt: 4 },
+      { src1: 5, src2: 6, trg1: 7, trg2: 0, cnt: 3 },
+    ]);
+  });
+
+  it('combines in both orders and with a single result', () => {
+    const rules = parseCombItems('0 1 -> 4 5; 2 3 -> 6');
+    expect(makeItemCombinations(rules, 1, 2)).toEqual([5, 6]);
+    expect(makeItemCombinations(rules, 2, 1)).toEqual([6, 5]);
+    expect(makeItemCombinations(rules, 3, 4)).toEqual([0, 7]);
+    expect(makeItemCombinations(rules, 4, 3)).toEqual([0, 7]);
+    expect(makeItemCombinations(rules, 1, 1)).toBeNull();
+  });
+
+  it('replaces the bag slot and the cursor in bag_click', () => {
+    const inv = new Array<number>(30).fill(0);
+    inv[0] = SWORD;
+    const r = bagClick(hero({ inv }), [HELMET], 0, items, 0, { combinations: parseCombItems('0 1 -> 6') })!;
+    expect(r.held).toBeNull();
+    expect(r.character.inv[0]).toBe(7);
   });
 });

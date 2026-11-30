@@ -1,6 +1,7 @@
 import { vypocetZasahu } from './combat';
 import { calcFly, mobShoot, shootArrow, throwDagger, throwFly, type FlyContext } from './fly';
-import { getAp, playerCheckDeath, selectWeapon, slowRegeneration, weaponBonus, weightDefect, type Fighter, type HumAction } from './fighters';
+import { getAp, playerCheckDeath, selectWeapon, weaponBonus, weightDefect, type Fighter, type HumAction } from './fighters';
+import { pomalaRegeneracePostavy } from './survival';
 import { PO, VLS } from './inventory';
 import { ItemType, ItemPlace } from './items';
 import { MOB_START } from './mobs';
@@ -31,6 +32,7 @@ export interface Battle {
   movingPlayer: number;
   autoattack: boolean;
   noArrows: number;
+  onRoundEnd?: () => void;
 }
 
 function fighters(b: Battle): Fighter[] {
@@ -302,6 +304,7 @@ function endRound(b: Battle): void {
     if (m.vlajky & MOB_LIVE && m.vlastnosti[VLS.KOUZLA]! & SPL_REGEN) m.lives = Math.min(m.vlastnosti[VLS.MAXHIT]!, m.lives + 3);
   }
   autoGroup(b);
+  b.onRoundEnd?.();
 }
 
 export function battleOver(b: Battle): 0 | 1 | 2 {
@@ -357,7 +360,7 @@ function runPlayerAction(b: Battle, index: number): 'repeat' | 'done' {
         b.phase = 'armor';
         break;
       case AC.STAND:
-        slowRegeneration(p);
+        pomalaRegeneracePostavy(p, { effector: b.world.map.mapEffector ?? 0, battle: b.world.battle, items: b.world.combat!.items });
         break;
       case AC.RUN:
         flee(b, p);

@@ -1,4 +1,4 @@
-import { baseVlastnosti, computeVlastnosti, PO, VLS } from './inventory';
+import { baseVlastnosti, computeVlastnosti, maxHlad, maxZizen, PO, VLS } from './inventory';
 import { ItemType, type ItemDef } from './items';
 import type { Character } from './party';
 
@@ -39,6 +39,8 @@ export interface Fighter {
   lives: number;
   mana: number;
   kondice: number;
+  jidlo: number;
+  voda: number;
   exp: number;
   level: number;
   bonus: number;
@@ -64,6 +66,8 @@ export function createFighter(character: Character, index: number, items: readon
     lives: character.lives ?? vlastnosti[VLS.MAXHIT]!,
     mana: character.mana ?? vlastnosti[VLS.MAXMANA]!,
     kondice: character.kondice ?? vlastnosti[VLS.KONDIC]!,
+    jidlo: character.jidlo ?? maxHlad(vlastnosti),
+    voda: character.voda ?? maxZizen(vlastnosti),
     exp: character.exp,
     level: character.level,
     bonus: character.bonusPoints,
@@ -87,6 +91,8 @@ export function fighterToCharacter(f: Fighter): Character {
     lives: f.lives,
     mana: f.mana,
     kondice: f.kondice,
+    jidlo: f.jidlo,
+    voda: f.voda,
     exp: f.exp,
     level: f.level,
     bonusPoints: f.bonus,
@@ -102,17 +108,24 @@ export function recalcFighter(f: Fighter, items: readonly ItemDef[]): void {
   f.vlastnosti = computeVlastnosti(f.character, items, f.index);
   if (f.lives > f.vlastnosti[VLS.MAXHIT]!) f.lives = f.vlastnosti[VLS.MAXHIT]!;
   if (f.kondice > f.vlastnosti[VLS.KONDIC]!) f.kondice = f.vlastnosti[VLS.KONDIC]!;
+  f.jidlo = Math.min(f.jidlo, maxHlad(f.vlastnosti));
+  f.voda = Math.min(f.voda, maxZizen(f.vlastnosti));
+}
+
+export function calculateWeight(c: Character, items: readonly ItemDef[]): number {
+  const weight = (id: number) => items[id - 1]?.hmotnost ?? 0;
+  let suma = 0;
+  for (let i = 0; i < c.invSize; i++) if (c.inv[i]) suma += weight(c.inv[i]!);
+  suma = Math.trunc((suma * 3) / 2);
+  for (const id of c.wearing) if (id) suma += weight(id);
+  for (const id of c.rings) if (id) suma += weight(id);
+  return suma;
 }
 
 export function weightDefect(f: Fighter, items: readonly ItemDef[]): number {
-  const weight = (id: number) => items[id - 1]?.hmotnost ?? 0;
-  let sum = 0;
-  for (let i = 0; i < f.character.invSize; i++) if (f.character.inv[i]) sum += weight(f.character.inv[i]!);
-  sum = Math.trunc((sum * 3) / 2);
-  for (const id of f.character.wearing) if (id) sum += weight(id);
-  for (const id of f.character.rings) if (id) sum += weight(id);
+  const wh = calculateWeight(f.character, items);
   const limit = f.vlastnosti[VLS.SILA]! * 20;
-  return sum > limit ? Math.trunc((sum - limit) / 200) : 0;
+  return wh > limit ? Math.trunc((wh - limit) / 200) : 0;
 }
 
 function rozdelitSkryteBonusy(f: Fighter, items: readonly ItemDef[], rnd: Rnd): void {
@@ -194,20 +207,6 @@ export function playerHit(f: Fighter, zraneni: number, battle: boolean, items: r
   f.lives -= zraneni;
   if (f.lives > f.vlastnosti[VLS.MAXHIT]!) f.lives = f.vlastnosti[VLS.MAXHIT]!;
   return false;
-}
-
-export function slowRegeneration(f: Fighter): void {
-  if (f.utek) {
-    f.utek = 0;
-    if (f.kondice > 0) f.kondice -= 1;
-    return;
-  }
-  f.kondice += Math.trunc((f.vlastnosti[VLS.VPREG]! + 9) / 10);
-  if (f.kondice > f.vlastnosti[VLS.KONDIC]!) f.kondice = f.vlastnosti[VLS.KONDIC]!;
-  let mreg = Math.trunc((f.vlastnosti[VLS.MPREG]! + 9) / 10);
-  const mmax = f.vlastnosti[VLS.MAXMANA]!;
-  if (f.mana + mreg > mmax) mreg = mmax - f.mana;
-  if (mreg > 0) f.mana += mreg;
 }
 
 export function isUseableWeapon(items: readonly ItemDef[], id: number): boolean {

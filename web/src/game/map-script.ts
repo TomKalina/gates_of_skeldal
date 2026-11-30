@@ -4,6 +4,7 @@ import { vypocetZasahu } from './combat';
 import { changeFlag, testFlag } from './dialogs';
 import { checkNewLevel, playerHit, type Fighter } from './fighters';
 import { VLS } from './inventory';
+import { HUMAN_PLACES, HUMAN_RINGS, type Character } from './party';
 import { parseItem, ItemType, type ItemDef } from './items';
 import {
   cancelActionParams,
@@ -66,10 +67,16 @@ export const SD_SECRET = 0x20000000;
 
 export const SPL_LEVITATION = 0x4000;
 export const ME_PVODA = 3;
+export const TSP_WATER_BREATH = 1;
+export const TSP_FLUTE = 2;
 export const ITF_DUPLIC = 0x8000;
 export const ITF_FREE = 0x4000;
 
 export const MAGLOB_LEAVEMAP = 0;
+export const MAGLOB_STARTSLEEP = 1;
+export const MAGLOB_ENDSLEEP = 2;
+export const MAGLOB_ONROUND = 13;
+export const MAGLOB_ONPICKITEM = 20;
 export const MAGLOB_ONSTEP = 21;
 export const MAGLOB_ONTURN = 22;
 export const MAGLOB_ALARM = 23;
@@ -108,10 +115,15 @@ export interface ScriptGlobals {
   codelocks: Uint8Array;
   events: GlobalEventDef[];
   gameTime: number;
+  sleepTicks: number;
+  money: number;
+  runes: Uint8Array;
 }
 
+export const MAX_SLEEP = 4320;
+
 export function createScriptGlobals(): ScriptGlobals {
-  return { flags: new Uint8Array(32), codelocks: new Uint8Array(16 * 8), events: emptyGlobalEvents(), gameTime: 0 };
+  return { flags: new Uint8Array(32), codelocks: new Uint8Array(16 * 8), events: emptyGlobalEvents(), gameTime: 0, sleepTicks: MAX_SLEEP, money: 0, runes: new Uint8Array(5) };
 }
 
 export function emptyGlobalEvents(): GlobalEventDef[] {
@@ -164,6 +176,8 @@ export interface MapScript {
   sideTouched: boolean;
   pendingLevel: MacroLoadLevel | null;
   ended: boolean;
+  safePlace: boolean;
+  waterBreath: number;
   rnd: Rnd;
   host: MapScriptHost;
 }
@@ -172,7 +186,7 @@ export function createMapScript(
   map: DungeonMap,
   macros: MacroTable,
   host: MapScriptHost,
-  options: { levelTexts?: ReadonlyMap<number, string>; systemTexts?: ReadonlyMap<number, string>; items?: ItemDef[]; globals?: ScriptGlobals; rnd?: Rnd; states?: Uint8Array } = {},
+  options: { levelTexts?: ReadonlyMap<number, string>; systemTexts?: ReadonlyMap<number, string>; items?: ItemDef[]; globals?: ScriptGlobals; rnd?: Rnd; states?: Uint8Array; waterBreath?: number } = {},
 ): MapScript {
   return {
     map,
@@ -193,6 +207,8 @@ export function createMapScript(
     sideTouched: false,
     pendingLevel: null,
     ended: false,
+    safePlace: false,
+    waterBreath: options.waterBreath ?? -1,
     rnd: options.rnd ?? ((n) => (n > 0 ? Math.floor(Math.random() * n) : 0)),
     host,
   };
@@ -660,6 +676,65 @@ export function postavyTeleportGroup(s: MapScript, sector: number, dir: number, 
   if (!sector) s.host.withParty((fighters) => fighters.forEach((f, i) => {
     if (postava & (1 << i)) playerHit(f, f.lives, s.host.battle(), s.items);
   }));
+  buildPlayerMap(s);
+}
+
+export function doItemsSpecs(s: MapScript): void {
+  const view = s.host.view();
+  globEvent(s, MAGLOB_ONPICKITEM, view.sector, view.dir);
+  const picked = s.host.picked();
+  if (!picked) return;
+  const p = s.items[(picked[0] ?? 0) - 1];
+  if (!p) return;
+  let destroy = false;
+  switch (p.druh) {
+    case ItemType.RUNA: {
+      const xa = Math.trunc(p.userValue / 10);
+      s.globals.runes[xa] = (s.globals.runes[xa] ?? 0) | (1 << (p.userValue % 10));
+      destroy = true;
+      break;
+    }
+    case ItemType.PENIZE:
+      s.globals.money += p.cena;
+      destroy = true;
+      break;
+    case ItemType.PRACH:
+      destroy = true;
+      s.host.text(systemText(s, 134));
+      break;
+    case ItemType.SVITXT:
+      destroy = true;
+      s.host.book?.(p.popis, p.userValue);
+      break;
+  }
+  if (destroy) {
+    destroyItems(s.items, picked);
+    s.host.setPicked(null);
+  }
+}
+
+export function specialItems(items: readonly ItemDef[]): { waterBreath: number; flute: number } {
+  let waterBreath = -1;
+  let flute = -1;
+  items.forEach((t, i) => {
+    if (t.druh !== ItemType.SPECIALNI) return;
+    if (t.userValue === TSP_WATER_BREATH) waterBreath = i;
+    else if (t.userValue === TSP_FLUTE) flute = i;
+  });
+  return { waterBreath, flute };
+}
+
+export function qItemOne(c: Character, itnum: number): boolean {
+  for (let j = 0; j < c.invSize; j++) if ((c.inv[j] ?? 0) === itnum) return true;
+  for (let j = 0; j < HUMAN_PLACES; j++) if ((c.wearing[j] ?? 0) === itnum) return true;
+  for (let j = 0; j < HUMAN_RINGS; j++) if ((c.rings[j] ?? 0) === itnum) return true;
+  return false;
+}
+
+export function buildPlayerMap(s: MapScript): void {
+  s.safePlace = false;
+  if (s.map.mapEffector !== ME_PVODA) return;
+  s.safePlace = s.host.withParty((fighters) => fighters.some((f) => qItemOne(f.character, s.waterBreath + 1)));
 }
 
 export function postavyTeleportEffect(s: MapScript, sector: number, dir: number, postava: number, effect: boolean): void {
@@ -783,6 +858,17 @@ export function globEvent(s: MapScript, event: number, sector: number, side: num
   if (!ev) return true;
   if (ev.sector || ev.side) callMacroEx(s, sector * 4 + side, MC.INCOMING, ev.sector * 4 + ev.side);
   return !ev.cancel;
+}
+
+export function timerEvents(s: MapScript, sector: number, side: number, time: number): boolean {
+  for (let i = MAGLOB_ONTIMER1; i <= MAGLOB_ONTIMER4; i++) {
+    const ev = s.globals.events[i]!;
+    if (ev.param && ev.param <= time) {
+      ev.param = 0;
+      return globEvent(s, i, sector, side);
+    }
+  }
+  return true;
 }
 
 export function delayAction(s: MapScript, action: number, sector: number, direct: number, flags: number, nosend: number, delay: number): void {
@@ -995,7 +1081,7 @@ export function checkPlayersPlace(s: MapScript, mode: number): void {
         default:
           break;
       }
-      if (s.map.mapEffector === ME_PVODA) akceVoda(h, mode, battle, s.items);
+      if (s.map.mapEffector === ME_PVODA && !s.safePlace) akceVoda(h, mode, battle, s.items);
     }
   });
   if (type === S_DIRA && !s.passZavora) postavyPropadnout(s, sect);
