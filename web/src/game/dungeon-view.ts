@@ -1024,7 +1024,7 @@ export function runDungeonView(
         applyInventory(humanClick(character, heldItem, x - HUMAN_RECT.x, pointed, items, selected));
       } else if (rectContains(SWAP_DESK_RECT, x, y)) {
         statsMode = !statsMode;
-      } else if (slot !== null && slot !== selected && !heldItem) {
+      } else if (slot !== null && slot !== selected) {
         openInventory(slot);
       }
     }
@@ -1092,10 +1092,15 @@ export function runDungeonView(
     // isn't wired).
     const slot = partySlotAt(x, y);
     if (slot !== null) {
-      if (!heldItem) {
-        attackWith(slot);
+      if (e.button === 0) {
+        if (encounter && !heldItem) attackWith(slot);
+        else {
+          openInventory(slot);
+          draw();
+        }
         return;
       }
+      if (!heldItem) return;
       if (consumeHeld(slot)) return;
       const member = party[slot]!;
       const { character, leftover } = depositItems(member, heldItem);
