@@ -46,6 +46,14 @@ import { klicovaniAnm, mgifPlay, openMgif, type MgifPlayer } from '../video/mgif
 import { pushFloorItemGroup } from '../formats/map-file';
 import { putIndexed, type IndexedImage } from '../gui/primitives';
 import { Book, drawBookPage, layoutBook } from './book';
+import { automapOrigin, drawMediumMap, hledejPoznamku, saveTextToMap, type MapNote } from '../engine/automap';
+import { findLeavePlace, runGlobMap, type GlobMapResult } from './globmap';
+import { MAGLOB_AFTERMAPOPEN, MAGLOB_BEFOREMAPOPEN, MAGLOB_LEAVEMAP } from './map-script';
+import { testFlag } from './dialogs';
+import { FONT_TSHADOW, textHeight, textWidth } from '../gfx/bitmap-font';
+import { SPL_INVIS } from './fighters';
+import { MOB_START } from './mobs';
+import { MOB_PASSABLE } from './mob-world';
 import { MAGLOB_AFTERBOOK, MAGLOB_BEFOREBOOK } from './map-script';
 import { animateCheckbox, changeSlider, clickCheckbox, defaultSettings, drawSetup, newSetup, setupObjectAt, sliderValue, TIMERSPEED, unwireSetup, type GameSettings, type SetupAssets, type SetupObject, type SetupScreen } from './setup-screen';
 import { bottDispText, bottTimerTick, drawBottText, type BottTimer } from './status-line';
@@ -89,6 +97,8 @@ export interface DungeonWorld {
   magic?: MagicData;
   settings?: GameSettings;
   saveSettings?: (s: GameSettings) => void;
+  globmap?: Uint8Array;
+  minimap?: boolean;
 }
 
 export interface MagicData {
@@ -140,6 +150,12 @@ export interface DungeonChromeAssets {
   wintxtr?: IndexedImage;
   setup?: SetupAssets;
   book?: BookAssets;
+  globmap?: GlobMapAssets;
+}
+
+export interface GlobMapAssets {
+  tiny: BitmapFont;
+  picture(name: string): IndexedImage | undefined;
 }
 
 export interface BookAssets {
@@ -149,6 +165,7 @@ export interface BookAssets {
 }
 
 const BOOK_TEXTS = 'KNIHA.TXT';
+const BARVY_SKUPIN = [rgb555(8, 8, 8) | FONT_TSHADOW, rgb555(31, 28, 0) | FONT_TSHADOW, rgb555(0, 23, 6) | FONT_TSHADOW, rgb555(31, 11, 13) | FONT_TSHADOW, rgb555(22, 16, 31) | FONT_TSHADOW, rgb555(28, 13, 31) | FONT_TSHADOW, rgb555(0, 29, 26) | FONT_TSHADOW];
 
 export interface BattleChrome {
   bar: ImageData;
@@ -170,6 +187,7 @@ export interface AutomapChrome {
   buttonPanel?: ImageData;
   buttonPanelDisabled?: ImageData;
   buttonMask?: HotspotMask;
+  litt5?: BitmapFont;
 }
 
 interface RuneUi {
@@ -1166,6 +1184,7 @@ export function runDungeonView(
     if (textures.raster) drawRasterView(textures.raster, grid);
     else drawCanvasView(grid);
 
+    if (battle || world.minimap) drawMediumMapOverlay();
     drawTopBar();
     drawBottomBar();
     drawMagicOverlay();
@@ -1175,6 +1194,7 @@ export function runDungeonView(
     drawHeldItemCursor();
     drawEnding();
     if (automapView) drawAutomapScreen(automapView);
+    drawGlobalMap();
     if (teleportPick) drawAutomapScreen(teleportPick.view, teleportPick.marked);
     drawSleep();
     if (setup && chrome.setup) drawSetup(ctx, setup.screen, chrome.setup);
@@ -1480,16 +1500,39 @@ export function runDungeonView(
   }
 
   let automapView: AutomapView | null = null;
+  let automapCtx: { map: DungeonMap; sector: number; direction: number; another: boolean; notes: MapNote[]; disables: number } | null = null;
+  let mapNotes: MapNote[] = [];
+  let noteEdit: { x: number; y: number; text: string; save: string } | null = null;
+  let globalMap: { result: GlobMapResult; selectMode: boolean; hover: { x: number; y: number; text: string } | null } | null = null;
+
+  function enableGlmap(): boolean {
+    return scriptWorld?.globals.enableGlmap ?? false;
+  }
 
   function openAutomap(): void {
     if (!chrome.automap) return;
+    if (script && !globEvent(script, MAGLOB_BEFOREMAPOPEN, state.sector, state.direction)) return;
+    showAutomap();
+  }
+
+  function showAutomap(): void {
     automapView = initialAutomapView(state.map, state.sector);
+    automapCtx = { map: state.map, sector: state.sector, direction: state.direction, another: false, notes: mapNotes, disables: !battle && enableGlmap() ? 6 : 7 };
+    globalMap = null;
     statusText = '';
     draw();
   }
 
   function closeAutomap(): void {
+    const another = automapCtx?.another ?? false;
     automapView = null;
+    automapCtx = null;
+    noteEdit = null;
+    globalMap = null;
+    if (!another && script) {
+      globEvent(script, MAGLOB_AFTERMAPOPEN, state.sector, state.direction);
+      afterScriptEvent();
+    }
     draw();
   }
 
@@ -1498,9 +1541,23 @@ export function runDungeonView(
     if (!assets) return;
     const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const clock = scriptWorld ? automapClock(scriptWorld.globals.gameTime, scriptWorld.systemTexts) : undefined;
-    drawAutomap(image, { map: state.map, sector: state.sector, direction: state.direction, view, fonts: assets.fonts, ...(assets.backmap ? { backmap: assets.backmap } : {}), ...(clock !== undefined ? { clock } : {}), ...(marked ? { marked } : {}) });
+    const ac = !marked && automapCtx ? automapCtx : { map: state.map, sector: state.sector, direction: state.direction, another: false, notes: mapNotes, disables: 7 };
+    drawAutomap(image, {
+      map: ac.map,
+      sector: ac.sector,
+      direction: ac.direction,
+      view,
+      fonts: assets.fonts,
+      playerMarker: !ac.another,
+      notes: ac.notes,
+      ...(assets.litt5 ? { noteFont: assets.litt5 } : {}),
+      ...(noteEdit && !marked ? { editing: noteEdit } : {}),
+      ...(assets.backmap ? { backmap: assets.backmap } : {}),
+      ...(clock !== undefined ? { clock } : {}),
+      ...(marked ? { marked } : {}),
+    });
     ctx.putImageData(image, 0, 0);
-    drawAutomapButtons(assets, AUTOMAP_DISABLED_BUTTONS);
+    drawAutomapButtons(assets, marked ? AUTOMAP_DISABLED_BUTTONS : ac.disables);
   }
 
   function drawAutomapButtons(assets: AutomapChrome, disabled: number): void {
@@ -1521,26 +1578,120 @@ export function runDungeonView(
     return id >= 1 && id <= 4 ? id - 1 : null;
   }
 
+  function mapMenu(id: number): void {
+    const disables = globalMap ? (globalMap.selectMode ? 5 : 1) : (automapCtx?.disables ?? 7);
+    if (globalMap) globalMap.selectMode = false;
+    if (disables & (1 << id)) return;
+    if (automapCtx?.another) {
+      automapView = null;
+      automapCtx = null;
+    }
+    switch (id) {
+      case 0:
+        wireGlobMapControl();
+        break;
+      case 1:
+        if (automapView) closeAutomap();
+        globalMap = null;
+        showAutomap();
+        break;
+      case 2:
+        if (globalMap) globalMap.selectMode = true;
+        else if (automapCtx) automapCtx.disables = 5;
+        draw();
+        break;
+      case 3:
+        backToGame();
+        break;
+    }
+  }
+
+  function backToGame(): void {
+    if (automapView) closeAutomap();
+    globalMap = null;
+    draw();
+  }
+
+  function psaniPoznamek(xa: number, ya: number): void {
+    const ac = automapCtx;
+    const font = chrome.automap?.litt5;
+    if (!ac || ac.another || !automapView || !font) return;
+    const origin = automapOrigin(ac.map, ac.sector, automapView);
+    const id = hledejPoznamku(ac.notes, font, xa, ya, automapView.depth, origin);
+    if (id === -1) {
+      noteEdit = { x: (xa & ~7) + 2, y: (ya & ~7) - 4, text: '', save: '' };
+    } else if (id !== -2) {
+      const n = ac.notes[id]!;
+      noteEdit = { x: n.x + 320 - origin.mapXr, y: n.y + 197 - origin.mapYr, text: n.text, save: n.text };
+      ac.notes.splice(id, 1);
+    }
+    draw();
+  }
+
+  function finishNote(restore: boolean): void {
+    const edit = noteEdit;
+    const ac = automapCtx;
+    noteEdit = null;
+    if (edit && ac && automapView) saveTextToMap(ac.notes, edit.x, edit.y, automapView.depth, restore ? edit.save : edit.text, automapOrigin(ac.map, ac.sector, automapView));
+    draw();
+  }
+
+  function onNoteKeydown(e: KeyboardEvent): void {
+    const edit = noteEdit;
+    const font = chrome.automap?.litt5;
+    if (!edit || !font) return;
+    e.preventDefault();
+    if (e.key === 'Backspace') edit.text = [...edit.text].slice(0, -1).join('');
+    else if (e.key === 'Escape') {
+      finishNote(true);
+      return;
+    } else if (e.key === 'Enter') {
+      finishNote(false);
+      return;
+    } else if (e.key.length === 1 && edit.text.length < 254) {
+      const next = edit.text + e.key;
+      if (textWidth(font, next) <= 640 - edit.x) edit.text = next;
+    }
+    draw();
+  }
+
   function onAutomapMouseDown(e: MouseEvent, x: number, y: number): void {
+    if (noteEdit) {
+      if (e.button === 2) finishNote(true);
+      return;
+    }
     if (e.button === 2) {
       closeAutomap();
       return;
     }
     if (e.button !== 0) return;
-    const button = automapButtonAt(x, y);
-    if (button !== null) {
-      if (!((AUTOMAP_DISABLED_BUTTONS >> button) & 1) && button === 3) closeAutomap();
+    if (rectContains(TOPBAR_BUTTONS.map, x, y)) {
+      closeAutomap();
       return;
     }
+    const button = automapButtonAt(x, y);
+    if (button !== null) {
+      mapMenu(button);
+      return;
+    }
+    if (x >= AUTOMAP_PANEL.x && y >= AUTOMAP_PANEL.y) return;
     const slot = partySlotAt(x, y);
     if (slot !== null) {
       automapView = null;
+      automapCtx = null;
       openInventory(slot);
       draw();
+      return;
     }
+    if (y >= 17 && y <= 377) psaniPoznamek(x | 0, y | 0);
   }
 
   function onAutomapKeydown(e: KeyboardEvent, view: AutomapView): void {
+    if (noteEdit) {
+      onNoteKeydown(e);
+      return;
+    }
+    const map = automapCtx?.map ?? state.map;
     switch (e.code) {
       case 'ArrowUp':
       case 'KeyW':
@@ -1560,12 +1711,12 @@ export function runDungeonView(
         break;
       case 'KeyQ':
       case 'PageDown':
-        if (automapLayerExists(state.map, view.depth - 1)) view.depth--;
+        if (automapLayerExists(map, view.depth - 1)) view.depth--;
         break;
       case 'KeyE':
       case 'PageUp':
       case 'End':
-        if (automapLayerExists(state.map, view.depth + 1)) view.depth++;
+        if (automapLayerExists(map, view.depth + 1)) view.depth++;
         break;
       case 'Tab':
       case 'KeyM':
@@ -1574,6 +1725,181 @@ export function runDungeonView(
         closeAutomap();
         return;
     }
+    draw();
+  }
+
+  function drawMediumMapOverlay(): void {
+    const fonts = chrome.automap?.fonts;
+    if (!fonts) return;
+    const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const mw = mobWorld;
+    drawMediumMap(image, {
+      map: state.map,
+      sector: state.sector,
+      direction: state.direction,
+      fonts,
+      battle: battle !== null,
+      mobVisible: (sector) => {
+        if (!mw) return false;
+        let m = mw.mobMap[sector] ?? 0;
+        if (!m) return false;
+        while (m) {
+          const mob = mw.mobs[m - MOB_START];
+          if (!mob) break;
+          if ((mob.vlastnosti[23] ?? 0) & SPL_INVIS) return false;
+          m = mob.next;
+        }
+        return true;
+      },
+      partyColor: (sector) => (sector === state.sector && party.length > 0 ? (battle ? BARVY_SKUPIN[1]! : 0x7fff) : null),
+    });
+    ctx.putImageData(image, 0, 0);
+  }
+
+  function wireGlobMapControl(): void {
+    const sw = scriptWorld;
+    const data = world.globmap;
+    if (!sw || !data) return;
+    if (automapView) closeAutomap();
+    let result: GlobMapResult;
+    try {
+      result = runGlobMap(data, {
+        levelFname: sw.fileName.toUpperCase(),
+        enterSector: 0,
+        testFlag: (flag) => testFlag(sw.globals.flags, flag),
+        mapVisited: (name) => sw.store.maps.has(name.toUpperCase()),
+      });
+    } catch {
+      return;
+    }
+    globalMap = { result, selectMode: false, hover: null };
+    draw();
+  }
+
+  function drawGlobalMap(): void {
+    const gm = globalMap;
+    const assets = chrome.globmap;
+    if (!gm || !assets) return;
+    for (const d of gm.result.draws) {
+      const pic = assets.picture(d.file);
+      if (pic) putIndexed(ctx, pic, d.x, d.y + 17);
+    }
+    if (chrome.automap) drawAutomapButtons(chrome.automap, gm.selectMode ? 5 : 1);
+    if (gm.hover) {
+      const { x, y, text } = gm.hover;
+      const xs = textWidth(assets.tiny, text) + 4;
+      const ys = textHeight(assets.tiny, text) + 4;
+      transBar(ctx, x, y, xs, ys, 0);
+      drawBitmapText(ctx, assets.tiny, text, x + 2, y + 2, fontColors(rgb555(31, 31, 0)));
+    }
+  }
+
+  function globIndexAt(x: number, y: number): number {
+    const gm = globalMap;
+    const usemap = gm?.result.usemap ? chrome.globmap?.picture(gm.result.usemap) : undefined;
+    const ry = (y | 0) - 17;
+    if (!usemap || ry < 0 || ry > 359) return -1;
+    return usemap.pixels[ry * usemap.width + (x | 0)] ?? 0;
+  }
+
+  function onGlobalMapMouseMove(x: number, y: number): void {
+    const gm = globalMap;
+    const assets = chrome.globmap;
+    if (!gm || !assets) return;
+    const i = globIndexAt(x, y);
+    if (i < 0) return;
+    const entry = gm.result.index[i];
+    const text = entry?.defined ? entry.text : null;
+    if (text) {
+      const xs = textWidth(assets.tiny, text) + 4;
+      gm.hover = { x: (x | 0) + xs > 639 ? 639 - xs : x | 0, y: (y | 0) - 17 + 60, text };
+    } else gm.hover = null;
+    draw();
+  }
+
+  function onGlobalMapMouseDown(e: MouseEvent, x: number, y: number): void {
+    const gm = globalMap;
+    if (!gm) return;
+    if (e.button === 2) {
+      if (gm.selectMode) {
+        gm.selectMode = false;
+        draw();
+      } else backToGame();
+      return;
+    }
+    if (e.button !== 0) return;
+    if (rectContains(TOPBAR_BUTTONS.map, x, y)) {
+      backToGame();
+      return;
+    }
+    const button = automapButtonAt(x, y);
+    if (button !== null) {
+      mapMenu(button);
+      return;
+    }
+    if (y >= AUTOMAP_PANEL.y && x >= AUTOMAP_PANEL.x) return;
+    const slot = partySlotAt(x, y);
+    if (slot !== null) {
+      globalMap = null;
+      openInventory(slot);
+      draw();
+      return;
+    }
+    if (y > 17 && y < 378) {
+      const i = globIndexAt(x, y);
+      if (i > 0 && gm.result.index[i]?.defined) {
+        if (loadIndexMap(i)) return;
+        backToGame();
+      }
+    }
+  }
+
+  function loadIndexMap(index: number): boolean {
+    const gm = globalMap;
+    const sw = scriptWorld;
+    if (!gm || !sw || !script) return false;
+    const mapname = gm.result.index[index]!.mapname;
+    if (gm.selectMode) {
+      void wireAutomapFile(mapname);
+      return true;
+    }
+    if (mapname === sw.fileName.toUpperCase()) return false;
+    const blocked = (sector: number): boolean => {
+      const mw = mobWorld;
+      if (!mw) return false;
+      const first = mw.mobMap[sector] ?? 0;
+      if (!first) return false;
+      const m = mw.mobs[first - MOB_START];
+      if (!m) return false;
+      if (m.vlajky & ~MOB_PASSABLE) return true;
+      return m.next ? (mw.mobs[m.next - MOB_START]?.vlajky ?? 0) & ~MOB_PASSABLE ? true : false : false;
+    };
+    const lv = findLeavePlace(state.map, state.sector, automappedOf(state.map), blocked);
+    if (lv < 1) {
+      statusText = sw.systemTexts.get(121) ?? '';
+      return false;
+    }
+    if (!globEvent(script, MAGLOB_LEAVEMAP, state.sector, state.direction)) return false;
+    state = { ...state, sector: lv };
+    levelLoading = true;
+    void enterLevel({ name: mapname, startPos: 0, dir: 0 }).finally(() => {
+      levelLoading = false;
+      draw();
+    });
+    return false;
+  }
+
+  async function wireAutomapFile(mapfile: string): Promise<void> {
+    const sw = scriptWorld;
+    if (!sw) return;
+    const c = sw.store.leaving.get(mapfile.toUpperCase()) ?? 0;
+    if (c === 0) return;
+    const loaded = await loadMap(mapfile.toUpperCase());
+    if (!loaded) return;
+    const saved = loadMapState(sw.store, mapfile.toUpperCase(), loaded.map);
+    globalMap = null;
+    automapView = initialAutomapView(loaded.map, c);
+    automapCtx = { map: loaded.map, sector: c, direction: 0, another: true, notes: (saved?.notes ?? []).map((n) => ({ ...n })), disables: 4 };
     draw();
   }
 
@@ -1798,6 +2124,7 @@ export function runDungeonView(
           spells: saveSpells(magicState),
           showLives: magicState.showLives,
           book: scriptWorld.book?.save() ?? null,
+          enableGlmap: scriptWorld.globals.enableGlmap ?? false,
         },
       });
       statusText = 'Uloženo.';
@@ -2054,6 +2381,10 @@ export function runDungeonView(
       onAutomapMouseDown(e, x, y);
       return;
     }
+    if (globalMap) {
+      onGlobalMapMouseDown(e, x, y);
+      return;
+    }
     if (runeUi) {
       onRuneMouseDown(e, x, y);
       return;
@@ -2268,6 +2599,10 @@ export function runDungeonView(
       onSetupMouseMove(x, y, e.buttons);
       return;
     }
+    if (globalMap) {
+      onGlobalMapMouseMove(x, y);
+      return;
+    }
     if (runeUi && !teleportPick) {
       onRuneMouseMove(x, y);
       return;
@@ -2403,6 +2738,13 @@ export function runDungeonView(
     }
     if (automapView) {
       onAutomapKeydown(e, automapView);
+      return;
+    }
+    if (globalMap) {
+      if (e.code === 'Escape' || e.code === 'Tab' || e.code === 'KeyM') {
+        e.preventDefault();
+        backToGame();
+      }
       return;
     }
     if (runeUi) {
@@ -2695,6 +3037,7 @@ export function runDungeonView(
     const map = state.map;
     pristine = capturePristine(map);
     const saved = loadMapState(scriptWorld.store, scriptWorld.fileName, map);
+    mapNotes = (saved?.notes ?? []).map((n) => ({ ...n }));
     const table = map.macroBlock ? loadMacros(map.macroBlock) : { records: new Map(), count: 0 };
     script = createMapScript(map, table, scriptHost, {
       levelTexts,
@@ -2724,6 +3067,8 @@ export function runDungeonView(
   function snapshotMap(): void {
     if (!scriptWorld || !script || !pristine) return;
     saveMapState(scriptWorld.store, scriptWorld.fileName, script, pristine, mobWorld);
+    const saved = scriptWorld.store.maps.get(scriptWorld.fileName);
+    if (saved) saved.notes = mapNotes.map((n) => ({ ...n }));
   }
 
   async function enterLevel(level: MacroLoadLevel, keepCurrent = true): Promise<void> {
@@ -3433,6 +3778,23 @@ export function runDungeonView(
         goBook();
         break;
       }
+      case 'notes':
+        showAutomap();
+        if (automapCtx && automapView) {
+          const origin = automapOrigin(automapCtx.map, automapCtx.sector, automapView);
+          saveTextToMap(automapCtx.notes, 360, 213, automapView.depth, 'Poznamka u dveri', origin);
+          saveTextToMap(automapCtx.notes, 100, 300, automapView.depth, 'Druha', origin);
+        }
+        break;
+      case 'globbtn':
+      case 'globmap':
+        if (scriptWorld) scriptWorld.globals.enableGlmap = true;
+        showAutomap();
+        if (screen === 'globmap') mapMenu(0);
+        break;
+      case 'minimap':
+        world.minimap = true;
+        break;
       case 'sleep':
         clkSleep();
         sleepTick(0);

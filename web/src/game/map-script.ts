@@ -123,6 +123,7 @@ export interface ScriptGlobals {
   sleepTicks: number;
   money: number;
   runes: Uint8Array;
+  enableGlmap?: boolean;
 }
 
 export const MAX_SLEEP = 4320;

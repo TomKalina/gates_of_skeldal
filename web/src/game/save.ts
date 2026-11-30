@@ -25,6 +25,7 @@ export interface DungeonSave {
     spells?: SavedSpell[];
     showLives?: boolean;
     book?: string[] | null;
+    enableGlmap?: boolean;
   };
 }
 
@@ -33,6 +34,7 @@ export function restoreGlobals(target: { globals: ScriptGlobals; savedEvents?: G
   g.gameTime = script?.gameTime ?? 0;
   g.sleepTicks = script?.sleepTicks ?? MAX_SLEEP;
   g.money = script?.money ?? 0;
+  g.enableGlmap = script?.enableGlmap ?? false;
   g.runes.fill(0);
   g.runes.set((script?.runes ?? []).slice(0, g.runes.length));
   if (script?.events) target.savedEvents = script.events.map((e) => ({ ...e }));

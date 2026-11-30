@@ -24,6 +24,7 @@ export interface SavedMapState {
   states: number[];
   codelocks: number[];
   items: [number, number[]][];
+  notes?: { x: number; y: number; depth: number; text: string }[];
 }
 
 export interface MapStore {

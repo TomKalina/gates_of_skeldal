@@ -1,3 +1,5 @@
+import { hledejPoznamku, saveTextToMap, type MapNote } from './automap';
+import { monoFont } from '../gui/test-font';
 import { describe, expect, it } from 'vitest';
 import { SD_PLAY_IMPS, SD_TRANSPARENT, type DungeonMap, type MapSector, type MapSide } from '../formats/map-file';
 import { AUTOMAP_FORE, AUTOMAP_FORE_LVP, AUTOMAP_LAVA, AUTOMAP_LINE1, AUTOMAP_LINE2, AUTOMAP_VODA, automapLayerExists, drawAutomap, initialAutomapView, sectorFillColor, sideLineColor } from './automap';
@@ -102,5 +104,21 @@ describe('automap view', () => {
     expect(automapLayerExists(map, 1)).toBe(false);
     automappedOf(map)[3] = 1;
     expect(automapLayerExists(map, 1)).toBe(true);
+  });
+});
+
+describe('map notes', () => {
+  const font = monoFont(5, 8);
+  const origin = { mapXr: 100, mapYr: 50 };
+
+  it('stores notes in map coordinates and finds them again', () => {
+    const notes: MapNote[] = [];
+    saveTextToMap(notes, 330, 200, 0, 'Hi', origin);
+    saveTextToMap(notes, 10, 10, 0, '   ', origin);
+    expect(notes).toEqual([{ x: 110, y: 53, depth: 0, text: 'Hi' }]);
+    expect(hledejPoznamku(notes, font, 335, 205, 0, origin)).toBe(0);
+    expect(hledejPoznamku(notes, font, 335, 205, 1, origin)).toBe(-1);
+    expect(hledejPoznamku(notes, font, 400, 205, 0, origin)).toBe(-1);
+    expect(hledejPoznamku(notes, font, 335, 15, 0, { mapXr: 100, mapYr: 236 })).toBe(-2);
   });
 });

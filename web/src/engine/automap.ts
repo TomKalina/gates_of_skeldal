@@ -46,6 +46,13 @@ export interface AutomapView {
   yr: number;
 }
 
+export interface MapNote {
+  x: number;
+  y: number;
+  depth: number;
+  text: string;
+}
+
 export interface AutomapScene {
   map: DungeonMap;
   sector: number;
@@ -55,6 +62,10 @@ export interface AutomapScene {
   fonts?: AutomapFonts;
   clock?: string;
   marked?: Uint8Array;
+  notes?: readonly MapNote[];
+  noteFont?: BitmapFont;
+  editing?: { x: number; y: number; text: string };
+  playerMarker?: boolean;
 }
 
 function cislovka(i: number): number {
@@ -174,7 +185,7 @@ export function sideLineColor(map: DungeonMap, sector: number, side: number, lin
   return color === AUTOMAP_FORE ? null : color;
 }
 
-function drawSector(screen: Screen, fonts: AutomapFonts | undefined, map: DungeonMap, x: number, y: number, sector: number, mode: number, turn: number): void {
+function drawSector(screen: Screen, fonts: AutomapFonts | undefined, map: DungeonMap, x: number, y: number, sector: number, mode: number, turn: number, line1 = AUTOMAP_LINE1, line2 = AUTOMAP_LINE2): void {
   const data = map.sectors[sector];
   if (!data) return;
   if (!mode) {
@@ -195,7 +206,7 @@ function drawSector(screen: Screen, fonts: AutomapFonts | undefined, map: Dungeo
   }
   for (let j = 0; j < 4; j++) {
     const side = (j + turn) & 3;
-    const color = sideLineColor(map, sector, side, AUTOMAP_LINE1, AUTOMAP_LINE2);
+    const color = sideLineColor(map, sector, side, line1, line2);
     if (color === null) continue;
     if (j === 0) screen.horLine(x, y, x + 8, color);
     else if (j === 1) screen.verLine(x + 8, y, y + 8, color);
@@ -232,7 +243,136 @@ export function initialAutomapView(map: DungeonMap, sector: number): AutomapView
   return { depth: here?.layer ?? 0, xr: -dx, yr: -dy };
 }
 
-export function drawAutomap(image: ImageData, { map, sector, direction, view, backmap, fonts, clock, marked }: AutomapScene): void {
+export function automapOrigin(map: DungeonMap, sector: number, view: AutomapView): { mapXr: number; mapYr: number } {
+  const here = map.sectors[sector];
+  return { mapXr: (here?.x ?? 0) * 8 - view.xr * 8, mapYr: (here?.y ?? 0) * 8 - view.yr * 8 };
+}
+
+export function testclip(x: number, y: number): boolean {
+  return y >= 16 && y < 360 + 16 && x >= 8 && x < 630;
+}
+
+function noteColors(): FontColors {
+  return fontColors(AUTOMAP_FONT_COLOR);
+}
+
+export function drawMapNotes(image: ImageData, notes: readonly MapNote[], font: BitmapFont, origin: { mapXr: number; mapYr: number }, depth: number): void {
+  for (const note of notes) {
+    const x = note.x - origin.mapXr + 320;
+    const y = note.y - origin.mapYr + 197;
+    if (note.depth !== depth) continue;
+    let codes = unicodeToKamenicky(note.text);
+    if (testclip(x, y)) {
+      while (codes.length > 0 && codesWidth(font, codes) + x > 640) codes = codes.subarray(0, codes.length - 1);
+      drawGlyphs(image, font, codes, x, y, noteColors());
+    } else if (x < 8 && x + textWidth(font, note.text) > 10 && y > 16 && y < 376) {
+      let px = x;
+      let k = 0;
+      while (px < 10 && k < codes.length) px += glyphWidth(font, codes[k++]!);
+      drawGlyphs(image, font, codes.subarray(k), px, y, noteColors());
+    }
+  }
+}
+
+export function drawNoteEditor(image: ImageData, font: BitmapFont, editing: { x: number; y: number; text: string }): void {
+  const codes = unicodeToKamenicky(`${editing.text}_`);
+  drawGlyphs(image, font, codes, editing.x, editing.y, noteColors());
+}
+
+function codesWidth(font: BitmapFont, codes: Uint8Array): number {
+  let w = 0;
+  for (const c of codes) w += glyphWidth(font, c);
+  return w;
+}
+
+function glyphWidth(font: BitmapFont, code: number): number {
+  const at = font.data[code * 2]! | (font.data[code * 2 + 1]! << 8);
+  return at ? font.data[at]! : 0;
+}
+
+export function saveTextToMap(notes: MapNote[], x: number, y: number, depth: number, text: string, origin: { mapXr: number; mapYr: number }): void {
+  if (!text || !text.trim()) return;
+  notes.push({ x: x - 320 + origin.mapXr, y: y - 197 + origin.mapYr, depth, text: text.slice(0, 499) });
+}
+
+export function hledejPoznamku(notes: readonly MapNote[], font: BitmapFont, x: number, y: number, depth: number, origin: { mapXr: number; mapYr: number }): number {
+  x = x - 320 + origin.mapXr;
+  y = y - 197 + origin.mapYr;
+  for (let i = 0; i < notes.length; i++) {
+    const n = notes[i]!;
+    const xs = textWidth(font, n.text);
+    const ys = textHeight(font, n.text);
+    if (x >= n.x && y >= n.y && x <= n.x + xs && y <= n.y + ys && n.depth === depth) {
+      const xas = n.x + 320 - origin.mapXr;
+      const yas = n.y + 197 - origin.mapYr;
+      if (xas > 0 && xas + xs < 640 && yas > 16 && yas + ys < 360 + 16) return i;
+      return -2;
+    }
+  }
+  return -1;
+}
+
+export interface MediumMapScene {
+  map: DungeonMap;
+  sector: number;
+  direction: number;
+  fonts: AutomapFonts;
+  battle: boolean;
+  mobVisible(sector: number): boolean;
+  partyColor(sector: number): number | null;
+}
+
+export const MEDIUM_MAP = 9;
+export const MEDIUM_MMAP = 4;
+const MEDIUM_MAP_LINE1 = rgb555(25, 20, 17);
+const MEDIUM_MAP_LINE2 = rgb555(31, 22, 6);
+const AUTOMAP_MOB = rgb555(31, 8, 8);
+
+export function drawMediumMap(image: ImageData, scene: MediumMapScene): void {
+  const screen = new Screen(image);
+  const { map, fonts } = scene;
+  const xp = MEDIUM_MMAP * 8 + 5;
+  const yp = MEDIUM_MMAP * 8 + 20;
+  const here = map.sectors[scene.sector];
+  const layer = here?.layer ?? 0;
+  const xr = here?.x ?? 0;
+  const yr = here?.y ?? 0;
+  const turn = scene.direction & 3;
+  const automapped = automappedOf(map);
+  screen.transBar(0, 17, MEDIUM_MAP * 8 + 6 * 2, MEDIUM_MAP * 8 + 4 * 2, 0);
+  for (let j = 0; j < 2; j++) {
+    for (let i = 1; i < map.sectors.length; i++) {
+      const data = map.sectors[i]!;
+      if (!automapped[i] || (data.layer ?? 0) !== layer) continue;
+      const mx = data.x ?? 0;
+      const my = data.y ?? 0;
+      let xc = 0;
+      let yc = 0;
+      if (turn === 0) {
+        xc = mx - xr;
+        yc = my - yr;
+      } else if (turn === 1) {
+        yc = -mx + xr;
+        xc = my - yr;
+      } else if (turn === 2) {
+        xc = -mx + xr;
+        yc = -my + yr;
+      } else {
+        yc = mx - xr;
+        xc = -my + yr;
+      }
+      if (xc < -MEDIUM_MMAP || yc < -MEDIUM_MMAP || yc > MEDIUM_MMAP || xc > MEDIUM_MMAP) continue;
+      const x = xc * 8 + xp;
+      const y = yc * 8 + yp;
+      drawSector(screen, fonts, map, x, y, i, j, turn, MEDIUM_MAP_LINE1, MEDIUM_MAP_LINE2);
+      if (j && scene.battle && scene.mobVisible(i)) screen.text(fonts.symbols, x + 1, y + 1, Uint8Array.of(78), fontColors(AUTOMAP_MOB));
+      const color = scene.partyColor(i);
+      if (color !== null) screen.text(fonts.symbols, x + 1, y + 1, Uint8Array.of(77), fontColors(color));
+    }
+  }
+}
+
+export function drawAutomap(image: ImageData, { map, sector, direction, view, backmap, fonts, clock, marked, notes, noteFont, editing, playerMarker = true }: AutomapScene): void {
   const screen = new Screen(image);
   const { xr, yr, depth } = view;
   if (backmap) screen.texturedBar(backmap, 0, 17, 640, 360, -xr * 8, -yr * 8);
@@ -251,9 +391,11 @@ export function drawAutomap(image: ImageData, { map, sector, direction, view, ba
       x += 320;
       y += 197;
       drawSector(screen, fonts, map, x, y, i, k, 0);
-      if (k === 1 && i === sector) symbol(screen, fonts, x, y, direction + 4, fontColors(WHITE));
+      if (k === 1 && i === sector && playerMarker) symbol(screen, fonts, x, y, direction + 4, fontColors(WHITE));
     }
   }
+  if (notes && noteFont) drawMapNotes(image, notes, noteFont, automapOrigin(map, sector, view), depth);
   if (fonts && clock !== undefined) screen.text(fonts.font6, 635 - textWidth(fonts.font6, clock), 372 - textHeight(fonts.font6, clock), unicodeToKamenicky(clock), fontColors(AUTOMAP_FONT_COLOR));
   if (fonts) screen.text(fonts.font6, 5, 372 - textHeight(fonts.font6, map.mapName), unicodeToKamenicky(map.mapName), fontColors(AUTOMAP_FONT_COLOR));
+  if (editing && noteFont) drawNoteEditor(image, noteFont, editing);
 }

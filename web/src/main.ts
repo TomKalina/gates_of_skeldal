@@ -526,6 +526,18 @@ function loadDungeonChromeAssets(archive: DDLArchive, deskPanel: ImageData | und
       ...(buttonPanel ? { buttonPanel } : {}),
       ...(buttonPanelDisabled ? { buttonPanelDisabled } : {}),
       ...(buttonMask ? { buttonMask } : {}),
+      ...(fontLitt5 ? { litt5: parseBitmapFont(fontLitt5) } : {}),
+    };
+  }
+  if (tiny) {
+    const pictures = new Map<string, IndexedImage | undefined>();
+    assets.globmap = {
+      tiny: parseBitmapFont(tiny),
+      picture: (name) => {
+        const key = name.toUpperCase();
+        if (!pictures.has(key)) pictures.set(key, loadIndexedImage(archive, key));
+        return pictures.get(key);
+      },
     };
   }
   return assets;
@@ -732,6 +744,7 @@ async function enterDungeon(
   book.load(save?.script?.book);
   const scriptWorld: ScriptWorld = { book, bookPage: 0, bookFiles: bookFiles(), fileName: mapName, systemTexts: await loadSystemTexts(), store: save?.script ? deserializeStore(save.script.store) : createMapStore(), globals };
   if (save) restoreGlobals(scriptWorld, save.script);
+  const globmapBuffer = await tryAutoLoadMap('GLOBMAP.DAT');
   const combBuffer = await tryAutoLoadMap('COMBITEM.DAT');
   const combinations = combBuffer ? parseCombItems(new TextDecoder('latin1').decode(combBuffer)) : undefined;
   const [kouzlaBuffer, postavyBuffer] = await Promise.all([tryAutoLoadMap('KOUZLA.DAT'), tryAutoLoadMap('POSTAVY.DAT')]);
@@ -747,7 +760,7 @@ async function enterDungeon(
     loadMap,
     levelTexts,
     inventoryAssets,
-    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: scriptWorld, settings: readSettings(), saveSettings: writeSettings, ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
+    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), settings: readSettings(), saveSettings: writeSettings, ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
   );
   onEnter?.(view);
   await view.result; // resolves when KONEC is clicked
