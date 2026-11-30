@@ -16,7 +16,8 @@ function book(text: string, odst = 1): Book {
 }
 
 function visible(line: string): string {
-  return line.replace(/\x1b[sl][\x40-\xff]*?[\x40-\x7f]/g, '').replace(/\x1be/g, '|');
+  const esc = String.fromCharCode(27);
+  return line.replace(new RegExp(`${esc}[sl][\\x40-\\xff]*?[\\x40-\\x7f]`, 'g'), '').replaceAll(`${esc}e`, '|');
 }
 
 describe('Book parser', () => {
