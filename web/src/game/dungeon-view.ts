@@ -639,8 +639,22 @@ export function runDungeonView(
 
   function partyBarMembers(): PartyBarMember[] {
     return party.map((member, i) => {
-      const maxHp = encounter?.maxHp[i] ?? member.stats.maxHp;
-      const hp = encounter?.hp[i] ?? maxHp;
+      if (!encounter) {
+        const vls = computeVlastnosti(member, world.items ?? [], i);
+        const maxHp = vls[4]!;
+        const lives = member.lives ?? maxHp;
+        const ratio = (value: number, max: number) => (max > 0 ? Math.max(0, value) / max : 0);
+        return {
+          name: member.name,
+          portraitIndex: member.portraitIndex,
+          group: member.groupnum ?? 1,
+          dead: lives <= 0,
+          faceFrame: faceFrameForLives(lives, maxHp),
+          fill: { lives: ratio(lives, maxHp), stamina: ratio(member.kondice ?? vls[5]!, vls[5]!), mana: ratio(member.mana ?? vls[6]!, vls[6]!) },
+        };
+      }
+      const maxHp = encounter.maxHp[i] ?? member.stats.maxHp;
+      const hp = encounter.hp[i] ?? maxHp;
       return {
         name: member.name,
         portraitIndex: member.portraitIndex,

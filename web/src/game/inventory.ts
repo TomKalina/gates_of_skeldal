@@ -60,6 +60,7 @@ function item(items: readonly ItemDef[], id: number): ItemDef | undefined {
 }
 
 export function baseVlastnosti(character: Character, partyIndex?: number): number[] {
+  if (character.stareVls) return Array.from({ length: VLS_COUNT }, (_, i) => character.stareVls![i] ?? 0);
   const v = new Array<number>(VLS_COUNT).fill(0);
   const s = character.stats;
   v[VLS.SILA] = s.strength;

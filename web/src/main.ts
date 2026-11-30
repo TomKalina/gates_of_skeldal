@@ -7,6 +7,7 @@ import { runDungeonView, type ArrowButton, type DungeonChromeAssets, type Dungeo
 import type { InventoryAssets } from './game/inventory-view';
 import type { Direction } from './game/dungeon';
 import { createCharacter, type Character } from './game/party';
+import { parsePostavyDat, withFullStrength } from './game/postavy';
 import { MENU_ITEMS } from './gui/menu-nav';
 import type { HotspotMask } from './gui/hotspot-mask';
 import { openDDLArchive, type DDLArchive } from './formats/ddl-archive';
@@ -14,7 +15,7 @@ import { A_OPEN_CLOSE, parseMapFile, SD_HAS_NICHE, type DungeonMap } from './for
 import { parseItemsFile, type ItemsFile } from './formats/items-file';
 import { decodeIcon, iconLibName } from './game/item-icons';
 import { orientWallTextures } from './game/wall-textures';
-import { parseEncFile } from './formats/enc-file';
+import { kamenickyToUnicode, parseEncFile } from './formats/enc-file';
 import { decodePcx, flipImageDataHorizontally, pcxToImageData } from './codecs/pcx';
 import { readSave } from './game/save';
 import { parseSnapshotParam, uploadSnapshot, type SnapshotRequest } from './platform/snapshot';
@@ -402,7 +403,7 @@ const ARROW_STRIP_FILES: readonly [ArrowButton, string][] = [
 
 function loadFaces(archive: DDLArchive): Map<number, ImageData> {
   const faces = new Map<number, ImageData>();
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 16; i++) {
     const face = decodeIfPresent(archive, `XICHT${i.toString(16).padStart(2, '0').toUpperCase()}.PCX`, 0);
     if (face) faces.set(i, face);
   }
@@ -596,7 +597,7 @@ async function enterDungeon(
     ctx,
     { map, sector: start?.sector ?? map.startSector, direction: start?.direction ?? (map.startDirection as Direction) },
     textures,
-    party,
+    party.map((member) => (member.lives === undefined ? withFullStrength(member, itemsFile?.items ?? []) : member)),
     chrome,
     loadMap,
     levelTexts,
@@ -620,9 +621,16 @@ async function loadSavedGame(ctx: CanvasRenderingContext2D, archive: DDLArchive,
   return enterDungeon(ctx, archive, save.party, chrome, { sector: save.sector, direction: save.direction as Direction });
 }
 
+async function loadPredefinedParty(): Promise<Character[]> {
+  const [itemsBuffer, postavyBuffer] = await Promise.all([tryAutoLoadMap('ITEMS.DAT'), tryAutoLoadMap('POSTAVY.DAT')]);
+  if (!itemsBuffer || !postavyBuffer) return [];
+  return parsePostavyDat(kamenickyToUnicode(new Uint8Array(postavyBuffer)), parseItemsFile(itemsBuffer).items).slice(0, 6);
+}
+
 async function runSnapshot(ctx: CanvasRenderingContext2D, archive: DDLArchive, chrome: DungeonChromeAssets, snap: SnapshotRequest): Promise<void> {
   const ranges = computeAttributeRanges(0, 0);
-  const party = [0, 1, 2].map((portrait) => createCharacter(`P${portrait + 1}`, portrait, ranges, () => 0.5));
+  const predefined = await loadPredefinedParty();
+  const party = predefined.length > 0 ? predefined : [0, 1, 2].map((portrait) => createCharacter(`P${portrait + 1}`, portrait, ranges, () => 0.5));
   const start = snap.sector !== null ? { sector: snap.sector, direction: snap.direction } : undefined;
   const mobControl = { frozen: true };
   await enterDungeon(ctx, archive, party, chrome, start, snap.mapName, () => {

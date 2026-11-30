@@ -42,6 +42,12 @@ export interface Character {
   arrows: number;
   invSize: number;
   inv: readonly number[];
+  stareVls?: readonly number[];
+  lives?: number;
+  mana?: number;
+  kondice?: number;
+  groupnum?: number;
+  dostal?: number;
 }
 
 // chargen.c displays the 8 portraits in this file-index order (poradi[]),

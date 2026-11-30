@@ -22,6 +22,7 @@ const ALLOWED_DEV_MAPS = new Set([
   'LESPRED.ENC',
   'ITEMS.DAT',
   'ENEMY.DAT',
+  'POSTAVY.DAT',
   'SKRETI.MAP',
   'SKRETI.ENC',
   'PLANE.MAP',
