@@ -1,4 +1,5 @@
 import type { Character } from './party';
+import type { SerializedStore } from './map-state';
 
 // A single implicit localStorage slot — there's no save-slot picker UI,
 // and no inventory/combat state exists yet to persist beyond position and
@@ -10,6 +11,8 @@ export interface DungeonSave {
   sector: number;
   direction: number;
   party: readonly Character[];
+  fileName?: string;
+  script?: { flags: number[]; store: SerializedStore };
 }
 
 export function readSave(): DungeonSave | null {
