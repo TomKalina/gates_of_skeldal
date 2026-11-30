@@ -3,7 +3,7 @@ import { pickDDLFile } from './platform/asset-source';
 import { runMainMenu, type MainMenuAssets } from './game/main-menu';
 import { runCharacterCreation, type CharacterCreationAssets, type ChargenFonts } from './game/character-creation';
 import { parseBitmapFont } from './gfx/bitmap-font';
-import { runDungeonView, type ArrowButton, type DungeonChromeAssets, type DungeonTextureSet, type DungeonViewHandle, type MagicData, type MapLoader, type ScriptWorld } from './game/dungeon-view';
+import { runDungeonView, type ArrowButton, type DungeonChromeAssets, type DungeonTextureSet, type DungeonViewHandle, type BookFiles, type MagicData, type MapLoader, type ScriptWorld } from './game/dungeon-view';
 import type { InventoryAssets } from './game/inventory-view';
 import type { Direction } from './game/dungeon';
 import { createCharacter, type Character } from './game/party';
@@ -18,7 +18,7 @@ import { A_OPEN_CLOSE, parseMapFile, SD_HAS_NICHE, type DungeonMap } from './for
 import { parseItemsFile, type ItemsFile } from './formats/items-file';
 import { decodeIcon, iconLibName } from './game/item-icons';
 import { orientWallTextures } from './game/wall-textures';
-import { kamenickyToUnicode, parseEncFile } from './formats/enc-file';
+import { decodeRunningSumCipher, kamenickyToUnicode, parseEncFile } from './formats/enc-file';
 import { decodePcx, flipImageDataHorizontally, pcxToImageData } from './codecs/pcx';
 import { readSave, restoreGlobals, type DungeonSave } from './game/save';
 import { parseCombItems } from './game/inventory';
@@ -29,6 +29,7 @@ import { computeAttributeRanges } from './game/attribute-wheel';
 import type { BackmapTexture } from './engine/automap';
 import type { IndexedImage } from './gui/primitives';
 import { patchStringTable } from './game/texty';
+import { Book } from './game/book';
 import { defaultSettings, type GameSettings } from './game/setup-screen';
 import { hiColorTexture, paletteShadow, rgb888, shadedTexture, type HiColorTexture, type MobSprites, type Rgb, type ShadedTexture, type SpriteFrame, type View3dTextures } from './engine/view3d';
 import { parseLegacyMobTable, parseMobPlacements, type Mob } from './game/mobs';
@@ -499,6 +500,20 @@ function loadDungeonChromeAssets(archive: DDLArchive, deskPanel: ImageData | und
   const checkbox = loadIndexedImage(archive, 'CHECKBOX.PCX');
   const slider = loadIndexedImage(archive, 'VOLBASOU.PCX');
   const setupOk = loadIndexedImage(archive, 'VOLBAZPE.PCX');
+  const knihaBackground = loadIndexedImage(archive, 'KNIHA.PCX');
+  const knihaFont = archive.extract('KNIHA.FON');
+  if (knihaBackground && knihaFont) {
+    const pictures = new Map<string, IndexedImage | undefined>();
+    assets.book = {
+      background: knihaBackground,
+      font: parseBitmapFont(knihaFont),
+      picture: (name) => {
+        const key = name.toUpperCase();
+        if (!pictures.has(key)) pictures.set(key, loadIndexedImage(archive, key));
+        return pictures.get(key);
+      },
+    };
+  }
   if (setupDesktop && checkbox && slider && setupOk && fontBold && tiny) {
     assets.setup = { desktop: setupDesktop, checkbox, slider, ok: setupOk, bold: parseBitmapFont(fontBold), tiny: parseBitmapFont(tiny) };
   }
@@ -634,6 +649,21 @@ function loadMagicData(archive: DDLArchive, data: Uint8Array, demons: readonly C
   return { spells: parseLegacySpellTable(data, names), code: data, demons, extract: (name) => archive.extract(name) ?? undefined };
 }
 
+function bookFiles(): BookFiles {
+  const cache = new Map<string, Promise<Uint8Array | null>>();
+  return {
+    get: (name) => {
+      const key = name.toUpperCase().replace(/\.[^.]*$/, '') + '.ENC';
+      let file = cache.get(key);
+      if (!file) {
+        file = tryAutoLoadMap(key).then((buffer) => (buffer ? decodeRunningSumCipher(new Uint8Array(buffer)) : null));
+        cache.set(key, file);
+      }
+      return file;
+    },
+  };
+}
+
 const SETTINGS_KEY = 'skeldal:settings';
 
 function readSettings(): GameSettings {
@@ -698,7 +728,9 @@ async function enterDungeon(
   const inventoryAssets = loadInventoryAssets(archive, itemsFile);
   const globals = createScriptGlobals();
   globals.flags.set((save?.script?.flags ?? []).slice(0, globals.flags.length));
-  const scriptWorld: ScriptWorld = { fileName: mapName, systemTexts: await loadSystemTexts(), store: save?.script ? deserializeStore(save.script.store) : createMapStore(), globals };
+  const book = new Book();
+  book.load(save?.script?.book);
+  const scriptWorld: ScriptWorld = { book, bookPage: 0, bookFiles: bookFiles(), fileName: mapName, systemTexts: await loadSystemTexts(), store: save?.script ? deserializeStore(save.script.store) : createMapStore(), globals };
   if (save) restoreGlobals(scriptWorld, save.script);
   const combBuffer = await tryAutoLoadMap('COMBITEM.DAT');
   const combinations = combBuffer ? parseCombItems(new TextDecoder('latin1').decode(combBuffer)) : undefined;
@@ -747,7 +779,7 @@ async function runSnapshot(ctx: CanvasRenderingContext2D, archive: DDLArchive, c
   const start = snap.sector !== null ? { sector: snap.sector, direction: snap.direction } : undefined;
   const mobControl = { frozen: true };
   await enterDungeon(ctx, archive, party, chrome, start, snap.mapName, (view) => {
-    if (snap.screen) view.snapshot?.(snap.screen);
+    const ready = snap.screen ? view.snapshot?.(snap.screen) : undefined;
     if (snap.automap) window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM' }));
     if (snap.runes) {
       window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F7' }));
@@ -757,7 +789,7 @@ async function runSnapshot(ctx: CanvasRenderingContext2D, archive: DDLArchive, c
       const top = rect.top + (rect.height - ctx.canvas.height * scale) / 2;
       ctx.canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: left + 90 * scale, clientY: top + 430 * scale }));
     }
-    void uploadSnapshot(ctx.canvas, snap.name).then(() => {
+    void Promise.resolve(ready).then(() => uploadSnapshot(ctx.canvas, snap.name)).then(() => {
       mobControl.frozen = false;
     });
   }, mobControl, undefined, true);

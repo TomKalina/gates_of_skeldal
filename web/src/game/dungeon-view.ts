@@ -8,7 +8,7 @@ import { readSave, restoreGlobals, writeSave } from './save';
 import { depositItems, spendBonusPoint, type Character } from './party';
 import { faceThumbnail, imageDataToCanvas } from './portraits';
 import { drawPartyBar, faceFrameForLives, partySlotRect, type PartyBarMember } from './party-bar';
-import { drawAlignedText, fontColors, rgb555, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
+import { BG_BLEND, drawAlignedText, fontColors, rgb555, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
 import { stepAllAnimations } from './animation';
 import { pumpTick } from '../platform/events';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
@@ -44,7 +44,9 @@ import { globEvents, postavyTeleportEffect } from './map-script';
 import { automappedOf } from '../engine/view3d';
 import { klicovaniAnm, mgifPlay, openMgif, type MgifPlayer } from '../video/mgif-play';
 import { pushFloorItemGroup } from '../formats/map-file';
-import type { IndexedImage } from '../gui/primitives';
+import { putIndexed, type IndexedImage } from '../gui/primitives';
+import { Book, drawBookPage, layoutBook } from './book';
+import { MAGLOB_AFTERBOOK, MAGLOB_BEFOREBOOK } from './map-script';
 import { animateCheckbox, changeSlider, clickCheckbox, defaultSettings, drawSetup, newSetup, setupObjectAt, sliderValue, TIMERSPEED, unwireSetup, type GameSettings, type SetupAssets, type SetupObject, type SetupScreen } from './setup-screen';
 import { bottDispText, bottTimerTick, drawBottText, type BottTimer } from './status-line';
 import { drawMessageBox, messageButtonAt, messageKey, openMessageWin, type MessageBox } from '../gui/message-box';
@@ -97,7 +99,14 @@ export interface MagicData {
   extras?: number;
 }
 
+export interface BookFiles {
+  get(name: string): Promise<Uint8Array | null>;
+}
+
 export interface ScriptWorld {
+  book?: Book;
+  bookPage?: number;
+  bookFiles?: BookFiles;
   fileName: string;
   systemTexts: ReadonlyMap<number, string>;
   store: MapStore;
@@ -130,7 +139,16 @@ export interface DungeonChromeAssets {
   bold?: BitmapFont;
   wintxtr?: IndexedImage;
   setup?: SetupAssets;
+  book?: BookAssets;
 }
+
+export interface BookAssets {
+  background: IndexedImage;
+  font: BitmapFont;
+  picture(name: string): IndexedImage | undefined;
+}
+
+const BOOK_TEXTS = 'KNIHA.TXT';
 
 export interface BattleChrome {
   bar: ImageData;
@@ -170,7 +188,7 @@ export interface DungeonViewHandle {
   // Resolves once KONEC is clicked and the view should be torn down.
   result: Promise<void>;
   dispose(): void;
-  snapshot?(screen: string): void;
+  snapshot?(screen: string): Promise<void>;
 }
 
 // engine1.h: VIEW_SIZE_X/Y, minus the real top status bar (TOPBAR.PCX, 16px)
@@ -342,6 +360,7 @@ export function runDungeonView(
   const settings = world.settings ?? defaultSettings();
   let setup: { screen: SetupScreen; drag: SetupObject | null; animTick: number } | null = null;
   let sleeping: { state: SleepState; text: string; wait: number; broken: boolean } | null = null;
+  let bookOpen = false;
   const bott: BottTimer = { text: '', counter: 0 };
   let messageBox: { box: MessageBox; done: (id: number) => void } | null = null;
   let inventoryOpen = false;
@@ -1159,6 +1178,7 @@ export function runDungeonView(
     if (teleportPick) drawAutomapScreen(teleportPick.view, teleportPick.marked);
     drawSleep();
     if (setup && chrome.setup) drawSetup(ctx, setup.screen, chrome.setup);
+    drawBook();
     if (messageBox && chrome.bold) drawMessageBox(ctx, messageBox.box, { font: chrome.bold, ...(chrome.wintxtr ? { texture: chrome.wintxtr } : {}) });
   }
 
@@ -1306,6 +1326,11 @@ export function runDungeonView(
         exitSetup();
         loadGame();
         return;
+      case 'F6':
+        e.preventDefault();
+        exitSetup();
+        goBook();
+        return;
     }
   }
 
@@ -1372,6 +1397,77 @@ export function runDungeonView(
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 17, 640, 360);
     if (sleeping.text && chrome.bold) drawAlignedText(ctx, chrome.bold, sleeping.text, 320, 130, 1, 1, fontColors(rgb555(31, 31, 0)));
+  }
+
+  function addTextToBook(name: string, odst: number): Promise<void> {
+    const sw = scriptWorld;
+    const assets = chrome.book;
+    if (!sw?.book || !sw.bookFiles || !assets) return Promise.resolve();
+    const book = sw.book;
+    return sw.bookFiles.get(name).then((data) => {
+      if (!data) return;
+      book.addText({ font: assets.font, pictureSize: (n) => assets.picture(n) ?? null }, data, odst);
+      if (bookOpen) draw();
+    });
+  }
+
+  function bookPageCount(): number {
+    const xa = scriptWorld?.book?.countPages() ?? 0;
+    return ((xa - 1) & ~1) + 1;
+  }
+
+  function goBook(): void {
+    if (!scriptWorld?.book || !chrome.book) return;
+    if (script && !globEvent(script, MAGLOB_BEFOREBOOK, state.sector, state.direction)) return;
+    automapView = null;
+    spellCast = false;
+    const xa = bookPageCount();
+    let page = scriptWorld.bookPage ?? 1;
+    if (page < 1) page = 1;
+    if (page > xa) page = xa;
+    scriptWorld.bookPage = page;
+    bookOpen = true;
+    draw();
+  }
+
+  function exitBook(): void {
+    if (!bookOpen) return;
+    bookOpen = false;
+    if (script) globEvent(script, MAGLOB_AFTERBOOK, state.sector, state.direction);
+    afterScriptEvent();
+    draw();
+  }
+
+  function pageChange(id: number): void {
+    if (!scriptWorld) return;
+    const oldp = scriptWorld.bookPage ?? 1;
+    const xa = bookPageCount();
+    let page = oldp + id;
+    if (page < 1) page = 1;
+    if (page > xa) page = xa;
+    scriptWorld.bookPage = page;
+    if (page !== oldp) world.sounds?.bank.play('KNIHA.WAV', 1);
+    draw();
+  }
+
+  function drawBook(): void {
+    const assets = chrome.book;
+    if (!bookOpen || !assets || !scriptWorld?.book) return;
+    putIndexed(ctx, assets.background, 0, 0);
+    const t = (i: number) => scriptWorld.systemTexts.get(i) ?? '%d';
+    const page = layoutBook(scriptWorld.book.allText, scriptWorld.bookPage ?? 1, assets.font, (n) => assets.picture(n)?.height ?? 0, [t(135), t(136)]);
+    if (page) drawBookPage(ctx, page, assets.font, fontColors(BG_BLEND), (n) => assets.picture(n));
+  }
+
+  function onBookMouseDown(e: MouseEvent, x: number): void {
+    if (e.button === 2) exitBook();
+    else if (e.button === 0) pageChange(x >= 320 ? 2 : -2);
+  }
+
+  function onBookKeydown(e: KeyboardEvent): void {
+    if (e.code === 'Escape') exitBook();
+    else if (e.code === 'ArrowRight') pageChange(2);
+    else if (e.code === 'ArrowLeft') pageChange(-2);
   }
 
   function konec(): void {
@@ -1701,6 +1797,7 @@ export function runDungeonView(
           events: scriptWorld.globals.events.map((e) => ({ ...e })),
           spells: saveSpells(magicState),
           showLives: magicState.showLives,
+          book: scriptWorld.book?.save() ?? null,
         },
       });
       statusText = 'Uloženo.';
@@ -1726,6 +1823,7 @@ export function runDungeonView(
       scriptWorld.globals.flags.fill(0);
       scriptWorld.globals.flags.set((save.script?.flags ?? []).slice(0, scriptWorld.globals.flags.length));
       restoreGlobals(scriptWorld, save.script);
+      scriptWorld.book?.load(save.script?.book);
       party = save.party;
       heldItem = null;
       applySavedSpells(save.script?.showLives);
@@ -1936,6 +2034,10 @@ export function runDungeonView(
       onMessageMouseDown(e, x, y);
       return;
     }
+    if (bookOpen) {
+      onBookMouseDown(e, x);
+      return;
+    }
     if (setup) {
       onSetupMouseDown(e, x, y);
       return;
@@ -1997,6 +2099,10 @@ export function runDungeonView(
     }
     if (rectContains(TOPBAR_BUTTONS.sleep, x, y)) {
       clkSleep();
+      return;
+    }
+    if (rectContains(TOPBAR_BUTTONS.book, x, y)) {
+      goBook();
       return;
     }
     if (rectContains(TOPBAR_BUTTONS.uloz, x, y)) {
@@ -2264,6 +2370,10 @@ export function runDungeonView(
       }
       return;
     }
+    if (bookOpen) {
+      onBookKeydown(e);
+      return;
+    }
     if (setup) {
       onSetupKeydown(e);
       return;
@@ -2323,6 +2433,10 @@ export function runDungeonView(
       case 'F4':
         e.preventDefault();
         clkSleep();
+        return;
+      case 'F6':
+        e.preventDefault();
+        goBook();
         return;
       case 'Tab':
       case 'KeyM':
@@ -2565,6 +2679,15 @@ export function runDungeonView(
       if (!viewTransition) startViewTransition('turn', Math.random() < 0.5 ? -1 : 1);
     },
     boat: () => undefined,
+    book: (name, pos) => {
+      void addTextToBook(name, pos);
+    },
+    bookScroll: (name, pos) => {
+      const book = scriptWorld?.book;
+      if (!book || !scriptWorld) return;
+      scriptWorld.bookPage = (book.countPages() & ~1) + 1;
+      void addTextToBook(name || BOOK_TEXTS, pos);
+    },
   };
 
   function setupScript(): void {
@@ -3291,7 +3414,7 @@ export function runDungeonView(
   draw();
   animationFrameId = requestAnimationFrame(tickLoop);
 
-  function snapshot(screen: string): void {
+  async function snapshot(screen: string): Promise<void> {
     const t = (i: number) => scriptWorld?.systemTexts.get(i) ?? '';
     switch (screen) {
       case 'text':
@@ -3303,6 +3426,13 @@ export function runDungeonView(
       case 'quit':
         konec();
         break;
+      case 'book':
+      case 'book2': {
+        for (const n of screen === 'book' ? [3] : [3, 4, 5]) await addTextToBook(BOOK_TEXTS, n);
+        if (scriptWorld) scriptWorld.bookPage = screen === 'book' ? 1 : 3;
+        goBook();
+        break;
+      }
       case 'sleep':
         clkSleep();
         sleepTick(0);

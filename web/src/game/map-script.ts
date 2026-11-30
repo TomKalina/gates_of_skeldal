@@ -156,6 +156,7 @@ export interface MapScriptHost {
   shop?(shop: number): void;
   story?(text: string): void;
   book?(name: string, pos: number): void;
+  bookScroll?(name: string, pos: number): void;
   playAnim?(name: string, cls: number): void;
   music?(trackdef: string): void;
   identify?(): boolean;
@@ -709,7 +710,7 @@ export function doItemsSpecs(s: MapScript): void {
       break;
     case ItemType.SVITXT:
       destroy = true;
-      s.host.book?.(p.popis, p.userValue);
+      s.host.bookScroll?.(p.popis, p.userValue);
       break;
   }
   if (destroy) {

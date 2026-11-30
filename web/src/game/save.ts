@@ -24,6 +24,7 @@ export interface DungeonSave {
     events?: GlobalEventDef[];
     spells?: SavedSpell[];
     showLives?: boolean;
+    book?: string[] | null;
   };
 }
 

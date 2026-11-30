@@ -57,7 +57,7 @@ export function unicodeToKamenicky(text: string): Uint8Array {
   return out.subarray(0, n);
 }
 
-function decodeRunningSumCipher(bytes: Uint8Array): Uint8Array {
+export function decodeRunningSumCipher(bytes: Uint8Array): Uint8Array {
   const out = new Uint8Array(bytes.length);
   let last = 0;
   for (let i = 0; i < bytes.length; i++) {
@@ -65,6 +65,17 @@ function decodeRunningSumCipher(bytes: Uint8Array): Uint8Array {
     out[i] = last;
   }
   return out;
+}
+
+let windowsToKamenickyTable: Uint8Array | undefined;
+
+export function windows2kamenikChr(c: number): number {
+  if (!windowsToKamenickyTable) {
+    windowsToKamenickyTable = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) windowsToKamenickyTable[i] = i;
+    for (const [kamenicky, windows] of KAMENICKY_TO_WINDOWS_1250) windowsToKamenickyTable[windows] = kamenicky;
+  }
+  return windowsToKamenickyTable[c & 255]!;
 }
 
 export function kamenickyToUnicode(bytes: Uint8Array): string {

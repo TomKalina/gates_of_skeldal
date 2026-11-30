@@ -69,6 +69,8 @@ const ALLOWED_DEV_MAPS = new Set([
   'VET_HORA.MAP',
   'VET_HORA.ENC',
   'LESDRIA2.ENC',
+  'KNIHA.ENC',
+  'GLOBMAP.DAT',
 ]);
 
 function serveLocalGameData(): Plugin {
