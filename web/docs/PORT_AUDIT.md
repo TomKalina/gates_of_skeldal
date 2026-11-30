@@ -18,34 +18,34 @@ Status legend:
 |---|---|---|
 | 3D view and chrome | `engine1.c`, `engine2.c`, `builder.c`, drawing in `interfac.c` | PARTIAL. The static 3D view is a software port of the original renderer and matches the native game pixel for pixel at all six compared positions; walk/turn transitions are ported. Missing: mobs, niches, pillars/teleports, boat, `check_autofade`, spell effects, ghost walls, true seeing. |
 | Inventory, items, chargen | `inv.c`, `chargen.c` | PARTIAL. Inventory screen and equip rules are faithful. No consumables, shops, quiver, COMBITEM, weight, current HP/mana/stamina. |
-| Game loop and world | `realgame.c`, `skeldal.c`, `clk_map.c`, `specproc.c`, `macros.c`, `ach_events.c` | PARTIAL. Movement, doors via A_OPEN_CLOSE and map transitions through LOADL work. Map macros are reduced to 3 hard-coded patterns, no timers/survival ticks, no sector types, no map-state persistence. |
+| Game loop and world | `realgame.c`, `skeldal.c`, `clk_map.c`, `specproc.c`, `macros.c`, `ach_events.c` | PARTIAL. The real game runs A_MAPMACR through the full macro VM (`game/map-script.ts`): every opcode, `do_action` with delayed actions, codelocks and teleport open/close, global flags and events, sector types (stairs, teleports, pits, plates, water, acid, lava, whirlpool, boat flag) and per-map state kept across map changes and in the save. Missing: split party groups, survival ticks, game clock/timer events, teleport/boat visuals, dialogs, shops, book, video and music hooks. |
 | Enemies | `enemy.c` | PARTIAL. Monsters are loaded, drawn 1:1 and walk, watch and approach the party in the real game; attacks, damage, death, noise and paths are missing (see Combat). |
 | Combat | `souboje.c` | PARTIAL. The turn-based battle runs in the real game: programming bar, initiative, melee, throwing and shooting, monster attacks and shooting, damage, death, experience and levels, flight. Magic, scrolls and split party groups are missing. |
 | Magic | `kouzla.c` | UNWIRED/MISSING. Spell table parser and getters exist, no casting UI, no spell interpreter, no effects. |
 | Dialogs and screens | `dialogy.c`, `kniha.c`, `automap.c`, `globmap.c`, `menu.c`, `setup.c`, `console.c` | Mostly MISSING. Main menu buttons and the full automap work. Dialog helpers and MGIF decoder exist but are unwired. |
-| Save, sound, misc | `gamesave.c`, `sndandmus.c`, `lang.c`, `advconfig.c` | PARTIAL. One localStorage slot with position + party (including lives, mana, stamina, experience). Combat and monster sounds play; music and other samples do not. |
+| Save, sound, misc | `gamesave.c`, `sndandmus.c`, `lang.c`, `advconfig.c` | PARTIAL. One localStorage slot with map file, position, party (including lives, mana, stamina, experience), global flags and per-map state. Combat, monster and map-macro sounds play; music and other samples do not. |
 | Not needed | `chargen2.c`, `dlglib.c`, `wizard.c` (not in the CMake build), `transav.c`, `encrypt.c`, `gen_stringtable.c`, `serial.c` (tools) | N/A |
 
 ### Cross-cutting findings
 
-1. **The real game wires only the map view and the inventory.** `main.ts:enterDungeon` passes `world = { items }` to `runDungeonView`: no `encounter`, no `macros`, no consumables. Mobs, combat, the macro VM and gold run only in the separate `krypta.html` demo.
+1. **The real game wires the map view, the inventory, monsters, combat and map scripting.** `main.ts:enterDungeon` passes items, enemy templates, sounds and a `script` world (map file, system texts, map store, global flags) to `runDungeonView`. Consumables and gold still run only in the `krypta.html` demo, which keeps its own synthetic macro path.
 2. **Written but unwired modules** (imported only by their tests): `audio/*`, `game/dialogs.ts`, `game/shops.ts`, `game/spells.ts`, `game/savegame.ts`, `game/inventory-logic.ts`, `game/stats.ts`, `video/mgif.ts`; `game/mobs.ts` and `game/mob-ai.ts` are reached only through the demo's encounter.
 3. **Duplicate logic to consolidate:** `inventory-logic.ts` and `stats.ts` overlap `inventory.ts`/`party.ts` (`muzeNosit` = `canWear`, `putItemToInv` ≈ `depositItems` + arrow merge, `prepocitatPostavu` ≈ `computeVlastnosti` + clamps). Weight (`calculateWeight`, `weightDefect`) exists only in the unwired copy.
 4. **`Character` has no current lives, mana, stamina, food or water.** This blocks the stat sheet, party bar, survival ticks, consumables, combat damage write-back and saving.
-5. **No global game flags and no `texty[]` system string table.** `macroHost.testFlag` always returns `false`; engine messages are hard-coded in a mix of English and Czech.
-6. **No map-state persistence.** Leaving a map re-parses the next one from scratch and returning resets doors, items and switches. Main-menu load always enters `LESPRED.MAP` whatever the save says.
+5. **Global game flags exist; `texty[]` is only partly used.** `ScriptGlobals.flags` is the 32-byte `_flag_map` (MA_ISFLG/MA_CHFLG, saved). Macro and lock messages read `texty[]` from POPISY.ENC; other engine messages are still hard-coded in a mix of English and Czech.
+6. **Map state persists in memory and in the save** (`game/map-state.ts`): doors, items, switches, sectors, mobs, automap, delayed actions, macro states and codelocks. Main-menu and in-game load enter the saved map file. The save is still one JSON slot, not the S_SAVE format.
 
 ## Prioritized gaps
 
 Ordered by impact on playing the game from start to finish and on the 1:1 look. Each line is a candidate phase.
 
-1. **Map scripting in the real game**: load A_MAPMACR into `macros.ts`, a full `MacroHost`, global flags, `do_action` semantics (`flag_map`/`actn_flags`, delayed actions, SEND/COPY_ACTION, codelocks, teleport open/close, tag-0 guard), `a_pass`, sector types (teleport, pit, stairs, plates, water, lava, boat).
+1. **Map scripting leftovers**: split party groups (per-member sectors for teleports, pits, MA_MOVEG, `group_all`), teleport animation (`postavy_teleport_effect` MGIF + spectxtr), boat drawing and background mode, game clock with MAGLOB timer events, `ME_PVODA` safe places (water breathing item), `MC_VYKEVENT` niches, positional/looping macro sounds.
 2. **Character runtime leftovers**: food/water, TM_REGEN survival tick, consumables (`inv_najist`/`inv_napit`/`inv_quaf`), `do_items_specs` (money, runes, scrolls), "+" bonus spending with `advance_vls` math, quiver (PL_SIP), weight.
 3. **Monster leftovers**: money and random scaled drops (need dynamic items), picking items, teleports, special procs, invisibility/stoned, looping walk samples, state in saves.
 4. **Combat leftovers**: magic (`AC_MAGIC`, rune bar, scrolls, weapon spell procs, monster casting), separate party groups (per-member move/flee, `draw_players`), weapon swing MGIF animations, end-game load screen, autoattack setting.
 5. **NPC dialogs**: `do_dialog` interpreter, dialog window and choices, join/drop character, dialog shops, dialog state in saves.
 6. **Rendering leftovers**: niches (`draw_vyklenek`), boat, `check_autofade`, ghost walls / true seeing, spell effects, blood, shake. The core renderer is done (see [Native comparison](#native-comparison)).
-7. **Save/load**: map-state persistence across map changes, full S_SAVE content, slot UI, autosave, correct map on load.
+7. **Save/load**: full S_SAVE content, slot UI, autosave.
 8. **Magic**: spell table loading, rune casting UI, spell script interpreter, active spells and timers, spell effects, animations and sounds, mob/item casting.
 9. **Shops**: wire `shops.ts`, shop screen, buy/sell/haggle, restock, save.
 10. **Audio**: per-map music playlist (`level_texts[0]`), stereo panning, door/item/UI samples. Combat and monster samples play through `audio/sound-bank.ts`.
@@ -214,26 +214,26 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`) and `party.ts:depo
 ### game/realgame.c (2038 lines)
 | Original function(s) | Port location | Status | Notes |
 |---|---|---|---|
-| `load_section`, `load_map`, `prepare_graphics` | `map-file.ts:parseMapFile`, `main.ts` | PARTIAL | Ignored: A_MAPMOBS, A_MOBS, A_MOBSND, A_MAPVYK, A_PASSW, background images. A_MAPMACR reduced to 3 patterns. No `flag_map`, no map coords. `MapSector` lacks `action`/`sector_tag`/`side_tag`. |
+| `load_section`, `load_map`, `prepare_graphics` | `map-file.ts:parseMapFile`, `main.ts` | PARTIAL | Ignored: A_MAPMOBS, A_MOBS, A_MOBSND, A_MAPVYK, A_PASSW, background images. A_MAPMACR is kept raw (`macroBlock`) and loaded by `macros.ts:loadMacros`; `flag_map`, map coords, sector `action`/`side_tag`/`sector_tag` and `map_effector` are parsed. `sanitize_map` not ported. |
 | `load_level_texts` | `main.ts:loadLevelTexts`, `enc-file.ts` | PARTIAL | `.ENC` only, no playlist. |
 | `fnv1a_hash`, `map_hash_*`, `translate_map_name`, `sanitize_map` | none | MISSING | |
-| `add/set/get_leaving_place` | none | MISSING | `start_pos==0` lands on sector 0. |
-| `leave_current_map` | `dungeon-view.ts:performTransition` | PARTIAL | Map state not saved. |
-| `actn_flags` | none | MISSING | |
-| `do_action` | `actions.ts`, `dungeon.ts`, `map-file.ts:toggleDoor` | PARTIAL | Door and prim/sec show/hide/run handled. Missing A_DISPLAY_TEXT, codelocks, teleport open/close, `flag_map`, MC_INCOMING/MC_SUCC_DONE, SD_COPY/SEND_ACTION. |
-| `delay_action`, `do_delay_actions`, `cancel_action` | none | MISSING | Tag 0/0 can mutate side 0. |
-| `check_codelock_log`, `recheck_button` | none | MISSING | |
-| `calc_animations` | `animation.ts` | PARTIAL | End-of-swing restore toggles SD_PLAY_IMPS only for A_OPEN_CLOSE, so doors opened via A_OPEN_DOOR/SENDA never become passable. |
+| `add/set/get_leaving_place` | `map-state.ts:MapStore.leaving`, `dungeon-view.ts:enterLevel` | DONE | Including the first-open-side direction pick. |
+| `leave_current_map` | `dungeon-view.ts:leaveMap`, `enterLevel` | PARTIAL | Saves the leaving place and the map state; no `regen_all_mobs`, mob spells or fly cleanup. |
+| `actn_flags` | `map-file.ts:actnFlags` | DONE | |
+| `do_action` | `map-script.ts:doAction` (visibility cases via `actions.ts:applyAction`) | DONE | All 19 action codes, `sound_side_flags`, MC_INCOMING/MC_SUCC_DONE, SD_COPY/SEND_ACTION, SD_APPLY_2ND. The krypta demo still uses `dungeon.ts:runConfiguredAction`. |
+| `delay_action`, `do_delay_actions`, `cancel_action` | `map-script.ts` | DONE | Linked list in C order, flags stored as `flags>>16`, tag-0 guard. |
+| `check_codelock_log`, `recheck_button` | `map-script.ts:checkCodelockLog`, `recheckButton` | DONE | |
+| `calc_animations` | `animation.ts` | PARTIAL | MC_ANIM/ANIM2/OPENDOOR/CLOSEDOOR macros fire with the pre-step `sound_side_flags`, after both channels are stepped (C fires the primary macro before stepping the secondary). |
 | fly family (`create_fly`, `calc_fly`, …) | none | MISSING | |
-| `calc_game`, `real_krok`, `refresh_scene` | `dungeon-view.ts:tickLoop` | PARTIAL | No delayed actions, map mobs, forced dialog, place checks, end-game, battle start, E_KROK. |
-| `check_players_place`, `akce_voda`, `move_lodka` | none | MISSING | Sector types have no effect. |
-| `a_touch` | `dungeon.ts:touchFrontWall` | PARTIAL | Real game: static TEXTL lookup only. |
-| `a_pass` | none | MISSING | |
-| `step_zoom` | `attemptStep`, `dungeon.ts` | PARTIAL | Passability faithful. Missing MC_EXIT, stamina check, stairs, mob dialog, boat, pits, teleports, plates, ONSTEP; PASS macros run after the move. |
+| `calc_game`, `real_krok`, `refresh_scene` | `dungeon-view.ts:tickLoop`, `scriptCalcGame`, `scriptStep` | PARTIAL | Animations with macros, delayed actions, mobs, `check_players_place(0)`, all-dead check and battle start, also after each step (E_KROK) and turn. No forced dialog or end-game screen. |
+| `check_players_place`, `akce_voda`, `move_lodka` | `map-script.ts` | PARTIAL | Acid, whirlpool, lava, sudden death, water, pits, boat flag, ME_PVODA. Whole party shares one sector; whirlpool plays one turn transition instead of 8 turns; no MC_SAFEPLACE; boat background not drawn. |
+| `a_touch` | `map-script.ts:aTouch` | DONE | Real game; the click rect is still the approximation from `clk_touch`. |
+| `a_pass` | `map-script.ts:aPass` | DONE | SD_SECRET clear, SD_ALARM noise via MAGLOB_ALARM, pass actions. |
+| `step_zoom` | `dungeon-view.ts:scriptStep` | PARTIAL | MC_EXIT/PASS*, `test_can_walk` (texty[220]), cancel_pass, ONSTEP, macro-moved party, stairs, mob blocking, LOADL abort, a_pass, move_lodka, pits, teleports, plates, `check_players_place(1)`. No mob dialog, halucination or MD_PRESUN `actions` check (uses `moverCanStep`). |
 | `shift_zoom`, `turn_zoom` | `turn`, `startArrowAnim` | PARTIAL | Instant, no transition. |
 | `chod_s_postavama`, player map | none | MISSING | |
 | Groups (`zmen_skupinu`, `sort_groups`, …) | none | MISSING | |
-| Teleports, pits, sleep | none | MISSING | |
+| Teleports, pits, sleep | `map-script.ts:checkPostavyTeleport`, `postavyTeleportGroup/Effect`, `postavyPropadnout` | PARTIAL | Teleports and pits work for the whole party with sounds; no teleport MGIF/spectxtr, no sleep. |
 | `game_keyboard` | `dungeon-view.ts:onKeydown` | PARTIAL | Arrows, I, 1-6 (attack instead of select). Missing WASD/Q/E, strafe, Space, Tab/M, Esc, Enter, F1-F7, G/Ins, flute. |
 | `start_dialog`, `sector0`, `do_halucinace`, `hide_ms_at` | none | MISSING | |
 
@@ -248,9 +248,9 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`) and `party.ts:depo
 | `wire_main_functs`, `unwire_main_functs` | `runDungeonView` | PARTIAL | |
 | `real_regeneration`, `check_jidlo_voda`, `check_map_specials` | none | MISSING | |
 | `back_music` | none | MISSING | |
-| `enter_game`, `game_big_circle` | `main.ts:enterDungeon`, `performTransition` | PARTIAL | No MC_STARTLEV pass, leaving place, autosave, shop reroll. |
+| `enter_game`, `game_big_circle` | `main.ts:enterDungeon`, `dungeon-view.ts:enterLevel` | PARTIAL | MC_STARTLEV pass, leaving place, GlobEventList reset. No autosave, shop reroll. |
 | `new_game`, `start`, `init_game` | `main.ts:boot` | PARTIAL | No intro movie. |
-| `load_saved_game`, `any_save` | `main.ts:loadSavedGame`, `save.ts` | PARTIAL | Always loads START_MAP. |
+| `load_saved_game`, `any_save` | `main.ts:loadSavedGame`, `save.ts` | PARTIAL | Enters the saved map file with the saved map store and flags; one slot. |
 | `cti_texty`, `register_basic_data`, `reg_grafiku_postav` | none | MISSING | No `texty[]`. |
 | `init_DDL_manager` | `ddl-archive.ts` | DONE | |
 
@@ -270,24 +270,30 @@ The running game uses `inventory.ts` (from `dungeon-view.ts`) and `party.ts:depo
 ### game/specproc.c (699 lines)
 | Original function(s) | Port location | Status | Notes |
 |---|---|---|---|
-| `call_map_event`, `call_item_event`, `call_mob_event` | none | MISSING | MA_CALLS not handled. |
-| `map_teleport`, `map_liana`, `map_identify`, `map_test`, `item_test` | none | MISSING | |
+| `call_map_event` | `map-script.ts:callMapEvent` | PARTIAL | MA_CALLS dispatches procs 1-4. |
+| `call_item_event`, `call_mob_event` | none | MISSING | |
+| `map_teleport`, `map_liana`, `map_test` | `map-script.ts` | PARTIAL | Party teleport and liana death work; teleporting a mob is a `teleportMob` hook for the magic phase (`spell_teleport`); C reads the party direction from past the end of `postavy`, the port uses the view direction. |
+| `map_identify`, `item_test` | `identify` hook | MISSING | Needs the message box. |
 | Mob behaviours (`mob_open_door`, `mob_dokola`, `mob_carodej`, `mob_strelec`, `mob_krikloun`, `mob_taktik`, `mob_stoji`, …) | none | MISSING | |
 
 ### game/macros.c (916 lines)
 | Original function(s) | Port location | Status | Notes |
 |---|---|---|---|
-| `read_macro_item`, `load_macros` | `macros.ts` | DONE / UNWIRED | Used only by the demo's synthetic table. |
-| `call_macro(_ex)`, `go_macro` | `macros.ts:runMacros` | PARTIAL / UNWIRED | No trigger groups, MA_SHRMA. |
-| `if_jump`, `ma_randjmp`, `ma_test_action`, `ma_if_flag` | `runMacros` | PARTIAL | Flags always false, `lastSendAction` always 0. |
-| `if_have_item` | `runMacros`, `holdsItem` | PARTIAL | Checks whole party, not triggered players. |
-| `if_lock` | `execMacro` MA_LOCK | PARTIAL | No cursor key + `keynum`, lockpicking, MC_TOUCHFAIL. |
-| `macro_disp_text` | MA_TEXTL | PARTIAL | No MA_TEXTG. |
-| `macro_send_act` | MA_SENDA | PARTIAL | Ignores delay and change bits. |
-| `macro_load_another_map` | `mapTransitionAt`, `attemptStep` | PARTIAL | LOADL on PASSFAIL only. |
+| `read_macro_item`, `load_macros` | `macros.ts` | DONE | Real game loads each map's A_MAPMACR. |
+| `call_macro(_ex)`, `go_macro` | `macros.ts:runMacros`, `map-script.ts:callMacroEx` | DONE | Trigger groups (`build_trig_group`), saved `rand_value`/`last_send_action`, MA_SHRMA. |
+| `if_jump`, `ma_randjmp`, `ma_test_action`, `ma_if_flag`, `ma_picki` | `runMacros` | DONE | |
+| `if_have_item` | `map-script.ts:haveItem` | DONE | Triggered players only (`q_item_one`). |
+| `if_lock` | `map-script.ts:ifLock` | DONE | Cursor key `keynum`, lockpicking with texty[154-159], MC_LOCKINFO/MC_TOUCHFAIL. |
+| `macro_disp_text` | MA_TEXTL/MA_TEXTG | PARTIAL | Shown in the existing status line (no DESK frame or timeout). |
+| `macro_send_act` | MA_SENDA | DONE | |
+| `macro_load_another_map` | `map-script.ts`, `dungeon-view.ts:enterLevel` | DONE | Any trigger; MAGLOB_LEAVEMAP; refused in battle. |
 | MA_ENDGM | `execMacro` | PARTIAL | Overlay text only. |
-| Remaining opcodes (fireball, sound, drop/create item, codelock, swap sectors, hit player, mob control, money, music, global events, DIALG, SSHOP, STORY, CHFLG, CUNIQ, GUNIQ, DESTI, …) | none | MISSING | |
-| `save_codelocks`, `load_codelocks`, `save_load_trigger` | none | MISSING | |
+| `macro_sound` | MA_SOUND | PARTIAL | `sound_side_flags` gate; plays the WAV once through the sound bank with distance volume; no loops, offsets, frequency or random stereo. |
+| `macro_fireball` | MA_FIREB, `dungeon-view.ts:scriptFireball` | DONE | Uses ITF_DESTROY=0x1 from globals.h (fly.ts's own throw path uses 0x10). |
+| `macro_drop_item`, `macro_create_item`, `ma_drop_money`, `create_unique_item`, `create_item_money`, `destroy_items` | `map-script.ts` | DONE | Dynamic items are appended to the item list (ITF_DUPLIC/ITF_FREE). |
+| `swap_sectors`, `propadnout`, `hit_player`, `ma_send_experience`, `ma_move_group`, `ma_control_mob`, `cancel_action`, `macro_register_global_event`, `GlobEvent`, `change_flag`/`test_flag` | `map-script.ts` | DONE | MA_MOVEG/teleports move the whole party (no split groups); timer events never fire (no game clock). |
+| MA_DIALG, MA_SSHOP, MA_STORY, MA_WBOOK, MA_PLAYA, MA_MUSIC | `MapScriptHost` optional hooks | MISSING | Out of scope for phase 1 (dialogs, shops, book, video, music). |
+| `save_codelocks`, `load_codelocks`, `save_load_trigger` | `map-state.ts` (codelocks), `callMacroEx` (trigger save/restore) | DONE | |
 
 ### game/ach_events.c (66 lines)
 Steam achievement hooks: MISSING, no gameplay impact.
@@ -419,9 +425,9 @@ Debug console and commands: MISSING, low priority.
 ### game/gamesave.c (2005 lines)
 | Original function(s) | Port location | Status | Notes |
 |---|---|---|---|
-| `save_game`, `load_game` | `save.ts`, `dungeon-view.ts:saveGame/loadGame`, `main.ts:loadSavedGame` | PARTIAL | One localStorage JSON slot. In-game load restores position only and refuses on another map; main-menu load always enters LESPRED.MAP. |
+| `save_game`, `load_game` | `save.ts`, `dungeon-view.ts:saveGame/loadGame`, `main.ts:loadSavedGame` | PARTIAL | One localStorage JSON slot with map file, position, party, global flags and the map store. In-game and main-menu load enter the saved map. |
 | `save_basic_info`, `load_basic_info` | `savegame.ts` | UNWIRED | Only the 76-byte S_SAVE header. |
-| `save_map_state`, `load_map_state_ex`, `load_org_map` and item/niche/fly/daction/destroyed-items savers | none | MISSING | |
+| `save_map_state`, `load_map_state_ex`, `load_org_map`, item/daction savers | `map-state.ts` | PARTIAL | Diff against the freshly parsed map, live mobs, flag_map, dactions, macro states, codelocks, items, automap; kept in memory and in the save. No niches, flies, enemy paths, disclosed bits or map notes; `reset_mobiles` not ported. |
 | Global events, shops, book savers | none | MISSING | |
 | Temp-storage archive (`pack_all_status`, …) | none | MISSING | |
 | Slot list, save/load UI, naming, story preview, story file | none | MISSING | |
@@ -434,7 +440,7 @@ Debug console and commands: MISSING, low priority.
 | MUS decode | `audio/mus.ts` | UNWIRED | |
 | Mixer output | `audio/playback.ts` | UNWIRED | No AudioContext anywhere. |
 | Playlist (`create_playlist`, …) | none | MISSING | |
-| `play_effekt`, positional ambient (`build_dungeon_sound_map`) | none | MISSING | MA.SOUND is a no-op. |
+| `play_effekt`, positional ambient (`build_dungeon_sound_map`) | `dungeon-view.ts` script host `sound` | PARTIAL | MA_SOUND plays once with distance volume; no channels, loops or ambient map. |
 | `play_sample_at_sector/channel`, channel management, sound table, flute | none | MISSING | |
 
 ### Other files
