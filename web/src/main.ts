@@ -3,7 +3,7 @@ import { pickDDLFile } from './platform/asset-source';
 import { runMainMenu, type MainMenuAssets } from './game/main-menu';
 import { runCharacterCreation, type CharacterCreationAssets, type ChargenFonts } from './game/character-creation';
 import { parseBitmapFont } from './gfx/bitmap-font';
-import { runDungeonView, type ArrowButton, type DungeonChromeAssets, type DungeonTextureSet, type MapLoader } from './game/dungeon-view';
+import { runDungeonView, type ArrowButton, type DungeonChromeAssets, type DungeonTextureSet, type MapLoader, type ScriptWorld } from './game/dungeon-view';
 import type { InventoryAssets } from './game/inventory-view';
 import type { Direction } from './game/dungeon';
 import { createCharacter, type Character } from './game/party';
@@ -18,7 +18,8 @@ import { decodeIcon, iconLibName } from './game/item-icons';
 import { orientWallTextures } from './game/wall-textures';
 import { kamenickyToUnicode, parseEncFile } from './formats/enc-file';
 import { decodePcx, flipImageDataHorizontally, pcxToImageData } from './codecs/pcx';
-import { readSave, type DungeonSave } from './game/save';
+import { readSave, restoreGlobals, type DungeonSave } from './game/save';
+import { parseCombItems } from './game/inventory';
 import { createScriptGlobals } from './game/map-script';
 import { createMapStore, deserializeStore } from './game/map-state';
 import { parseSnapshotParam, uploadSnapshot, type SnapshotRequest } from './platform/snapshot';
@@ -623,6 +624,10 @@ async function enterDungeon(
   const inventoryAssets = loadInventoryAssets(archive, itemsFile);
   const globals = createScriptGlobals();
   globals.flags.set((save?.script?.flags ?? []).slice(0, globals.flags.length));
+  const scriptWorld: ScriptWorld = { fileName: mapName, systemTexts: await loadSystemTexts(), store: save?.script ? deserializeStore(save.script.store) : createMapStore(), globals };
+  if (save) restoreGlobals(scriptWorld, save.script);
+  const combBuffer = await tryAutoLoadMap('COMBITEM.DAT');
+  const combinations = combBuffer ? parseCombItems(new TextDecoder('latin1').decode(combBuffer)) : undefined;
   const { result } = runDungeonView(
     ctx,
     { map, sector: start?.sector ?? map.startSector, direction: start?.direction ?? (map.startDirection as Direction) },
@@ -632,7 +637,7 @@ async function enterDungeon(
     loadMap,
     levelTexts,
     inventoryAssets,
-    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: { fileName: mapName, systemTexts: await loadSystemTexts(), store: save?.script ? deserializeStore(save.script.store) : createMapStore(), globals } },
+    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(combinations ? { combinations } : {}) },
   );
   onEnter?.();
   await result; // resolves when KONEC is clicked

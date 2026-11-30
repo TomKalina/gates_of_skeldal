@@ -1,4 +1,4 @@
-import { drawGlyphs, fontColors, FONT_TSHADOW_GRAY, rgb555, textHeight, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
+import { drawGlyphs, fontColors, FONT_TSHADOW_GRAY, rgb555, textHeight, textWidth, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
 import { unicodeToKamenicky } from '../formats/enc-file';
 import { SD_PLAY_IMPS, SD_SEC_VIS, SD_TRANSPARENT, type DungeonMap } from '../formats/map-file';
 import { automappedOf } from './view3d';
@@ -52,6 +52,40 @@ export interface AutomapScene {
   view: AutomapView;
   backmap?: BackmapTexture;
   fonts?: AutomapFonts;
+  clock?: string;
+}
+
+function cislovka(i: number): number {
+  if (i === 1) return 0;
+  if (i > 1 && i < 5) return 1;
+  return 2;
+}
+
+function formatC(template: string, values: readonly number[]): string {
+  let k = 0;
+  return template.replace(/%(0?)(\d*)d/g, (_m, zero: string, width: string) => {
+    const v = String(values[k++] ?? 0);
+    return zero && width ? v.padStart(Number(width), '0') : width ? v.padStart(Number(width), ' ') : v;
+  });
+}
+
+export function herniCas(gameTime: number, texty: ReadonlyMap<number, string>): string {
+  let cas = gameTime;
+  const mes = Math.trunc(cas / (360 * 24 * 30));
+  cas %= 360 * 24 * 30;
+  const den = Math.trunc(cas / (360 * 24));
+  cas %= 360 * 24;
+  const hod = Math.trunc(cas / 360);
+  cas %= 360;
+  const min = Math.trunc(cas / 6);
+  let s = '';
+  if (mes) s += formatC(texty.get(cislovka(mes) + 149) ?? '', [mes]) + ' ';
+  if (den) s += formatC(texty.get(cislovka(den) + 146) ?? '', [den]) + ' ';
+  return s + formatC(texty.get(152) ?? '', [hod, min]);
+}
+
+export function automapClock(gameTime: number, texty: ReadonlyMap<number, string>): string {
+  return `${texty.get(145) ?? ''} ${herniCas(gameTime, texty)}`;
 }
 
 function channel(v: number): number {
@@ -196,7 +230,7 @@ export function initialAutomapView(map: DungeonMap, sector: number): AutomapView
   return { depth: here?.layer ?? 0, xr: -dx, yr: -dy };
 }
 
-export function drawAutomap(image: ImageData, { map, sector, direction, view, backmap, fonts }: AutomapScene): void {
+export function drawAutomap(image: ImageData, { map, sector, direction, view, backmap, fonts, clock }: AutomapScene): void {
   const screen = new Screen(image);
   const { xr, yr, depth } = view;
   if (backmap) screen.texturedBar(backmap, 0, 17, 640, 360, -xr * 8, -yr * 8);
@@ -217,5 +251,6 @@ export function drawAutomap(image: ImageData, { map, sector, direction, view, ba
       if (k === 1 && i === sector) symbol(screen, fonts, x, y, direction + 4, fontColors(WHITE));
     }
   }
+  if (fonts && clock !== undefined) screen.text(fonts.font6, 635 - textWidth(fonts.font6, clock), 372 - textHeight(fonts.font6, clock), unicodeToKamenicky(clock), fontColors(AUTOMAP_FONT_COLOR));
   if (fonts) screen.text(fonts.font6, 5, 372 - textHeight(fonts.font6, map.mapName), unicodeToKamenicky(map.mapName), fontColors(AUTOMAP_FONT_COLOR));
 }

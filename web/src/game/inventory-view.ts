@@ -64,6 +64,7 @@ export const BAG_RECT = { x: INV_X, y: INV_Y, width: INV_XS * 6, height: INV_YS 
 export const RING_RECTS = [185, 220, 255, 290].map((y) => ({ x: 236, y, width: 20, height: 20 }));
 export const HUMAN_RECT = { x: 37, y: 34, width: 189, height: 303 };
 export const SWAP_DESK_RECT = { x: 45, y: 339, width: 168, height: 20 };
+export const QUIVER_RECT = { x: 0, y: 200, width: 30, height: 110 };
 
 function wornSprite(character: Character, items: readonly ItemDef[], assets: InventoryAssets, id: number): ImageData | undefined {
   const vzhled = items[id - 1]?.vzhled ?? 0;
