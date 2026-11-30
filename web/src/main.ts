@@ -3,11 +3,13 @@ import { pickDDLFile } from './platform/asset-source';
 import { runMainMenu, type MainMenuAssets } from './game/main-menu';
 import { runCharacterCreation, type CharacterCreationAssets, type ChargenFonts } from './game/character-creation';
 import { parseBitmapFont } from './gfx/bitmap-font';
-import { runDungeonView, type ArrowButton, type DungeonChromeAssets, type DungeonTextureSet, type MapLoader, type ScriptWorld } from './game/dungeon-view';
+import { runDungeonView, type ArrowButton, type DungeonChromeAssets, type DungeonTextureSet, type MagicData, type MapLoader, type ScriptWorld } from './game/dungeon-view';
 import type { InventoryAssets } from './game/inventory-view';
 import type { Direction } from './game/dungeon';
 import { createCharacter, type Character } from './game/party';
-import { parsePostavyDat, withFullStrength } from './game/postavy';
+import { parsePostavyDat, parsePostavyRunes, withFullStrength } from './game/postavy';
+import { countLegacySpells, parseLegacySpellTable, SPELL_RECORD_SIZE } from './game/spells';
+import type { RuneAssets } from './game/rune-bar';
 import { parseSoundTable, SoundBank } from './audio/sound-bank';
 import { MENU_ITEMS } from './gui/menu-nav';
 import type { HotspotMask } from './gui/hotspot-mask';
@@ -376,6 +378,8 @@ function loadRasterTextures(archive: DDLArchive, map: DungeonMap, itemAppearance
     mobs: loadMobSpriteSet(archive, map, enemyTemplates),
     fly: shaded(flightTextures),
     kill: Array.from({ length: 10 }, (_, i) => `KILL${String(i).padStart(2, '0')}.PCX`).map((name) => shaded([name]).get(1)).filter((t): t is ShadedTexture => t !== undefined),
+    telep: Array.from({ length: 14 }, (_, i) => `TELEP${String(i).padStart(2, '0')}.PCX`).map((name) => shaded([name]).get(1)).filter((t): t is ShadedTexture => t !== undefined),
+    arma: Array.from({ length: 13 }, (_, i) => `ARMA${String(i).padStart(2, '0')}.PCX`).map((name) => shaded([name]).get(1)).filter((t): t is ShadedTexture => t !== undefined),
   };
 }
 
@@ -469,6 +473,19 @@ function loadDungeonChromeAssets(archive: DDLArchive, deskPanel: ImageData | und
       blood: blood.filter((b): b is ImageData => b !== undefined),
       tiny: tiny ? parseBitmapFont(tiny) : parseBitmapFont(fontLitt5),
     };
+  }
+  const runeBars = ['R_OHEN.PCX', 'R_VODA.PCX', 'R_ZEME.PCX', 'R_VZDUCH.PCX', 'R_MYSL.PCX'].map((name) => decodeIfPresent(archive, name, 0));
+  const runeHole = decodeIfPresent(archive, 'RUNEHOLE.PCX', 0);
+  const runeMask = loadHotspotMaskIfPresent(archive, 'RUNEMASK.PCX');
+  const powerBar = decodeIfPresent(archive, 'POWERBAR.PCX', 0);
+  const powerLed = decodeIfPresent(archive, 'POWERLED.PCX', 0);
+  if (runeBars.every((b) => b) && runeHole && runeMask && powerBar && powerLed) {
+    const runes: RuneAssets = { bars: runeBars as ImageData[], hole: runeHole, mask: runeMask, powerBar, powerLed };
+    const spellDef = decodeIfPresent(archive, 'SPELLDEF.PCX', 0);
+    const postup = decodeIfPresent(archive, 'POSTUP.PCX', 0);
+    if (spellDef) runes.spellDef = spellDef;
+    if (postup) runes.postup = postup;
+    assets.runes = runes;
   }
   if (symbols && font6 && tiny) {
     assets.automap = {
@@ -581,6 +598,17 @@ async function loadLevelTexts(mapName: string): Promise<ReadonlyMap<number, stri
   return buffer ? parseEncFile(buffer) : new Map();
 }
 
+function loadMagicData(archive: DDLArchive, data: Uint8Array, demons: readonly Character[]): MagicData {
+  const count = countLegacySpells(new DataView(data.buffer, data.byteOffset, data.byteLength));
+  const names = Array.from({ length: count }, (_, i) => {
+    const b = i * SPELL_RECORD_SIZE + 26;
+    let end = b;
+    while (end < b + 27 && data[end]) end++;
+    return kamenickyToUnicode(data.subarray(b, end));
+  });
+  return { spells: parseLegacySpellTable(data, names), code: data, demons, extract: (name) => archive.extract(name) ?? undefined };
+}
+
 async function enterDungeon(
   ctx: CanvasRenderingContext2D,
   archive: DDLArchive,
@@ -591,6 +619,7 @@ async function enterDungeon(
   onEnter?: () => void,
   mobControl?: { frozen: boolean },
   save?: DungeonSave,
+  allRunes = false,
 ): Promise<boolean> {
   const mapBuffer = await tryAutoLoadMap(mapName);
   if (!mapBuffer) return false;
@@ -628,6 +657,10 @@ async function enterDungeon(
   if (save) restoreGlobals(scriptWorld, save.script);
   const combBuffer = await tryAutoLoadMap('COMBITEM.DAT');
   const combinations = combBuffer ? parseCombItems(new TextDecoder('latin1').decode(combBuffer)) : undefined;
+  const [kouzlaBuffer, postavyBuffer] = await Promise.all([tryAutoLoadMap('KOUZLA.DAT'), tryAutoLoadMap('POSTAVY.DAT')]);
+  const postavyText = postavyBuffer ? kamenickyToUnicode(new Uint8Array(postavyBuffer)) : '';
+  if (!save) globals.runes.set(allRunes ? [0x7f, 0x7f, 0x7f, 0x7f, 0x7f] : parsePostavyRunes(postavyText));
+  const magic = kouzlaBuffer ? loadMagicData(archive, new Uint8Array(kouzlaBuffer), postavyText ? parsePostavyDat(postavyText, itemsFile?.items ?? []) : []) : undefined;
   const { result } = runDungeonView(
     ctx,
     { map, sector: start?.sector ?? map.startSector, direction: start?.direction ?? (map.startDirection as Direction) },
@@ -637,7 +670,7 @@ async function enterDungeon(
     loadMap,
     levelTexts,
     inventoryAssets,
-    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(combinations ? { combinations } : {}) },
+    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
   );
   onEnter?.();
   await result; // resolves when KONEC is clicked
@@ -673,7 +706,7 @@ async function runSnapshot(ctx: CanvasRenderingContext2D, archive: DDLArchive, c
     void uploadSnapshot(ctx.canvas, snap.name).then(() => {
       mobControl.frozen = false;
     });
-  }, mobControl);
+  }, mobControl, undefined, true);
 }
 
 async function boot(): Promise<void> {

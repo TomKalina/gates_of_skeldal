@@ -7,6 +7,7 @@ const SD_SECRET = 0x20000000;
 const SD_TRUESEE = 0x40000000;
 const SD_INVIS = 0x80000000;
 const MC_SHOW_STAIRS_MASK = 0x600;
+const MC_DISCLOSED = 0x40;
 const S_SCHODY = 2;
 const S_LODKA = 3;
 const S_LAVA = 4;
@@ -53,6 +54,7 @@ export interface AutomapScene {
   backmap?: BackmapTexture;
   fonts?: AutomapFonts;
   clock?: string;
+  marked?: Uint8Array;
 }
 
 function cislovka(i: number): number {
@@ -230,7 +232,7 @@ export function initialAutomapView(map: DungeonMap, sector: number): AutomapView
   return { depth: here?.layer ?? 0, xr: -dx, yr: -dy };
 }
 
-export function drawAutomap(image: ImageData, { map, sector, direction, view, backmap, fonts, clock }: AutomapScene): void {
+export function drawAutomap(image: ImageData, { map, sector, direction, view, backmap, fonts, clock, marked }: AutomapScene): void {
   const screen = new Screen(image);
   const { xr, yr, depth } = view;
   if (backmap) screen.texturedBar(backmap, 0, 17, 640, 360, -xr * 8, -yr * 8);
@@ -241,7 +243,8 @@ export function drawAutomap(image: ImageData, { map, sector, direction, view, ba
   for (let k = 0; k < 2; k++) {
     for (let i = 1; i < map.sectors.length; i++) {
       const data = map.sectors[i]!;
-      if (!automapped[i] || (data.layer ?? 0) !== depth) continue;
+      const shown = automapped[i] || (k !== 0 && (data.mapFlags ?? 0) & MC_DISCLOSED);
+      if (!shown || (marked && !marked[i]) || (data.layer ?? 0) !== depth) continue;
       let x = (data.x ?? 0) * 8 + xr * 8 - xp;
       let y = (data.y ?? 0) * 8 + yr * 8 - yp;
       if (!(y >= -178 && y < 170 && x >= -312 && x < 310)) continue;

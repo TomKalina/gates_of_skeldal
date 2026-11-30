@@ -81,3 +81,31 @@ export function withFullStrength(character: Character, items: readonly ItemDef[]
   const vls = computeVlastnosti(character, items);
   return { ...character, lives: vls[VLS.MAXHIT]!, kondice: vls[VLS.KONDIC]!, mana: vls[VLS.MAXMANA]!, jidlo: maxHlad(vls), voda: maxZizen(vls) };
 }
+
+export function parsePostavyRunes(text: string): number[] {
+  const lines = text.split('\n').map((line) => line.replace(/\r$/, ''));
+  const runes = [0, 0, 0, 0, 0];
+  let pos = 0;
+  let count = 0;
+  while (pos < lines.length && count < 20) {
+    let any = false;
+    while (pos < lines.length && lines[pos] !== '') {
+      const key = intAt(lines[pos]);
+      if (key === null) break;
+      any = true;
+      pos++;
+      if (key >= 64 && key <= 68) {
+        for (let z = intAt(lines[pos]); z !== null && z !== -1; z = intAt(lines[pos])) {
+          runes[key - 64] = (runes[key - 64]! | (1 << (z - 1))) & 0xff;
+          pos++;
+        }
+      } else if (key === 133) {
+        while (intAt(lines[pos]) !== null && intAt(lines[pos]) !== -1) pos++;
+      } else if (key === 135) pos++;
+      pos++;
+    }
+    pos++;
+    if (any) count++;
+  }
+  return runes;
+}

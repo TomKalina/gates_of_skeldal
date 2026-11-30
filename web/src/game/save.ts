@@ -1,6 +1,7 @@
 import type { Character } from './party';
 import type { SerializedStore } from './map-state';
 import { MAX_SLEEP, type GlobalEventDef, type ScriptGlobals } from './map-script';
+import type { SavedSpell } from './magic';
 
 // A single implicit localStorage slot — there's no save-slot picker UI,
 // and no inventory/combat state exists yet to persist beyond position and
@@ -21,10 +22,12 @@ export interface DungeonSave {
     money?: number;
     runes?: number[];
     events?: GlobalEventDef[];
+    spells?: SavedSpell[];
+    showLives?: boolean;
   };
 }
 
-export function restoreGlobals(target: { globals: ScriptGlobals; savedEvents?: GlobalEventDef[] }, script: DungeonSave['script']): void {
+export function restoreGlobals(target: { globals: ScriptGlobals; savedEvents?: GlobalEventDef[]; savedSpells?: SavedSpell[] }, script: DungeonSave['script']): void {
   const g = target.globals;
   g.gameTime = script?.gameTime ?? 0;
   g.sleepTicks = script?.sleepTicks ?? MAX_SLEEP;
@@ -32,6 +35,7 @@ export function restoreGlobals(target: { globals: ScriptGlobals; savedEvents?: G
   g.runes.fill(0);
   g.runes.set((script?.runes ?? []).slice(0, g.runes.length));
   if (script?.events) target.savedEvents = script.events.map((e) => ({ ...e }));
+  target.savedSpells = (script?.spells ?? []).map((s) => ({ ...s, spell: { ...s.spell }, vls: [...s.vls] }));
 }
 
 export function readSave(): DungeonSave | null {

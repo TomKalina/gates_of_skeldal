@@ -30,6 +30,18 @@ import { automapClock, automapLayerExists, drawAutomap, initialAutomapView, type
 import type { HotspotMask } from '../gui/hotspot-mask';
 import type { SoundBank } from '../audio/sound-bank';
 import { transitionBlits, transitionPhase, type TransitionKind } from '../engine/view-transition';
+import type { SpellDef } from './spells';
+import { addMagicAction } from './battle';
+import { areaCast, askWho, cast, createMagicState, getRuneEnable, getRuneName, getSpellColor, getSpellInfo, kouzlaAnm, kouzlaKola, loadSpells, magicTimers, mobCast, removeAllMobSpells, saveSpells, thingCast as magicThingCast, unaffectDemon, type FlySpec, type Magic, type MagicHost, type SavedSpell } from './magic';
+import { drawPowerBar, drawRuneBar, drawSmallIcon, drawSpellDef, powerRowAt, runeMaskAt, RUNE_PANEL, type RuneAssets } from './rune-bar';
+import { getSpellTeleport, getSpellTrack } from './spells';
+import { checkNewLevel, demonDeath, playerCheckDeath, playerHit } from './fighters';
+import { addSpecTexture, checkNext, labyrinthFindPath, mobHit, refreshMobMap } from './mob-world';
+import { tracePath } from './fly';
+import { globEvents, postavyTeleportEffect } from './map-script';
+import { automappedOf } from '../engine/view3d';
+import { klicovaniAnm, mgifPlay, openMgif, type MgifPlayer } from '../video/mgif-play';
+import { pushFloorItemGroup } from '../formats/map-file';
 
 export interface DungeonTextureSet {
   main: ReadonlyMap<number, ImageData>;
@@ -66,6 +78,15 @@ export interface DungeonWorld {
   sounds?: { bank: SoundBank; table: readonly string[] };
   script?: ScriptWorld;
   combinations?: readonly CombRule[];
+  magic?: MagicData;
+}
+
+export interface MagicData {
+  spells: SpellDef[];
+  code: Uint8Array;
+  demons: readonly Character[];
+  extract: (name: string) => Uint8Array | undefined;
+  extras?: number;
 }
 
 export interface ScriptWorld {
@@ -74,6 +95,7 @@ export interface ScriptWorld {
   store: MapStore;
   globals: ScriptGlobals;
   savedEvents?: GlobalEventDef[];
+  savedSpells?: SavedSpell[];
 }
 
 // The real dungeon screen's chrome (TOPBAR.PCX, SIPKY.PCX) — all optional
@@ -95,6 +117,7 @@ export interface DungeonChromeAssets {
   deskPanel?: ImageData;
   automap?: AutomapChrome;
   battle?: BattleChrome;
+  runes?: RuneAssets;
 }
 
 export interface BattleChrome {
@@ -117,6 +140,18 @@ export interface AutomapChrome {
   buttonPanel?: ImageData;
   buttonPanelDisabled?: ImageData;
   buttonMask?: HotspotMask;
+}
+
+interface RuneUi {
+  mode: 'runes' | 'power' | 'who';
+  caster: number;
+  battle: boolean;
+  data1: number;
+  data2: number;
+  powers: number[];
+  powersInfo: (string | null)[];
+  deathPlay: boolean;
+  farPlay: boolean;
 }
 
 export interface DungeonViewHandle {
@@ -198,6 +233,7 @@ const TOPBAR_BUTTONS = {
   uloz: { x: 145, y: 0, width: 60, height: TOPBAR_HEIGHT },
   obnov: { x: 205, y: 0, width: 60, height: TOPBAR_HEIGHT },
   map: { x: 337, y: 0, width: 21, height: 15 },
+  spell: { x: 315, y: 0, width: 21, height: 15 },
 } as const;
 const AUTOMAP_PANEL = { x: 520, y: 378 };
 const AUTOMAP_DISABLED_ORIGIN = { x: 524, y: 392 };
@@ -849,6 +885,22 @@ export function runDungeonView(
   }
 
   let battle: Battle | null = null;
+  const magicState = createMagicState();
+  let magicFighters: Fighter[] = [];
+  let activeFighters: Fighter[] | null = null;
+  let spellAnim: { player: MgifPlayer; last: boolean } | null = null;
+  let pendingAnim: string | null = null;
+  let magicBusy = false;
+  let spellIconPhase = 0;
+  let spellIconMask = 0;
+  let chveniCount = 0;
+  let chveniPos = 0;
+  let selZivel = 0;
+  let spellCast = false;
+  let runeUi: RuneUi | null = null;
+  let runeName: string | null = null;
+  let runeInfo: string | null = null;
+  let teleportPick: { marked: Uint8Array; view: AutomapView; done: (sector: number) => void } | null = null;
   let battlePress: { d: number; until: number } | null = null;
   const dostalExpiry: number[] = [];
   const BATTLE_YELLOW = fontColors(rgb555(31, 31, 0));
@@ -910,7 +962,7 @@ export function runDungeonView(
     const fighters = mobWorld?.combat?.fighters ?? [];
     let maxy = 0;
     for (const f of fighters) maxy = Math.max(maxy, f.programovano * 10);
-    if (b.pgmHelp) maxy = Math.max(maxy, 10);
+    if (b.pgmHelp || runeName !== null) maxy = Math.max(maxy, 10 * (runeName !== null && runeInfo ? 2 : 1));
     if (maxy) {
       maxy += 5;
       transBar(ctx, 0, 377 - maxy, 640, maxy, 0);
@@ -925,7 +977,10 @@ export function runDungeonView(
       }
       x += okno.width;
     }
-    if (b.pgmHelp) drawAlignedText(ctx, assets.litt5, assets.labels[40 + b.pgmHelp] ?? '', 580, 376, 1, 2, BATTLE_YELLOW);
+    if (b.pgmHelp || runeName !== null) {
+      drawAlignedText(ctx, assets.litt5, runeName ?? assets.labels[40 + b.pgmHelp] ?? '', 580, 376, 1, 2, BATTLE_YELLOW);
+      if (runeName !== null && runeInfo) drawAlignedText(ctx, assets.litt5, runeInfo, 580, 362, 1, 2, BATTLE_YELLOW);
+    }
   }
 
   function battleMaskAt(x: number, y: number): number {
@@ -940,6 +995,16 @@ export function runDungeonView(
     mobWorld.combat = { fighters: party.map((m, i) => createFighter(m, i, items)), items, selectPlayer: 0, vybranaZbran: -1, log: [] };
     battle = createBattle(mobWorld);
     battle.onRoundEnd = battleRoundEnd;
+    battle.onMagic = () => {
+      if (battle) openRunes(battle.selectPlayer, true);
+    };
+    battle.castSpell = (p, data1, data2) => {
+      magicState.teleportTarget = data2;
+      withMagic((g) => cast(g, data1, p, p.index, false), p.index);
+    };
+    battle.thingCast = (spell, p, victim, noanim) => {
+      withMagic((g) => magicThingCast(g, spell, p.index, state.sector, victim, noanim));
+    };
     startBattle(battle);
     heldItem = null;
     statusText = '';
@@ -952,6 +1017,7 @@ export function runDungeonView(
     globEvent(script, MAGLOB_ONROUND, state.sector, state.direction);
     addSleepTicks(globals, Math.trunc(MAX_SLEEP / 12));
     tickTack(globals, 1);
+    withMagic((g) => kouzlaKola(g));
     timerEvents(script, state.sector, state.direction, globals.gameTime);
   }
 
@@ -1056,12 +1122,14 @@ export function runDungeonView(
 
     drawTopBar();
     drawBottomBar();
+    drawMagicOverlay();
     ctx.fillStyle = '#000';
     ctx.fillRect(0, TOPBAR_HEIGHT, canvas.width, 1);
     ctx.fillRect(0, BOTTOM_BAR.y - 1, canvas.width, 1);
     drawHeldItemCursor();
     drawEnding();
     if (automapView) drawAutomapScreen(automapView);
+    if (teleportPick) drawAutomapScreen(teleportPick.view, teleportPick.marked);
   }
 
   let automapView: AutomapView | null = null;
@@ -1078,12 +1146,12 @@ export function runDungeonView(
     draw();
   }
 
-  function drawAutomapScreen(view: AutomapView): void {
+  function drawAutomapScreen(view: AutomapView, marked?: Uint8Array): void {
     const assets = chrome.automap;
     if (!assets) return;
     const image = ctx.getImageData(0, 0, canvas.width, canvas.height);
     const clock = scriptWorld ? automapClock(scriptWorld.globals.gameTime, scriptWorld.systemTexts) : undefined;
-    drawAutomap(image, { map: state.map, sector: state.sector, direction: state.direction, view, fonts: assets.fonts, ...(assets.backmap ? { backmap: assets.backmap } : {}), ...(clock !== undefined ? { clock } : {}) });
+    drawAutomap(image, { map: state.map, sector: state.sector, direction: state.direction, view, fonts: assets.fonts, ...(assets.backmap ? { backmap: assets.backmap } : {}), ...(clock !== undefined ? { clock } : {}), ...(marked ? { marked } : {}) });
     ctx.putImageData(image, 0, 0);
     drawAutomapButtons(assets, AUTOMAP_DISABLED_BUTTONS);
   }
@@ -1188,6 +1256,7 @@ export function runDungeonView(
       return picnum ? raster.fly?.get(picnum) : raster.item.get(itemNumber);
     };
     renderScene(frame, { map: state.map, textures: raster, sector: state.sector, direction: state.direction, ...(mobs ? { mobs } : {}), flies: visibleFlies, flySprite, spectxtrs: mobWorld?.spectxtrs ?? [] });
+    if (spellAnim) klicovaniAnm(frame.pixels, VIEW_WIDTH, spellAnim.player.buffer, false);
     frameImage.data.set(frame.toRgba(VIEW_HEIGHT));
     currentView.getContext('2d')?.putImageData(frameImage, 0, 0);
     ctx.putImageData(frameImage, VIEWPORT.x, VIEWPORT.y);
@@ -1375,6 +1444,8 @@ export function runDungeonView(
           money: scriptWorld.globals.money,
           runes: [...scriptWorld.globals.runes],
           events: scriptWorld.globals.events.map((e) => ({ ...e })),
+          spells: saveSpells(magicState),
+          showLives: magicState.showLives,
         },
       });
       statusText = 'Uloženo.';
@@ -1402,6 +1473,7 @@ export function runDungeonView(
       restoreGlobals(scriptWorld, save.script);
       party = save.party;
       heldItem = null;
+      applySavedSpells(save.script?.showLives);
       levelLoading = true;
       void enterLevel({ name: save.fileName, startPos: save.sector, dir: save.direction }, false).finally(() => {
         levelLoading = false;
@@ -1466,8 +1538,19 @@ export function runDungeonView(
   }
 
   function thingCast(spell: number, member: number): void {
-    void spell;
-    void member;
+    const fighters = mobWorld?.combat?.fighters;
+    if (fighters) {
+      fighters.forEach((f, i) => {
+        const m = party[i];
+        if (m) {
+          f.character = m;
+          f.jidlo = m.jidlo ?? f.jidlo;
+          f.voda = m.voda ?? f.voda;
+        }
+        recalcFighter(f, world.items ?? []);
+      });
+    }
+    withMagic((g) => magicThingCast(g, spell, member, state.sector, null, true));
   }
 
   function useItem(used: ItemUse): void {
@@ -1594,8 +1677,16 @@ export function runDungeonView(
       onInventoryMouseDown(e, x, y);
       return;
     }
+    if (teleportPick) {
+      onTeleportPickMouseDown(e, x, y);
+      return;
+    }
     if (automapView) {
       onAutomapMouseDown(e, x, y);
+      return;
+    }
+    if (runeUi) {
+      onRuneMouseDown(e, x, y);
       return;
     }
     if (battle && battle.phase !== 'moving') {
@@ -1622,6 +1713,10 @@ export function runDungeonView(
     }
     if (rectContains(TOPBAR_BUTTONS.map, x, y)) {
       openAutomap();
+      return;
+    }
+    if (rectContains(TOPBAR_BUTTONS.spell, x, y) && !battle) {
+      if (!heldItem) spellCast = true;
       return;
     }
 
@@ -1673,6 +1768,12 @@ export function runDungeonView(
     // if-branch, switching the open inventory screen to the clicked member,
     // isn't wired).
     const slot = partySlotAt(x, y);
+    if (slot !== null && spellCast && e.button === 0) {
+      spellCast = false;
+      wireFlyCasting(slot);
+      draw();
+      return;
+    }
     if (slot !== null) {
       if (e.button === 0) {
         if (encounter && !heldItem) attackWith(slot);
@@ -1784,6 +1885,10 @@ export function runDungeonView(
     const x = (e.clientX - offX) / scale;
     const y = (e.clientY - offY) / scale;
 
+    if (runeUi && !teleportPick) {
+      onRuneMouseMove(x, y);
+      return;
+    }
     if (battle?.phase === 'programming') {
       const help = battleMaskAt(x, y);
       if (help !== battle.pgmHelp && (help || !rectContains(BATTLE_PANEL, x, y))) {
@@ -1816,6 +1921,7 @@ export function runDungeonView(
     if (!loaded) return;
     state = { map: loaded.map, sector: transition.startSector, direction: transition.startDirection as DungeonState['direction'] };
     mobWorld = createMobWorld();
+    if (mobWorld) attachMagicHooks(mobWorld);
     textures = loaded.textures;
     levelTexts = loaded.levelTexts;
     statusText = '';
@@ -1888,12 +1994,24 @@ export function runDungeonView(
       }
       return;
     }
+    if (teleportPick) {
+      onTeleportPickKeydown(e, teleportPick.view);
+      return;
+    }
     if (automapView) {
       onAutomapKeydown(e, automapView);
       return;
     }
+    if (runeUi) {
+      onRuneKeydown(e);
+      return;
+    }
     if (battle && onBattleKeydown(e, battle)) return;
     switch (e.code) {
+      case 'F7':
+        e.preventDefault();
+        if (!heldItem) spellCast = true;
+        return;
       case 'Tab':
       case 'KeyM':
         e.preventDefault();
@@ -1947,7 +2065,8 @@ export function runDungeonView(
       lastChromeTickAt = now;
       const compassMoved = stepCompass();
       const arrowsMoved = stepArrows();
-      if (compassMoved || arrowsMoved) draw();
+      const shaken = stepChveni();
+      if (compassMoved || arrowsMoved || shaken) draw();
     }
     if (now - lastTickAt < TICK_MS) return;
     lastTickAt = now;
@@ -1976,7 +2095,9 @@ export function runDungeonView(
       if (!partyAlive(encounter)) ending = 'defeat';
       if (events.length > 0 || encounter.memberCooldown.some((c) => c > 0)) changed = true;
     }
+    if (spellAnim || spellIconMask) changed = true;
     if (changed) draw();
+    magicFrame();
   }
 
 
@@ -1994,7 +2115,9 @@ export function runDungeonView(
       globals,
       withParty,
       context: survivalContext,
-      spellRound: () => undefined,
+      spellRound: () => {
+        withMagic((g) => kouzlaKola(g));
+      },
       timerEvents: () => (script ? timerEvents(script, state.sector, state.direction, globals.gameTime) : true),
       onRound: () => {
         if (script) globEvent(script, MAGLOB_ONROUND, state.sector, state.direction);
@@ -2028,10 +2151,15 @@ export function runDungeonView(
       syncFighters();
       return r;
     }
+    if (activeFighters) return fn(activeFighters);
     const fighters = party.map((m, i) => createFighter(m, i, items));
-    const r = fn(fighters);
-    party = fighters.map(fighterToCharacter);
-    return r;
+    activeFighters = fighters;
+    try {
+      return fn(fighters);
+    } finally {
+      activeFighters = null;
+      party = fighters.map(fighterToCharacter);
+    }
   }
 
   function scriptFireball(p: MacroFireball, sector: number, dir: number): void {
@@ -2127,6 +2255,7 @@ export function runDungeonView(
   }
 
   function leaveMap(): void {
+    withMagic((g) => removeAllMobSpells(g));
     if (!scriptWorld || !script || !pristine) return;
     scriptWorld.store.leaving.set(scriptWorld.fileName, state.sector);
     saveMapState(scriptWorld.store, scriptWorld.fileName, script, pristine, mobWorld);
@@ -2166,6 +2295,7 @@ export function runDungeonView(
     levelTexts = loaded.levelTexts;
     battle = null;
     mobWorld = createMobWorld();
+    if (mobWorld) attachMagicHooks(mobWorld);
     statusText = '';
     setupScript();
     draw();
@@ -2319,7 +2449,483 @@ export function runDungeonView(
     draw();
   }
 
+  const magicData = world.magic;
+  const magicHost: MagicHost | null = magicData
+    ? {
+        spells: magicData.spells,
+        code: magicData.code,
+        items: () => world.items ?? [],
+        map: () => state.map,
+        rnd: (n) => (mobWorld ? mobWorld.rnd(n) : n > 0 ? Math.floor(Math.random() * n) : 0),
+        party: () => magicFighters,
+        viewSector: () => state.sector,
+        viewDir: () => state.direction,
+        battle: () => battle !== null,
+        setBattle: () => {
+          if (mobWorld) mobWorld.battle = true;
+        },
+        mobs: () => mobWorld?.mobs ?? [],
+        mobMap: () => mobWorld?.mobMap ?? new Uint8Array(state.map.sectors.length),
+        automapped: () => automappedOf(state.map),
+        texty: (n) => scriptWorld?.systemTexts.get(n) ?? chrome.battle?.labels[n] ?? '',
+        text: (message) => {
+          statusText = message;
+        },
+        globEvent: (ev, sector, dir) => (script ? globEvent(script, ev, sector, dir) : true),
+        globEvents: (first, last, sector, dir, param) => (script ? globEvents(script, first, last, sector, dir, param) : true),
+        playerHit: (f, dmg, manashield) => {
+          const dead = playerHit(f, dmg, battle !== null, world.items ?? [], manashield);
+          if (dmg > 0) world.sounds?.bank.play(`JAUU${(mobWorld?.rnd(2) ?? 0) + 1}${f.character.female ? 'F' : 'M'}.WAV`, 1);
+          return dead;
+        },
+        playerCheckDeath: (f, afterRound) => {
+          playerCheckDeath(f, battle !== null, afterRound, world.items ?? []);
+        },
+        mobHit: (m, dmg, sel) => {
+          if (!mobWorld) return;
+          if (mobWorld.combat) {
+            if (sel !== undefined) mobWorld.combat.selectPlayer = sel;
+            mobWorld.combat.vybranaZbran = -1;
+          }
+          mobHit(mobWorld, m, dmg);
+        },
+        checkNewLevel: (f) => checkNewLevel(f, world.items ?? [], mobWorld?.rnd ?? ((n) => Math.floor(Math.random() * n))),
+        anim: (name) => startSpellAnim(name),
+        sound: (name) => world.sounds?.bank.play(name.toUpperCase(), 1),
+        spectxtr: (sector, kind, count) => {
+          if (mobWorld) addSpecTexture(mobWorld, sector, count, 1, 0, kind);
+        },
+        sampleAt: (name, sector) => world.sounds?.bank.play(name, scriptVolume(sector)),
+        pushItem: (sector, dir, items) => {
+          if (script) pushItem(script, sector, dir, items);
+          else pushFloorItemGroup(state.map, sector, dir, items);
+        },
+        throwFly: (spec: FlySpec) => {
+          if (!mobWorld) return;
+          mobWorld.flies ??= [];
+          mobWorld.flies.unshift({ sector: spec.sector, smer: spec.smer, xpos: spec.xpos, ypos: spec.ypos, zpos: spec.zpos, items: [spec.item], counter: 0, animPos: 0, flags: spec.flags, owner: spec.owner, speed: spec.speed, velocity: 0, hitBonus: 0, damage: 0, lives: spec.lives });
+        },
+        teleportParty: (sector, dir, mask, effect) => {
+          if (effect) startSpellAnim('TELEPORT.MGF');
+          if (!mask) {
+            world.sounds?.bank.play('TELEPIN.WAV', 1);
+            return;
+          }
+          if (script) postavyTeleportEffect(script, sector, dir, mask, effect);
+          else state = { ...state, sector, direction: (dir & 3) as DungeonState['direction'] };
+        },
+        loadLevel: (name, sector, dir) => {
+          if (script) script.pendingLevel = { name, startPos: sector, dir };
+          battle = null;
+          if (mobWorld) delete mobWorld.combat;
+        },
+        chveni: (n) => {
+          chveniCount = n;
+        },
+        spellIcon: (mask) => {
+          spellIconPhase = 0;
+          spellIconMask |= mask;
+        },
+        refreshMobMap: () => {
+          if (mobWorld) refreshMobMap(mobWorld);
+        },
+        mobCheckNextSector: (sector, dir, alone, passable) => (mobWorld ? checkNext(mobWorld, sector, dir, alone, passable) : 1),
+        tracePath: (sector, dir) => (mobWorld ? tracePath(mobWorld, sector, dir) : -255),
+        lastReachable: (sector) => {
+          let last = sector;
+          if (mobWorld)
+            labyrinthFindPath(mobWorld, sector, 65535, SD_PLAY_IMPS, (s) => {
+              last = s;
+              return true;
+            });
+          return last;
+        },
+        demon: (index) => magicData.demons[index],
+        ...(magicData.extras !== undefined ? { extras: magicData.extras } : {}),
+      }
+    : null;
+  const magic: Magic | null = magicHost ? { state: magicState, host: magicHost } : null;
+
+  function withMagic(fn: (g: Magic) => void, selectPlayer = -1): void {
+    const g = magic;
+    if (!g) return;
+    withParty((fighters) => {
+      const prev = magicFighters;
+      magicFighters = fighters;
+      let temp = false;
+      if (mobWorld && !mobWorld.combat) {
+        mobWorld.combat = { fighters, items: world.items ?? [], selectPlayer, vybranaZbran: -1, log: [] };
+        temp = true;
+      } else if (mobWorld?.combat && selectPlayer >= 0) mobWorld.combat.selectPlayer = selectPlayer;
+      try {
+        fn(g);
+      } finally {
+        if (temp && mobWorld) delete mobWorld.combat;
+        magicFighters = prev;
+        if (mobWorld) mobWorld.hlubinaLevel = magicState.hlubinaLevel;
+      }
+    });
+  }
+
+  function attachMagicHooks(mw: MobWorld): void {
+    if (!magicData) return;
+    mw.spellTrack = (spell) => getSpellTrack(magicData.spells, spell);
+    mw.mobCast = (m) => withMagic((g) => mobCast(g, m.casting, m, mw.mobs.indexOf(m)));
+    mw.areaCast = (spell, sector, owner) => withMagic((g) => areaCast(g, spell, sector, owner, true));
+    mw.busy = () => magicBusy;
+    mw.hlubinaLevel = magicState.hlubinaLevel;
+  }
+
+  function startSpellAnim(name: string): void {
+    if (spellAnim) {
+      if (name.toUpperCase() === 'TELEPORT.MGF') pendingAnim = name;
+      return;
+    }
+    const raw = magicData?.extract(name.toUpperCase());
+    const player = raw ? openMgif(raw) : null;
+    if (player) spellAnim = { player, last: false };
+  }
+
+  function magicFrame(): void {
+    let busy = false;
+    if (spellAnim) {
+      busy = true;
+      if (spellAnim.last) {
+        spellAnim = null;
+        if (pendingAnim) {
+          const next = pendingAnim;
+          pendingAnim = null;
+          startSpellAnim(next);
+        }
+      } else if (!mgifPlay(spellAnim.player)) spellAnim.last = true;
+    }
+    if (spellIconMask && ++spellIconPhase >= 10) {
+      spellIconMask = 0;
+      spellIconPhase = 0;
+    }
+    if (magic && (magicState.timers.length || magicState.table.some((t) => t?.wait))) {
+      withMagic((g) => {
+        if (kouzlaAnm(g)) busy = true;
+        magicTimers(g, TICK_MS / 25);
+      });
+      afterScriptEvent();
+    }
+    magicBusy = busy;
+  }
+
+  function stepChveni(): boolean {
+    if (!chveniCount) {
+      if (chveniPos) {
+        chveniPos = 0;
+        canvas.style.transform = '';
+      }
+      return false;
+    }
+    chveniCount--;
+    if (!chveniCount) chveniPos = 0;
+    canvas.style.transform = chveniPos ? 'translateX(-1.25%)' : '';
+    chveniPos = chveniPos ? 0 : 1;
+    return true;
+  }
+
+  function onDemonDeath(f: Fighter): void {
+    if (!magic) return;
+    const prev = magicFighters;
+    magicFighters = mobWorld?.combat?.fighters ?? activeFighters ?? prev;
+    unaffectDemon(magic, f.index);
+    magicFighters = prev;
+  }
+
+  function applySavedSpells(showLives: boolean | undefined): void {
+    const saved = scriptWorld?.savedSpells;
+    if (!saved) return;
+    delete scriptWorld.savedSpells;
+    loadSpells(magicState, saved);
+    if (showLives !== undefined) magicState.showLives = showLives;
+    if (mobWorld) mobWorld.hlubinaLevel = magicState.hlubinaLevel;
+  }
+
+  function casterStats(i: number): Fighter | null {
+    const combat = mobWorld?.combat?.fighters[i];
+    if (combat) return combat;
+    const member = party[i];
+    return member ? createFighter(member, i, world.items ?? []) : null;
+  }
+
+  function openRunes(caster: number, battleMode: boolean): void {
+    if (!magicData || !chrome.runes) return;
+    runeUi = { mode: 'runes', caster, battle: battleMode, data1: 0, data2: 0, powers: [0, 1, 2], powersInfo: [null, null, null], deathPlay: false, farPlay: false };
+    runeName = null;
+    runeInfo = null;
+    draw();
+  }
+
+  function wireFlyCasting(i: number): void {
+    const member = party[i];
+    if (!member || !(member.lives ?? 1)) return;
+    openRunes(i, false);
+  }
+
+  function closeRunes(): void {
+    runeUi = null;
+    runeName = null;
+    runeInfo = null;
+  }
+
+  function finishRune(ui: RuneUi): void {
+    closeRunes();
+    if (ui.battle) {
+      if (battle) addMagicAction(battle, ui.data1, ui.data2);
+      syncFighters();
+    } else {
+      magicState.teleportTarget = ui.data2;
+      withMagic((g) => {
+        const p = g.host.party()[ui.caster];
+        if (p) cast(g, ui.data1, p, ui.caster, false);
+      }, ui.caster);
+      afterScriptEvent();
+    }
+    draw();
+  }
+
+  function runeEnabled(caster: number, strnum: number): boolean {
+    const p = casterStats(caster);
+    return Boolean(magicData && p && getRuneEnable(magicData.spells, p, strnum));
+  }
+
+  function onRuneMouseMove(x: number, y: number): void {
+    const ui = runeUi;
+    const assets = chrome.runes;
+    if (!ui || !assets || !magicData) return;
+    if (ui.mode === 'runes') {
+      if (x < RUNE_PANEL.x || y < RUNE_PANEL.y) return;
+      const c = runeMaskAt(assets.mask, x - RUNE_PANEL.x, y - RUNE_PANEL.y);
+      const cc = c - 6;
+      const runes = scriptWorld?.globals.runes[selZivel] ?? 0;
+      if (c && cc >= 0 && runes & (1 << cc)) runeName = getRuneName(magicData.spells, (selZivel * 7 + cc) * 3);
+      if (cc < 0) runeName = null;
+      runeInfo = null;
+      draw();
+      return;
+    }
+    if (x < 500 || x > 637 || y < 376) return;
+    const row = powerRowAt(x, y);
+    runeInfo = row !== null ? ui.powersInfo[row] ?? null : null;
+    draw();
+  }
+
+  function onRuneMouseDown(e: MouseEvent, x: number, y: number): void {
+    const ui = runeUi;
+    const assets = chrome.runes;
+    if (!ui || !assets || !magicData) return;
+    if (ui.mode === 'runes') {
+      if (e.button === 2) {
+        closeRunes();
+        draw();
+        return;
+      }
+      if (e.button !== 0 || x < RUNE_PANEL.x || y < RUNE_PANEL.y) return;
+      const c = runeMaskAt(assets.mask, x - RUNE_PANEL.x, y - RUNE_PANEL.y);
+      const cc = c - 6;
+      if (c) {
+        const runes = scriptWorld?.globals.runes[selZivel] ?? 0;
+        if (c < 6) selZivel = c - 1;
+        else if (runes & (1 << cc)) {
+          ui.data1 = (selZivel * 7 + cc) * 3;
+          ui.mode = 'power';
+          const p = casterStats(ui.caster);
+          for (let i = 0; i < 3; i++) {
+            ui.powers[i] = p ? getSpellColor(magicData.spells, p, ui.data1 + i) : 1;
+            ui.powersInfo[i] = getSpellInfo(magicData.spells, ui.data1 + i, magicHost!.texty);
+          }
+          draw();
+          return;
+        }
+      }
+      if (cc < 0) runeName = null;
+      runeInfo = null;
+      draw();
+      return;
+    }
+    if (e.button === 0) {
+      const row = powerRowAt(x, y);
+      if (row !== null) {
+        selectPower(ui, row);
+        return;
+      }
+    }
+    if ((y <= 377 && (e.button === 0 || e.button === 2)) || (y > 377 && e.button === 2)) {
+      closeRunes();
+      draw();
+      return;
+    }
+    if (ui.mode === 'who' && e.button === 0 && x >= 54 && x <= 497 && y >= 378 && chrome.okno) {
+      const i = Math.trunc((x - 54) / chrome.okno.width);
+      if (i < party.length) chooseWho(ui, i);
+    }
+  }
+
+  function selectPower(ui: RuneUi, id: number): void {
+    if (!magicData || ui.powers[id] === 1) return;
+    ui.data1 -= ui.data1 % 3;
+    ui.data1 += id;
+    const who = askWho(magicData.spells, ui.data1);
+    if (who > 1) {
+      ui.deathPlay = who === 3;
+      ui.farPlay = who === 4;
+      ui.mode = 'who';
+      draw();
+      return;
+    }
+    withTeleportTarget(ui, () => {
+      if (who === 1) ui.data1 += (ui.caster + 1) << 9;
+      finishRune(ui);
+    });
+  }
+
+  function canSelectPlayer(m: Character, deathPlay: boolean): boolean {
+    const lives = m.lives ?? 1;
+    if (deathPlay) return lives === 0;
+    return !(lives === 0 && (m.kondice ?? 1) === 0);
+  }
+
+  function chooseWho(ui: RuneUi, i: number): void {
+    const m = party[i];
+    if (!m || !canSelectPlayer(m, ui.deathPlay)) return;
+    withTeleportTarget(ui, () => {
+      ui.data1 += (i + 1) << 9;
+      finishRune(ui);
+    });
+  }
+
+  function withTeleportTarget(ui: RuneUi, next: () => void): void {
+    if (!magicData || !getSpellTeleport(magicData.spells, ui.data1 & 511) || !chrome.automap) {
+      next();
+      return;
+    }
+    const marked = new Uint8Array(state.map.sectors.length);
+    const queue = [state.sector];
+    marked[state.sector] = 1;
+    for (let cur = 0; cur < queue.length; cur++) {
+      const ss = queue[cur]!;
+      for (let k = 0; k < 4; k++) {
+        if ((state.map.sides[ss * 4 + k]?.flags ?? 0) & SD_PLAY_IMPS) continue;
+        const d = state.map.sectors[ss]?.stepNext[k] ?? 0;
+        if (marked[d]) continue;
+        marked[d] = 1;
+        queue.push(d);
+      }
+    }
+    marked[0] = 0;
+    teleportPick = {
+      marked,
+      view: initialAutomapView(state.map, state.sector),
+      done: (sector) => {
+        teleportPick = null;
+        if (!sector) {
+          closeRunes();
+          draw();
+          return;
+        }
+        ui.data2 = sector;
+        next();
+      },
+    };
+    draw();
+  }
+
+  function onTeleportPickMouseDown(e: MouseEvent, x: number, y: number): void {
+    const pick = teleportPick;
+    if (!pick) return;
+    if (e.button === 2 || (e.button === 0 && y > 377)) {
+      pick.done(0);
+      return;
+    }
+    if (e.button !== 0 || y < 17) return;
+    const here = state.map.sectors[state.sector];
+    const xp = (here?.x ?? 0) * 8;
+    const yp = (here?.y ?? 0) * 8;
+    const disclosed = 0x40;
+    for (let id = 1; id < state.map.sectors.length; id++) {
+      const sec = state.map.sectors[id]!;
+      if (!(automappedOf(state.map)[id] || (sec.mapFlags ?? 0) & disclosed) || !pick.marked[id] || (sec.layer ?? 0) !== pick.view.depth) continue;
+      const x1 = (sec.x ?? 0) * 8 + pick.view.xr * 8 - xp + 320;
+      const y1 = (sec.y ?? 0) * 8 + pick.view.yr * 8 - yp + 197;
+      if (x >= x1 && x <= x1 + 8 && y >= y1 && y <= y1 + 8) {
+        pick.done(id);
+        return;
+      }
+    }
+  }
+
+  function onTeleportPickKeydown(e: KeyboardEvent, view: AutomapView): void {
+    if (e.code === 'Escape' || e.code === 'Tab' || e.code === 'KeyM') {
+      e.preventDefault();
+      teleportPick?.done(0);
+      return;
+    }
+    const before = automapView;
+    automapView = view;
+    onAutomapKeydown(e, view);
+    automapView = before;
+  }
+
+  function onRuneKeydown(e: KeyboardEvent): void {
+    if (!runeUi || runeUi.mode !== 'runes') return;
+    switch (e.code) {
+      case 'Escape':
+        closeRunes();
+        break;
+      case 'ArrowRight':
+      case 'KeyD':
+        selZivel = (selZivel + 1) % 5;
+        break;
+      case 'ArrowLeft':
+      case 'KeyA':
+        selZivel = (selZivel + 4) % 5;
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+    draw();
+  }
+
+  function drawMagicOverlay(): void {
+    const assets = chrome.runes;
+    if (!assets) return;
+    const okno = chrome.okno;
+    if (okno) {
+      const moving = battle?.phase === 'moving';
+      let slot = 0;
+      party.forEach((m, i) => {
+        if (moving && battle && i !== battle.movingPlayer) return;
+        const x = 54 + okno.width * slot++;
+        const lives = m.lives ?? 1;
+        if (lives > 0 && assets.postup) {
+          if (m.bonusPoints) drawSmallIcon(ctx, assets.postup, 0, x);
+          if (m.spell) drawSmallIcon(ctx, assets.postup, 1, x);
+          if (m.voda === 0) drawSmallIcon(ctx, assets.postup, 2, x);
+          if (m.jidlo === 0) drawSmallIcon(ctx, assets.postup, 3, x);
+        }
+        if (spellIconMask & (1 << i) && assets.spellDef) drawSpellDef(ctx, assets.spellDef, x, spellIconPhase);
+      });
+    }
+    const ui = runeUi;
+    if (!ui) return;
+    if (!battle && runeName !== null && chrome.battle) {
+      const maxy = 10 * (runeInfo ? 2 : 1) + 5;
+      transBar(ctx, 0, 377 - maxy, 640, maxy, 0);
+      drawAlignedText(ctx, chrome.battle.litt5, runeName, 580, 376, 1, 2, BATTLE_YELLOW);
+      if (runeInfo) drawAlignedText(ctx, chrome.battle.litt5, runeInfo, 580, 362, 1, 2, BATTLE_YELLOW);
+    }
+    if (ui.mode === 'runes') drawRuneBar(ctx, assets, selZivel, scriptWorld?.globals.runes[selZivel] ?? 0, (strnum) => runeEnabled(ui.caster, strnum));
+    else drawPowerBar(ctx, assets, ui.powers, null);
+  }
+
   function dispose(): void {
+    if (demonDeath.handler === onDemonDeath) delete demonDeath.handler;
+    canvas.style.transform = '';
     canvas.removeEventListener('mousedown', onMouseDown);
     canvas.removeEventListener('mousemove', onMouseMove);
     canvas.removeEventListener('contextmenu', onContextMenu);
@@ -2327,6 +2933,9 @@ export function runDungeonView(
     cancelAnimationFrame(animationFrameId);
   }
 
+  demonDeath.handler = onDemonDeath;
+  if (mobWorld) attachMagicHooks(mobWorld);
+  applySavedSpells(undefined);
   setupScript();
   canvas.addEventListener('mousedown', onMouseDown);
   canvas.addEventListener('mousemove', onMouseMove);

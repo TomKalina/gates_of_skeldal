@@ -57,6 +57,8 @@ export interface View3dTextures {
   mobs?: ReadonlyMap<string, MobSprites>;
   fly?: ReadonlyMap<number, ShadedTexture>;
   kill?: readonly ShadedTexture[];
+  telep?: readonly ShadedTexture[];
+  arma?: readonly ShadedTexture[];
 }
 
 export interface Rgb {
@@ -860,7 +862,7 @@ export interface SceneOptions {
   mobs?: SceneMobs;
   flies?: readonly Fly[];
   flySprite?: (fly: Fly, smr: number) => ShadedTexture | undefined;
-  spectxtrs?: readonly { sector: number; pos: number; xpos: number }[];
+  spectxtrs?: readonly { sector: number; pos: number; xpos: number; kind?: 'kill' | 'telep' | 'arma' }[];
 }
 
 export function renderScene(frame: Frame, { map, textures, sector, direction, animCounter = 0, mobs, flies, flySprite, spectxtrs }: SceneOptions): Minimap {
@@ -992,7 +994,7 @@ export function renderScene(frame: Frame, { map, textures, sector, direction, an
   }
 
   function drawSpecTextures(celx: number, cely: number, s: number, dark: boolean): void {
-    for (const sp of spectxtrs ?? []) if (sp.sector === s) drawSpecTexture(frame, textures.kill?.[sp.pos], celx, cely, sp.xpos, dark);
+    for (const sp of spectxtrs ?? []) if (sp.sector === s) drawSpecTexture(frame, textures[sp.kind ?? 'kill']?.[sp.pos], celx, cely, sp.xpos, dark);
   }
 
   function drawFlyItems(celx: number, cely: number, s: number, dark: boolean): void {

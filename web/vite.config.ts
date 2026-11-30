@@ -23,6 +23,7 @@ const ALLOWED_DEV_MAPS = new Set([
   'ITEMS.DAT',
   'ENEMY.DAT',
   'POSTAVY.DAT',
+  'KOUZLA.DAT',
   'SOUND.DAT',
   'COMBITEM.DAT',
   'SKRETI.MAP',
