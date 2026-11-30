@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseItemsFile } from './items-file';
+import { parseItemsFile, readHandleNameList } from './items-file';
 
 // Builds a synthetic ITEMS.DAT buffer following the real block layout (tag +
 // type + size + ignored int32 + payload) — no copyrighted item data involved.
@@ -62,5 +62,12 @@ describe('parseItemsFile', () => {
   it('keeps the section 5 weapon animation names', () => {
     const buffer = new Uint8Array([...block(5, nulSeparated(['SWORD.MGF', 'AXE.MGF'])), ...block(0x8000, new Uint8Array(0))]).buffer;
     expect(parseItemsFile(buffer).weaponAnims).toEqual(['SWORD.MGF', 'AXE.MGF']);
+  });
+});
+
+describe('readHandleNameList', () => {
+  it('keeps empty names so handle offsets stay aligned like prepare_graphics', () => {
+    const bytes = new Uint8Array([65, 46, 87, 0, 0, 66, 0]);
+    expect(readHandleNameList(bytes)).toEqual(['A.W', '', 'B']);
   });
 });

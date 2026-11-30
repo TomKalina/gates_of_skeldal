@@ -10,7 +10,7 @@ export interface SnapshotRequest {
   screen?: string;
 }
 
-export const SNAPSHOT_SCREENS = ['setup', 'book', 'book2', 'globmap', 'globbtn', 'sleep', 'notes', 'quit', 'text', 'longtext', 'minimap', 'dialog', 'shop', 'split', 'stoned', 'dead', 'save', 'load'];
+export const SNAPSHOT_SCREENS = ['setup', 'book', 'book2', 'globmap', 'globbtn', 'sleep', 'notes', 'quit', 'text', 'longtext', 'minimap', 'dialog', 'shop', 'split', 'stoned', 'dead', 'save', 'load', 'flute'];
 
 export function parseSnapshotParam(value: string | null): SnapshotRequest | null {
   if (!value) return null;

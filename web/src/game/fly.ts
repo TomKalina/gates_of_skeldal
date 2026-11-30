@@ -41,6 +41,7 @@ export interface FlyContext {
   world: MobWorld;
   items: readonly ItemDef[];
   fighters: () => Fighter[];
+  itemSound?: (item: number, sector: number) => void;
 }
 
 function item(ctx: FlyContext, fl: Fly): ItemDef | undefined {
@@ -77,6 +78,7 @@ export function throwFly(ctx: FlyContext, picked: number[], x: number, y: number
 
 function stopFly(ctx: FlyContext, p: Fly, noise: boolean): void {
   if (noise && ~p.flags & FLY_NEDULEZITA) spreadNoise(ctx.world, p.sector);
+  if (!(p.flags & FLY_DESTROY)) ctx.itemSound?.(p.items[0] ?? 0, p.sector);
   if (!(p.flags & FLY_DESTROY) && !p.noDrop) {
     const side = p.xpos >= 0 ? (p.smer + (p.ypos > 0 ? 1 : 0)) & 3 : (p.smer + (p.ypos < 0 ? 1 : 0) + 2) & 3;
     pushFloorItemGroup(ctx.world.map, p.sector, side, p.items);
@@ -91,6 +93,7 @@ function interruptFly(ctx: FlyContext, p: Fly): void {
     p.flags |= FLY_DESTROY_SEQ | FLY_NEHMOTNA;
     p.animPos = 3;
     p.velocity = 0;
+    ctx.itemSound?.(p.items[0] ?? 0, p.sector);
   } else if (p.velocity === 0) stopFly(ctx, p, true);
   else if (p.velocity < 10) p.velocity = 10;
 }
@@ -112,7 +115,7 @@ function hitParty(ctx: FlyContext, sector: number, fl: Fly, it: ItemDef, all: bo
       const m = ctx.world.mobs[-fl.owner - 1];
       if (m) m.lives = 0;
     }
-    if (amount > 0) ctx.world.sound?.(`JAUU${ctx.world.rnd(2) + 1}${p.character.female ? 'F' : 'M'}.WAV`, sector);
+    if (amount > 0) ctx.world.sound?.(`JAUU${ctx.world.rnd(2) + 1}${p.character.female ? 'F' : 'M'}.WAV`, ctx.world.party.sector, sector);
   }
   return targets.length > 0;
 }

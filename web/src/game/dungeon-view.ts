@@ -33,6 +33,7 @@ import { automapClock, automapLayerExists, drawAutomap, initialAutomapView, type
 import type { HotspotMask } from '../gui/hotspot-mask';
 import type { SoundMapView, SoundSystem } from '../audio/sndandmus';
 import { applySoundSettings } from '../audio/sound-device';
+import { checkFletna, checkGlobalFletna, createFlute, FLUTE_SOUNDS, fletnaCanAddTimer, fletnaGlobAddNote, fletnaPridejNotu, S_FLT_SMER, TM_FLETNA_DELAY } from './flute';
 import { transitionBlits, transitionPhase, type TransitionKind } from '../engine/view-transition';
 import type { SpellDef } from './spells';
 import { addMagicAction } from './battle';
@@ -60,7 +61,7 @@ import { MAGLOB_AFTERBOOK, MAGLOB_BEFOREBOOK, MAGLOB_CLICKSAVE } from './map-scr
 const MAGLOB_ONDEADALL = 16;
 const MOB_LIVE_FLAG = 0x80;
 import { animateCheckbox, changeSlider, clickCheckbox, defaultSettings, drawSetup, newSetup, setupObjectAt, sliderValue, TIMERSPEED, unwireSetup, type GameSettings, type SetupAssets, type SetupObject, type SetupScreen } from './setup-screen';
-import { bottDispText, bottTimerTick, drawBottText, type BottTimer } from './status-line';
+import { BOTT_Y, bottDispText, bottTimerTick, drawBottText, type BottTimer } from './status-line';
 import { drawMessageBox, messageButtonAt, messageKey, openMessageWin, type MessageBox } from '../gui/message-box';
 import { callDialog, caseClick, createDialog, darkScreenRegen, darkScreenTime, dialogCont, dialogKey, doDialog, exitDialog, loadDialogInfo, resumeAskWho, saveDialogInfo, type Dialog, type DialogData, type DialogHost, type DialogStop } from './dialogs';
 import { createBackPic, dialogTextAt, drawDialogScreen, type DialogAssets } from './dialog-screen';
@@ -131,6 +132,7 @@ export interface DungeonWorld {
   humans?: HumanSprites;
   itemCountOrgn?: number;
   weaponAnims?: readonly string[];
+  itemSounds?: readonly string[];
 }
 
 export interface IndexedSprite {
@@ -209,6 +211,13 @@ export interface DungeonChromeAssets {
   svitek?: ImageData;
   font6?: BitmapFont;
   litt5?: BitmapFont;
+  flute?: FluteAssets;
+}
+
+export interface FluteAssets {
+  bar: IndexedImage;
+  mask: HotspotMask;
+  tiny: BitmapFont;
 }
 
 export interface GlobMapAssets {
@@ -507,6 +516,74 @@ export function runDungeonView(
     if (!sound || soundBeforeSleep === null) return;
     sound.enableSound(soundBeforeSleep);
     soundBeforeSleep = null;
+  }
+
+  let fluteBar = false;
+  const flute = createFlute();
+  let fluteNotePlaying = false;
+  let fluteTimer: { kind: 'std' | 'glob'; counter: number; sector: number; dir: number } | null = null;
+
+  function bottDrawFletna(): void {
+    fluteBar = true;
+  }
+
+  function fluteHere(): boolean {
+    if (specials.flute < 0) return false;
+    return party.some((c) => (c.sektor ?? state.sector) === state.sector && qItemSlot(c, specials.flute + 1) !== null);
+  }
+
+  function singSongClk(x: number, y: number, kind: 'press' | 'release' | 'move' | 'other'): boolean {
+    const assets = chrome.flute;
+    if (!fluteBar || !assets || y < BOTT_Y) return false;
+    const xr = Math.trunc(x);
+    const yr = Math.trunc(y) - BOTT_Y;
+    const id = (xr < assets.mask.width ? (assets.mask.indices[yr * assets.mask.width + xr] ?? 0) : 0) - 1;
+    const sectorType = state.map.sectors[state.sector]?.sectorType ?? 0;
+    const standard = sectorType >= S_FLT_SMER && sectorType < S_FLT_SMER + 4;
+    if (id < 0 || id > 12 || kind === 'release') {
+      if (fluteNotePlaying) {
+        sound?.stopPlayFlute();
+        fluteNotePlaying = false;
+        if (standard) {
+          if (fletnaCanAddTimer(flute)) fluteTimer = { kind: 'std', counter: TM_FLETNA_DELAY, sector: state.sector, dir: state.direction };
+        } else fluteTimer = { kind: 'glob', counter: TM_FLETNA_DELAY, sector: state.sector, dir: state.direction };
+      }
+      return id < 12;
+    }
+    if (kind !== 'press') return true;
+    sound?.startPlayFlute(id);
+    fluteNotePlaying = true;
+    if (standard) fletnaPridejNotu(flute, id);
+    else fletnaGlobAddNote(flute, id);
+    fluteTimer = null;
+    return true;
+  }
+
+  function fluteTimerTick(ticks: number): void {
+    const t = fluteTimer;
+    if (!t) return;
+    t.counter -= ticks;
+    if (t.counter > 0) return;
+    fluteTimer = null;
+    if (t.kind === 'std') {
+      const v = checkFletna(flute, t.sector, t.dir, state.map.sectors[t.sector]?.sectorType ?? 0);
+      if (v !== null) playAtSector(FLUTE_SOUNDS[v]!, t.sector, t.sector);
+      return;
+    }
+    const events = scriptWorld?.globals.events ?? [];
+    const ev = checkGlobalFletna(flute, events, (i) => levelTexts.get(i) ?? '');
+    if (ev !== null && script) {
+      globEvent(script, ev, t.sector, t.dir);
+      afterScriptEvent();
+    }
+  }
+
+  function itemSoundEvent(item: number, sector: number): void {
+    if (!item) return;
+    const it = world.items?.[item - 1];
+    if (!it?.sound) return;
+    const name = world.itemSounds?.[it.sound - 1];
+    if (name) playAtSector(name, state.sector, sector);
   }
 
   function soundEnterMap(): void {
@@ -1082,6 +1159,15 @@ export function runDungeonView(
     return positions;
   }
 
+  function drawFluteBar(assets: FluteAssets): void {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, BOTT_Y, canvas.width, canvas.height - BOTT_Y);
+    putIndexed(ctx, assets.bar, 0, BOTT_Y);
+    const colors = fontColors(rgb555(31, 31, 0));
+    drawAlignedText(ctx, assets.tiny, texty(174), 103, BOTT_Y + 52, 1, 1, colors);
+    for (let i = 0, x = 156; i < 12; i++, x += 22) drawAlignedText(ctx, assets.tiny, texty(180 + i), x, BOTT_Y + 32, 1, 1, colors);
+  }
+
   function drawBottomBar(): void {
     if (statusText && chrome.ramecek && chrome.bold) {
       const background = battle && chrome.battle ? chrome.battle.bar : chrome.desk;
@@ -1091,6 +1177,11 @@ export function runDungeonView(
     }
     if (battle && chrome.battle && chrome.okno) {
       drawBattleBar(battle, chrome.battle, chrome.okno);
+      return;
+    }
+    if (fluteBar && chrome.flute) {
+      drawFluteBar(chrome.flute);
+      drawArrows();
       return;
     }
     if (chrome.desk && chrome.okno) {
@@ -1115,7 +1206,7 @@ export function runDungeonView(
   function flyContext(): FlyContext | null {
     if (!mobWorld) return null;
     const mw = mobWorld;
-    return { world: mw, items: world.items ?? [], fighters: () => mw.combat?.fighters ?? [] };
+    return { world: mw, items: world.items ?? [], fighters: () => mw.combat?.fighters ?? [], itemSound: itemSoundEvent };
   }
 
   function tickFlies(): void {
@@ -1477,7 +1568,18 @@ export function runDungeonView(
     draw();
   }
 
+  function fluteMouseActive(): boolean {
+    return fluteBar && !battle && !inventoryOpen && !automapView && !globalMap && !bookOpen && !setup && !dialogUi && !shopUi && !runeUi && !saveLoad && !messageBox && !endGame;
+  }
+
   function onMouseUp(e: MouseEvent): void {
+    if (e.button === 0 && fluteMouseActive()) {
+      const p = canvasPoint(e);
+      if (!ARROW_BUTTONS.some(([, area]) => rectContains(area, p.x, p.y)) && singSongClk(p.x, p.y, 'release')) {
+        draw();
+        return;
+      }
+    }
     if (saveLoad && !messageBox) {
       const p = canvasPoint(e);
       onSaveLoadMouseUp(e, p.x, p.y);
@@ -2896,6 +2998,7 @@ export function runDungeonView(
         destroyItems(items, [used.item]);
         break;
       case 'flute': {
+        bottDrawFletna();
         const member = party[selected];
         if (!member || !heldItem) break;
         const { character, leftover } = depositItems(member, heldItem, items, neprezbrojit());
@@ -3194,6 +3297,17 @@ export function runDungeonView(
     // their portrait box — real inv.c's start_invetory else-branch (the
     // if-branch, switching the open inventory screen to the clicked member,
     // isn't wired).
+    if (!ARROW_BUTTONS.some(([, area]) => rectContains(area, x, y))) {
+      if (singSongClk(x, y, e.button === 0 ? 'press' : 'other')) {
+        draw();
+        return;
+      }
+      if (fluteBar && (e.button === 0 || e.button === 2) && rectContains({ x: 54, y: BOTT_Y, width: 444, height: 102 }, x, y)) {
+        fluteBar = false;
+        draw();
+        return;
+      }
+    }
     const slot = partySlotAt(x, y);
     if (slot !== null && !encounter && e.button === 0) {
       const p = party[slot]!;
@@ -3429,6 +3543,7 @@ export function runDungeonView(
     const x = (e.clientX - offX) / scale;
     const y = (e.clientY - offY) / scale;
 
+    if (fluteNotePlaying && fluteMouseActive() && !ARROW_BUTTONS.some(([, area]) => rectContains(area, x, y))) singSongClk(x, y, 'move');
     if (saveLoad) {
       if (!askSave && !messageBox && saveLoadMouseMove(saveLoad, x, y, chrome.font6, readStoryFor)) draw();
       return;
@@ -3759,6 +3874,12 @@ export function runDungeonView(
         openInventory(selected);
         draw();
         return;
+      case 'KeyF':
+        if (fluteHere()) {
+          bottDrawFletna();
+          draw();
+        }
+        return;
       case 'Digit1':
       case 'Digit2':
       case 'Digit3':
@@ -3852,7 +3973,11 @@ export function runDungeonView(
     lastDialogTickAt = now;
     if (now - lastTickAt < (TICK_MS * settings.timerspeed) / TIMERSPEED) return;
     lastTickAt = now;
-    if (statusText && statusText !== bott.text) bottDispText(bott, statusText);
+    fluteTimerTick(TICK_MS / 25);
+    if (statusText && statusText !== bott.text) {
+      bottDispText(bott, statusText);
+      fluteBar = false;
+    }
     if (bottTimerTick(bott, TICK_MS / 25)) {
       statusText = '';
       draw();
@@ -5651,6 +5776,9 @@ export function runDungeonView(
         break;
       case 'minimap':
         world.minimap = true;
+        break;
+      case 'flute':
+        bottDrawFletna();
         break;
       case 'sleep':
         clkSleep();

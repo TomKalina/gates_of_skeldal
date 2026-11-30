@@ -24,6 +24,7 @@ const SECTION_WORN_FEMALE = 3;
 const SECTION_FLIGHT = 4;
 const SECTION_WEAPON_ANIM = 5;
 const SECTION_ITEM_LIST = 0x8001;
+const SECTION_SOUND_LIST = 0x8002;
 const SECTION_END = 0x8000;
 
 const TITEM_SIZE = 222;
@@ -38,6 +39,7 @@ export interface ItemsFile {
   wornFemale: readonly string[];
   flightTextures: readonly string[];
   weaponAnims?: readonly string[];
+  itemSounds?: readonly string[];
 }
 
 function readCString(bytes: Uint8Array, start: number, end: number): string {
@@ -58,6 +60,18 @@ function readNulSeparatedList(bytes: Uint8Array): string[] {
   return names;
 }
 
+export function readHandleNameList(bytes: Uint8Array): string[] {
+  const names: string[] = [];
+  let p = 0;
+  while (p < bytes.length) {
+    let e = p;
+    while (e < bytes.length && bytes[e] !== 0) e++;
+    names.push(readCString(bytes, p, e));
+    p = e + 1;
+  }
+  return names;
+}
+
 export function parseItemsFile(buffer: ArrayBuffer): ItemsFile {
   const bytes = new Uint8Array(buffer);
   const view = new DataView(buffer);
@@ -69,6 +83,7 @@ export function parseItemsFile(buffer: ArrayBuffer): ItemsFile {
   let wornFemale: string[] = [];
   let flightTextures: string[] = [];
   let weaponAnims: string[] = [];
+  let itemSounds: string[] = [];
   let items: ItemDef[] = [];
   let vzhledByItem: number[] = [];
 
@@ -95,6 +110,8 @@ export function parseItemsFile(buffer: ArrayBuffer): ItemsFile {
       flightTextures = readNulSeparatedList(payload);
     } else if (sectionType === SECTION_WEAPON_ANIM) {
       weaponAnims = readNulSeparatedList(payload);
+    } else if (sectionType === SECTION_SOUND_LIST) {
+      itemSounds = readHandleNameList(payload);
     } else if (sectionType === SECTION_ITEM_LIST) {
       items = parseItems(payload);
       const count = Math.floor(size / TITEM_SIZE);
@@ -108,5 +125,5 @@ export function parseItemsFile(buffer: ArrayBuffer): ItemsFile {
   }
 
   const itemAppearance = vzhledByItem.map((vzhled) => (vzhled > 0 ? (faceTextures[vzhled - 1] ?? null) : null));
-  return { itemAppearance, items, wornMale, wornFemale, flightTextures, weaponAnims };
+  return { itemAppearance, items, wornMale, wornFemale, flightTextures, weaponAnims, itemSounds };
 }

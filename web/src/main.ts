@@ -477,6 +477,10 @@ function loadDungeonChromeAssets(archive: DDLArchive, deskPanel: ImageData | und
   if (font6Data) assets.font6 = parseBitmapFont(font6Data);
   const litt5Data = archive.extract('FONT5X8.FON');
   if (litt5Data) assets.litt5 = parseBitmapFont(litt5Data);
+  const fluteBar = loadIndexedImage(archive, 'STUPNICE.PCX');
+  const fluteMask = loadHotspotMaskIfPresent(archive, 'STUPNI_M.PCX');
+  const fluteTiny = archive.extract('TINY.FON');
+  if (fluteBar && fluteMask && fluteTiny) assets.flute = { bar: fluteBar, mask: fluteMask, tiny: parseBitmapFont(fluteTiny) };
   const symbols = archive.extract('IKONES.FON');
   const font6 = archive.extract('FONT6X9.FON');
   const tiny = archive.extract('TINY.FON');
@@ -844,7 +848,7 @@ async function enterDungeon(
     loadMap,
     levelTexts,
     inventoryAssets,
-    { items: itemsFile?.items ?? [], enemyTemplates, ...(sounds ? { sounds } : {}), ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), settings, saveSettings: writeSettings, humans: humanSprites(archive, itemsFile), itemCountOrgn, weaponAnims: itemsFile?.weaponAnims ?? [], ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
+    { items: itemsFile?.items ?? [], enemyTemplates, ...(sounds ? { sounds } : {}), ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), settings, saveSettings: writeSettings, humans: humanSprites(archive, itemsFile), itemCountOrgn, weaponAnims: itemsFile?.weaponAnims ?? [], itemSounds: itemsFile?.itemSounds ?? [], ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
   );
   dungeonSessions++;
   onEnter?.(view);
@@ -918,6 +922,8 @@ async function boot(): Promise<void> {
   const sys = new SoundSystem(soundDevice, (name) => archive.extract(name));
   soundSystem = sys;
   applySoundSettings(soundDevice, readSettings());
+  const audio = attachWebAudio(soundDevice);
+  if (import.meta.env.DEV) Object.assign(window, { skeldalAudio: { device: soundDevice, system: sys, context: () => audio.context() } });
 
   const snap = import.meta.env.DEV ? parseSnapshotParam(new URLSearchParams(location.search).get('snap')) : null;
   if (snap) {
@@ -927,8 +933,6 @@ async function boot(): Promise<void> {
 
   soundDevice.musicLoader = musicLoader;
   sys.musicExists = (name) => !musicLoader.missing.has(name.toUpperCase());
-  const audio = attachWebAudio(soundDevice);
-  if (import.meta.env.DEV) Object.assign(window, { skeldalAudio: { device: soundDevice, system: sys, context: () => audio.context() } });
   const menuTexts = await loadSystemTexts();
   const enterMenuMusic = (): void => {
     sys.killAllSounds();
