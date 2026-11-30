@@ -29,6 +29,7 @@ import { computeAttributeRanges } from './game/attribute-wheel';
 import type { BackmapTexture } from './engine/automap';
 import type { IndexedImage } from './gui/primitives';
 import { patchStringTable } from './game/texty';
+import { defaultSettings, type GameSettings } from './game/setup-screen';
 import { hiColorTexture, paletteShadow, rgb888, shadedTexture, type HiColorTexture, type MobSprites, type Rgb, type ShadedTexture, type SpriteFrame, type View3dTextures } from './engine/view3d';
 import { parseLegacyMobTable, parseMobPlacements, type Mob } from './game/mobs';
 
@@ -494,6 +495,13 @@ function loadDungeonChromeAssets(archive: DDLArchive, deskPanel: ImageData | und
   if (fontBold) assets.bold = parseBitmapFont(fontBold);
   const wintxtr = loadIndexedImage(archive, 'WINTXTR.PCX');
   if (wintxtr) assets.wintxtr = wintxtr;
+  const setupDesktop = loadIndexedImage(archive, 'VOLBADES.PCX');
+  const checkbox = loadIndexedImage(archive, 'CHECKBOX.PCX');
+  const slider = loadIndexedImage(archive, 'VOLBASOU.PCX');
+  const setupOk = loadIndexedImage(archive, 'VOLBAZPE.PCX');
+  if (setupDesktop && checkbox && slider && setupOk && fontBold && tiny) {
+    assets.setup = { desktop: setupDesktop, checkbox, slider, ok: setupOk, bold: parseBitmapFont(fontBold), tiny: parseBitmapFont(tiny) };
+  }
   if (symbols && font6 && tiny) {
     assets.automap = {
       fonts: { symbols: parseBitmapFont(symbols), font6: parseBitmapFont(font6) },
@@ -626,6 +634,26 @@ function loadMagicData(archive: DDLArchive, data: Uint8Array, demons: readonly C
   return { spells: parseLegacySpellTable(data, names), code: data, demons, extract: (name) => archive.extract(name) ?? undefined };
 }
 
+const SETTINGS_KEY = 'skeldal:settings';
+
+function readSettings(): GameSettings {
+  const settings = defaultSettings();
+  try {
+    Object.assign(settings, JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? '{}') as Partial<GameSettings>);
+  } catch {
+    return settings;
+  }
+  return settings;
+}
+
+function writeSettings(settings: GameSettings): void {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    return;
+  }
+}
+
 async function enterDungeon(
   ctx: CanvasRenderingContext2D,
   archive: DDLArchive,
@@ -687,7 +715,7 @@ async function enterDungeon(
     loadMap,
     levelTexts,
     inventoryAssets,
-    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
+    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: scriptWorld, settings: readSettings(), saveSettings: writeSettings, ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
   );
   onEnter?.(view);
   await view.result; // resolves when KONEC is clicked

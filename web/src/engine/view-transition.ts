@@ -32,8 +32,8 @@ function lerpRect(beg: Rect, end: Rect, phase: number): Rect {
   return { x: lerp(beg.x, end.x, phase), y: lerp(beg.y, end.y, phase), w: lerp(beg.w, end.w, phase), h: lerp(beg.h, end.h, phase) };
 }
 
-export function transitionPhase(elapsedMs: number): number {
-  return Math.min(1, Math.floor(elapsedMs / TIMER_MS) / PHASE_TICKS);
+export function transitionPhase(elapsedMs: number, maxTicks = PHASE_TICKS): number {
+  return Math.min(1, Math.floor(elapsedMs / TIMER_MS) / maxTicks);
 }
 
 export function walkBlits(phase: number): TransitionBlit[] {

@@ -4,10 +4,12 @@ import { pcm16ToAudioBuffer } from './playback';
 export class SoundBank {
   private ctx: AudioContext | null = null;
   private readonly cache = new Map<string, AudioBuffer | null>();
+  volumeScale = 1;
 
   constructor(private readonly load: (name: string) => Uint8Array | null) {}
 
   play(name: string, volume = 1): void {
+    volume *= this.volumeScale;
     if (volume <= 0 || typeof AudioContext === 'undefined') return;
     this.ctx ??= new AudioContext();
     const ctx = this.ctx;

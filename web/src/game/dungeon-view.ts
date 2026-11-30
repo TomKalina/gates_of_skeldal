@@ -43,6 +43,7 @@ import { automappedOf } from '../engine/view3d';
 import { klicovaniAnm, mgifPlay, openMgif, type MgifPlayer } from '../video/mgif-play';
 import { pushFloorItemGroup } from '../formats/map-file';
 import type { IndexedImage } from '../gui/primitives';
+import { animateCheckbox, changeSlider, clickCheckbox, defaultSettings, drawSetup, newSetup, setupObjectAt, sliderValue, TIMERSPEED, unwireSetup, type GameSettings, type SetupAssets, type SetupObject, type SetupScreen } from './setup-screen';
 import { bottDispText, bottTimerTick, drawBottText, type BottTimer } from './status-line';
 import { drawMessageBox, messageButtonAt, messageKey, openMessageWin, type MessageBox } from '../gui/message-box';
 
@@ -82,6 +83,8 @@ export interface DungeonWorld {
   script?: ScriptWorld;
   combinations?: readonly CombRule[];
   magic?: MagicData;
+  settings?: GameSettings;
+  saveSettings?: (s: GameSettings) => void;
 }
 
 export interface MagicData {
@@ -124,6 +127,7 @@ export interface DungeonChromeAssets {
   ramecek?: IndexedImage;
   bold?: BitmapFont;
   wintxtr?: IndexedImage;
+  setup?: SetupAssets;
 }
 
 export interface BattleChrome {
@@ -333,6 +337,8 @@ export function runDungeonView(
   let arrowAnim: { button: ArrowButton; phase: number } | null = null;
   let compassPhase = compassTarget();
   let statusText = '';
+  const settings = world.settings ?? defaultSettings();
+  let setup: { screen: SetupScreen; drag: SetupObject | null; animTick: number } | null = null;
   const bott: BottTimer = { text: '', counter: 0 };
   let messageBox: { box: MessageBox; done: (id: number) => void } | null = null;
   let inventoryOpen = false;
@@ -1011,6 +1017,7 @@ export function runDungeonView(
     const items = world.items ?? [];
     mobWorld.combat = { fighters: party.map((m, i) => createFighter(m, i, items)), items, selectPlayer: 0, vybranaZbran: -1, log: [] };
     battle = createBattle(mobWorld);
+    battle.autoattack = settings.autoattack;
     battle.onRoundEnd = battleRoundEnd;
     battle.onMagic = () => {
       if (battle) openRunes(battle.selectPlayer, true);
@@ -1147,6 +1154,7 @@ export function runDungeonView(
     drawEnding();
     if (automapView) drawAutomapScreen(automapView);
     if (teleportPick) drawAutomapScreen(teleportPick.view, teleportPick.marked);
+    if (setup && chrome.setup) drawSetup(ctx, setup.screen, chrome.setup);
     if (messageBox && chrome.bold) drawMessageBox(ctx, messageBox.box, { font: chrome.bold, ...(chrome.wintxtr ? { texture: chrome.wintxtr } : {}) });
   }
 
@@ -1179,6 +1187,11 @@ export function runDungeonView(
   }
 
   function onMouseUp(e: MouseEvent): void {
+    if (setup && e.button === 0) {
+      const p = canvasPoint(e);
+      onSetupMouseUp(p.x, p.y);
+      return;
+    }
     if (!messageBox || e.button !== 0) return;
     const { x, y } = canvasPoint(e);
     const pressed = messageBox.box.pressed;
@@ -1193,6 +1206,103 @@ export function runDungeonView(
     const offX = rect.left + (rect.width - canvas.width * scale) / 2;
     const offY = rect.top + (rect.height - canvas.height * scale) / 2;
     return { x: (e.clientX - offX) / scale, y: (e.clientY - offY) / scale };
+  }
+
+  function applySettings(): void {
+    if (world.sounds) world.sounds.bank.volumeScale = (settings.gfx / 256) * (settings.gvolume / 256);
+    world.saveSettings?.(settings);
+  }
+
+  function gameSetup(): void {
+    if (!chrome.setup || !scriptWorld) return;
+    automapView = null;
+    runeUi = null;
+    spellCast = false;
+    setup = { screen: newSetup(settings, scriptWorld.systemTexts), drag: null, animTick: 0 };
+    draw();
+  }
+
+  function exitSetup(): void {
+    if (!setup) return;
+    unwireSetup(setup.screen, settings);
+    setup = null;
+    if (battle) battle.autoattack = settings.autoattack;
+    applySettings();
+    draw();
+  }
+
+  function setupDrag(o: SetupObject, y: number): void {
+    if (!chrome.setup || !o.range) return;
+    o.value = sliderValue(o, y, chrome.setup.slider.height);
+    changeSlider(o, settings);
+    applySettings();
+  }
+
+  function onSetupMouseDown(e: MouseEvent, x: number, y: number): void {
+    if (!setup) return;
+    if (e.button === 2) {
+      exitSetup();
+      return;
+    }
+    if (e.button !== 0) return;
+    const o = y >= 17 && y <= 376 ? setupObjectAt(setup.screen, x, y) : null;
+    if (o?.kind === 'checkbox') {
+      clickCheckbox(setup.screen, o, settings);
+      applySettings();
+    } else if (o?.kind === 'slider') {
+      setup.drag = o;
+      setupDrag(o, y);
+    } else if (o?.kind === 'ok') {
+      o.value = 1;
+      setup.drag = o;
+    } else if (y <= 14) {
+      exitSetup();
+      return;
+    }
+    draw();
+  }
+
+  function onSetupMouseMove(x: number, y: number, buttons: number): void {
+    const o = setup?.drag;
+    if (!setup || !o || !(buttons & 1)) return;
+    if (o.kind === 'slider' && x >= o.x && x <= o.x + o.xs && y >= o.y && y <= o.y + o.ys) {
+      setupDrag(o, y);
+      draw();
+    }
+  }
+
+  function onSetupMouseUp(x: number, y: number): void {
+    const o = setup?.drag;
+    if (!setup || !o) return;
+    setup.drag = null;
+    if (o.kind === 'ok') {
+      o.value = 0;
+      if (x >= o.x && x <= o.x + o.xs && y >= o.y && y <= o.y + o.ys) {
+        exitSetup();
+        return;
+      }
+    }
+    draw();
+  }
+
+  function onSetupKeydown(e: KeyboardEvent): void {
+    switch (e.code) {
+      case 'Escape':
+      case 'F1':
+        e.preventDefault();
+        exitSetup();
+        return;
+      case 'F2':
+        e.preventDefault();
+        exitSetup();
+        saveGame();
+        return;
+      case 'F3':
+        e.preventDefault();
+        exitSetup();
+        loadGame();
+        return;
+    }
   }
 
   function konec(): void {
@@ -1312,12 +1422,14 @@ export function runDungeonView(
   }
   let currentView = viewCanvas();
   let previousView = viewCanvas();
-  let viewTransition: { kind: TransitionKind; sign: 1 | -1; start: number } | null = null;
+  let viewTransition: { kind: TransitionKind; sign: 1 | -1; start: number; maxTicks: number } | null = null;
 
   function startViewTransition(kind: TransitionKind, sign: 1 | -1): void {
     if (!textures.raster) return;
     [previousView, currentView] = [currentView, previousView];
-    viewTransition = { kind, sign, start: performance.now() };
+    const speed = kind === 'walk' ? settings.zoomSpeed : settings.turnSpeed;
+    if (!speed) return;
+    viewTransition = { kind, sign, start: performance.now(), maxTicks: 5 * speed };
   }
 
   function drawRasterView(raster: View3dTextures, grid: readonly ViewCell[]): void {
@@ -1338,8 +1450,8 @@ export function runDungeonView(
     for (const cell of grid) drawMobs(cell);
   }
 
-  function drawViewTransition(transition: { kind: TransitionKind; sign: 1 | -1; start: number }): void {
-    const phase = transitionPhase(performance.now() - transition.start);
+  function drawViewTransition(transition: { kind: TransitionKind; sign: 1 | -1; start: number; maxTicks: number }): void {
+    const phase = transitionPhase(((performance.now() - transition.start) * TIMERSPEED) / settings.timerspeed, transition.maxTicks);
     if (phase >= 1) {
       viewTransition = null;
       return;
@@ -1751,6 +1863,10 @@ export function runDungeonView(
       onMessageMouseDown(e, x, y);
       return;
     }
+    if (setup) {
+      onSetupMouseDown(e, x, y);
+      return;
+    }
     if (inventoryOpen) {
       onInventoryMouseDown(e, x, y);
       return;
@@ -1800,6 +1916,10 @@ export function runDungeonView(
 
     if (rectContains(TOPBAR_BUTTONS.konec, x, y)) {
       konec();
+      return;
+    }
+    if (rectContains(TOPBAR_BUTTONS.nastaveni, x, y)) {
+      gameSetup();
       return;
     }
     if (rectContains(TOPBAR_BUTTONS.uloz, x, y)) {
@@ -1961,6 +2081,10 @@ export function runDungeonView(
     const x = (e.clientX - offX) / scale;
     const y = (e.clientY - offY) / scale;
 
+    if (setup) {
+      onSetupMouseMove(x, y, e.buttons);
+      return;
+    }
     if (runeUi && !teleportPick) {
       onRuneMouseMove(x, y);
       return;
@@ -2063,6 +2187,10 @@ export function runDungeonView(
       }
       return;
     }
+    if (setup) {
+      onSetupKeydown(e);
+      return;
+    }
     // game/realgame.c: scancode 0x17 ('I') opens the inventory; exit_inv()
     // (Escape here) returns to the dungeon view untouched.
     if (inventoryOpen) {
@@ -2098,6 +2226,18 @@ export function runDungeonView(
         return;
       case 'Escape':
         konec();
+        return;
+      case 'F1':
+        e.preventDefault();
+        gameSetup();
+        return;
+      case 'F2':
+        e.preventDefault();
+        saveGame();
+        return;
+      case 'F3':
+        e.preventDefault();
+        loadGame();
         return;
       case 'Tab':
       case 'KeyM':
@@ -2145,6 +2285,8 @@ export function runDungeonView(
   let animationFrameId = 0;
   let lastTickAt = 0;
   let lastChromeTickAt = 0;
+  let lastBattleAt = 0;
+  const GAMESPEED_FASTBATTLE = 2;
   function tickLoop(now: number): void {
     animationFrameId = requestAnimationFrame(tickLoop);
     if (viewTransition) draw();
@@ -2153,22 +2295,31 @@ export function runDungeonView(
       const compassMoved = stepCompass();
       const arrowsMoved = stepArrows();
       const shaken = stepChveni();
+      if (setup && ++setup.animTick >= 2) {
+        setup.animTick = 0;
+        if (animateCheckbox(setup.screen, 10, 130, 10)) draw();
+      }
       if (compassMoved || arrowsMoved || shaken) draw();
     }
-    if (now - lastTickAt < TICK_MS) return;
+    const timerMs = (25 * settings.timerspeed) / TIMERSPEED;
+    if (battle && settings.fastBattle && now - lastBattleAt >= GAMESPEED_FASTBATTLE * timerMs) {
+      lastBattleAt = now;
+      battleStep();
+      draw();
+    }
+    if (now - lastTickAt < (TICK_MS * settings.timerspeed) / TIMERSPEED) return;
     lastTickAt = now;
     if (statusText && statusText !== bott.text) bottDispText(bott, statusText);
     if (bottTimerTick(bott, TICK_MS / 25)) {
       statusText = '';
       draw();
     }
-    if (messageBox) return;
     regenTimer();
     pumpTick();
     let changed = stepAllAnimations(state.map, animationMacros());
     tickFlies();
     if (battle) {
-      battleStep();
+      if (!settings.fastBattle) battleStep();
       changed = true;
     } else if (mobWorld && !world.mobControl?.frozen) {
       syncParty(mobWorld);
@@ -3037,6 +3188,7 @@ export function runDungeonView(
   demonDeath.handler = onDemonDeath;
   if (mobWorld) attachMagicHooks(mobWorld);
   applySavedSpells(undefined);
+  applySettings();
   setupScript();
   canvas.addEventListener('mousedown', onMouseDown);
   window.addEventListener('mouseup', onMouseUp);
@@ -3057,6 +3209,10 @@ export function runDungeonView(
         break;
       case 'quit':
         konec();
+        break;
+      case 'setup':
+        gameSetup();
+        if (setup) while (animateCheckbox(setup.screen, 10, 130, 10));
         break;
     }
     draw();
