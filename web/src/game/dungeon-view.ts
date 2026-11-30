@@ -1255,7 +1255,9 @@ export function runDungeonView(
       const picnum = world.items?.[itemNumber - 1]?.vLetu[(smr << 2) + fly.animPos] ?? 0;
       return picnum ? raster.fly?.get(picnum) : raster.item.get(itemNumber);
     };
-    renderScene(frame, { map: state.map, textures: raster, sector: state.sector, direction: state.direction, ...(mobs ? { mobs } : {}), flies: visibleFlies, flySprite, spectxtrs: mobWorld?.spectxtrs ?? [] });
+    const viewSector = magicState.halucination ? magicState.halSector : state.sector;
+    const viewDirection = magicState.halucination ? magicState.halDir : state.direction;
+    renderScene(frame, { map: state.map, textures: raster, sector: viewSector, direction: viewDirection, ...(mobs ? { mobs } : {}), flies: visibleFlies, flySprite, spectxtrs: mobWorld?.spectxtrs ?? [] });
     if (spellAnim) klicovaniAnm(frame.pixels, VIEW_WIDTH, spellAnim.player.buffer, false);
     frameImage.data.set(frame.toRgba(VIEW_HEIGHT));
     currentView.getContext('2d')?.putImageData(frameImage, 0, 0);
@@ -1859,6 +1861,7 @@ export function runDungeonView(
         return;
       }
     }
+    if (magicState.halucination) doHalucinace();
     state = { ...state, direction: button === 'turnLeft' ? turnLeft(state.direction) : turnRight(state.direction) };
     startViewTransition('turn', button === 'turnRight' ? 1 : -1);
     startArrowAnim(button);
@@ -2361,6 +2364,7 @@ export function runDungeonView(
       draw();
       return;
     }
+    if (magicState.halucination) doHalucinace();
     let nsect: number;
     if (state.sector !== sect) {
       nsect = state.sector;
@@ -2611,6 +2615,12 @@ export function runDungeonView(
       afterScriptEvent();
     }
     magicBusy = busy;
+  }
+
+  function doHalucinace(): void {
+    const rnd = magicHost?.rnd ?? ((n: number) => Math.floor(Math.random() * n));
+    magicState.halSector = rnd(state.map.sectors.length - 1) + 1;
+    magicState.halDir = rnd(4);
   }
 
   function stepChveni(): boolean {
