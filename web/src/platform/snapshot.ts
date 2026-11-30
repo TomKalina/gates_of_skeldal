@@ -12,6 +12,12 @@ export interface SnapshotRequest {
 
 export const SNAPSHOT_SCREENS = ['setup', 'book', 'book2', 'globmap', 'globbtn', 'sleep', 'notes', 'quit', 'text', 'longtext', 'minimap', 'dialog', 'shop', 'split', 'stoned', 'dead', 'save', 'load', 'flute'];
 
+const SCREEN_TICKS: Record<string, number> = { text: 2, longtext: 2, minimap: 2, split: 2, stoned: 2 };
+
+export function snapshotTicks(screen: string | undefined): number {
+  return screen ? SCREEN_TICKS[screen] ?? 0 : 0;
+}
+
 export const SPECIAL_SNAPSHOTS = ['MENU', 'INTRO', 'TITLES', 'CHARGEN'];
 
 export function parseSnapshotParam(value: string | null): SnapshotRequest | null {

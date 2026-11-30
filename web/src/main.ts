@@ -28,7 +28,7 @@ import { runLoadMenu } from './game/saveload-screen';
 import { parseCombItems } from './game/inventory';
 import { createScriptGlobals } from './game/map-script';
 import { createMapStore, deserializeStore } from './game/map-state';
-import { parseSnapshotParam, SPECIAL_SNAPSHOTS, uploadSnapshot, type SnapshotRequest } from './platform/snapshot';
+import { parseSnapshotParam, snapshotTicks, SPECIAL_SNAPSHOTS, uploadSnapshot, type SnapshotRequest } from './platform/snapshot';
 import { computeAttributeRanges } from './game/attribute-wheel';
 import type { BackmapTexture } from './engine/automap';
 import type { IndexedImage } from './gui/primitives';
@@ -836,7 +836,7 @@ async function enterDungeon(
   start?: { sector: number; direction: Direction },
   mapName = START_MAP,
   onEnter?: (view: DungeonViewHandle) => void,
-  mobControl?: { frozen: boolean },
+  mobControl?: { frozen: boolean; paused?: boolean },
   save?: DungeonSave,
   allRunes = false,
 ): Promise<boolean> {
@@ -963,7 +963,7 @@ async function runSnapshot(ctx: CanvasRenderingContext2D, archive: DDLArchive, c
   const predefined = await loadPredefinedParty();
   const party = predefined.length > 0 ? predefined : [0, 1, 2].map((portrait) => createCharacter(`P${portrait + 1}`, portrait, ranges, () => 0.5));
   const start = snap.sector !== null ? { sector: snap.sector, direction: snap.direction } : undefined;
-  const mobControl = { frozen: true };
+  const mobControl: { frozen: boolean; paused?: boolean } = { frozen: true, paused: true };
   await enterDungeon(ctx, archive, party, chrome, start, snap.mapName, (view) => {
     const ready = snap.screen ? view.snapshot?.(snap.screen) : undefined;
     if (snap.automap) window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM' }));
@@ -975,8 +975,12 @@ async function runSnapshot(ctx: CanvasRenderingContext2D, archive: DDLArchive, c
       const top = rect.top + (rect.height - ctx.canvas.height * scale) / 2;
       ctx.canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: left + 90 * scale, clientY: top + 430 * scale }));
     }
-    void Promise.resolve(ready).then(() => uploadSnapshot(ctx.canvas, snap.name)).then(() => {
+    void Promise.resolve(ready).then(() => {
+      for (let i = snapshotTicks(snap.screen); i > 0; i--) view.tick?.();
+      return uploadSnapshot(ctx.canvas, snap.name);
+    }).then(() => {
       mobControl.frozen = false;
+      mobControl.paused = false;
     });
   }, mobControl, undefined, true);
 }

@@ -120,7 +120,7 @@ export interface DungeonWorld {
   endings?: { victory: string; defeat: string };
   items?: readonly ItemDef[];
   enemyTemplates?: readonly Mob[];
-  mobControl?: { frozen: boolean };
+  mobControl?: { frozen: boolean; paused?: boolean };
   sounds?: { system: SoundSystem; table: readonly string[] };
   script?: ScriptWorld;
   combinations?: readonly CombRule[];
@@ -275,6 +275,7 @@ export interface DungeonViewHandle {
   result: Promise<void | 'endgame'>;
   dispose(): void;
   snapshot?(screen: string): Promise<void>;
+  tick?(): void;
 }
 
 // engine1.h: VIEW_SIZE_X/Y, minus the real top status bar (TOPBAR.PCX, 16px)
@@ -3976,8 +3977,13 @@ export function runDungeonView(
       return;
     }
     lastDialogTickAt = now;
+    if (world.mobControl?.paused) return;
     if (now - lastTickAt < (TICK_MS * settings.timerspeed) / TIMERSPEED) return;
     lastTickAt = now;
+    sceneTick();
+  }
+
+  function sceneTick(): void {
     fluteTimerTick(TICK_MS / 25);
     if (statusText && statusText !== bott.text) {
       bottDispText(bott, statusText);
@@ -4001,7 +4007,7 @@ export function runDungeonView(
     }
     regenTimer();
     pumpTick();
-    let changed = stepAllAnimations(state.map, animationMacros());
+    let changed = world.mobControl?.frozen ? false : stepAllAnimations(state.map, animationMacros());
     tickFlies();
     if (battle) {
       if (!settings.fastBattle) battleStep();
@@ -5850,5 +5856,5 @@ export function runDungeonView(
     draw();
   }
 
-  return { result, dispose, snapshot };
+  return { result, dispose, snapshot, tick: sceneTick };
 }

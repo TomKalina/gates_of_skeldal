@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseSnapshotParam } from './snapshot';
+import { parseSnapshotParam, snapshotTicks } from './snapshot';
 
 describe('parseSnapshotParam', () => {
   it('reads name, map, sector and direction', () => {
@@ -27,5 +27,14 @@ describe('parseSnapshotParam', () => {
     expect(parseSnapshotParam('a:LESPRED.MAP:1.5')).toBeNull();
     expect(parseSnapshotParam('a:LESPRED.MAP:1:4')).toBeNull();
     expect(parseSnapshotParam('a:LESPRED.MAP:1:2:x')).toBeNull();
+  });
+});
+
+describe('snapshotTicks', () => {
+  it('runs the scene ticks the native hook runs after opening a screen', () => {
+    expect(snapshotTicks(undefined)).toBe(0);
+    expect(snapshotTicks('book')).toBe(0);
+    expect(snapshotTicks('text')).toBe(2);
+    expect(snapshotTicks('stoned')).toBe(2);
   });
 });
