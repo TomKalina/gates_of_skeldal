@@ -38,6 +38,8 @@ const DEFAULT_POSITIONS = [
   'globbtn:LESPRED.MAP:18:0:globbtn',
   'globmap:LESPRED.MAP:18:0:globmap',
   'minimap:LESPRED.MAP:82:1:minimap',
+  'dialog:CAREDBAR.MAP:127:2:dialog',
+  'shop:CAREDBAR.MAP:127:2:shop',
 ];
 
 function parsePosition(spec) {
