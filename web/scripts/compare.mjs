@@ -15,7 +15,14 @@ const HEIGHT = 480;
 const VIEWPORT = { y: 17, height: 360 };
 const TOLERANCE = 24;
 
-const DEFAULT_POSITIONS = ['start:LESPRED.MAP', 'hut:LESPRED.MAP:27:3', 'library:LESPRED.MAP:18:0'];
+const DEFAULT_POSITIONS = [
+  'start:LESPRED.MAP',
+  'hut:LESPRED.MAP:27:3',
+  'library:LESPRED.MAP:18:0',
+  'window:LESPRED.MAP:18:2',
+  'corridor:LESPRED.MAP:13:1',
+  'forest:LESPRED.MAP:82:0',
+];
 
 function parsePosition(spec) {
   const [name, map, sector, dir] = spec.split(':');
