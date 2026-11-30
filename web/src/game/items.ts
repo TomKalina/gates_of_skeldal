@@ -80,7 +80,7 @@ export function parseItem(bytes: Uint8Array, base = 0): ItemDef {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const s = (o: number): number => v.getInt16(base + o, true);
   const u = (o: number): number => v.getUint16(base + o, true);
-  const c = (o: number): number => v.getInt8(base + o);
+  const c = (o: number): number => v.getUint8(base + o);
   return {
     jmeno: cString(bytes, base, 32),
     popis: cString(bytes, base + 32, 32),
