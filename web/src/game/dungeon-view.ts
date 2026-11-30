@@ -1,5 +1,5 @@
 import { behind, canStep, computeVisibleGrid, stepToward, passageTextTrigger, pendingTransition, pickUpFloorItem, putBackFloorItem, runConfiguredAction, stepBackward, stepForward, touchFrontWall, turnLeft, turnRight, type DungeonState, type FloorItem, type ViewCell } from './dungeon';
-import { SD_PLAY_IMPS, SD_PRIM_VIS, type DungeonMap } from '../formats/map-file';
+import { SD_PLAY_IMPS, SD_PRIM_VIS, SD_SEC_VIS, type DungeonMap } from '../formats/map-file';
 import { BAG_RECT, drawInventoryScreen, HUMAN_RECT, INV_X, INV_Y, QUIVER_RECT, RING_RECTS, SWAP_DESK_RECT, wornSlotAt, type InfoBox, type InventoryAssets } from './inventory-view';
 import { bagClick, bagSlotAt, canWear, computeVlastnosti, humanClick, itemRequirements, ringClick, ulozSipAction, VLS, type CombRule, type InventoryResult, type ItemUse } from './inventory';
 import type { ItemDef } from './items';
@@ -58,6 +58,22 @@ import { MAGLOB_AFTERBOOK, MAGLOB_BEFOREBOOK } from './map-script';
 import { animateCheckbox, changeSlider, clickCheckbox, defaultSettings, drawSetup, newSetup, setupObjectAt, sliderValue, TIMERSPEED, unwireSetup, type GameSettings, type SetupAssets, type SetupObject, type SetupScreen } from './setup-screen';
 import { bottDispText, bottTimerTick, drawBottText, type BottTimer } from './status-line';
 import { drawMessageBox, messageButtonAt, messageKey, openMessageWin, type MessageBox } from '../gui/message-box';
+import { callDialog, caseClick, createDialog, darkScreenRegen, darkScreenTime, dialogCont, dialogKey, doDialog, exitDialog, loadDialogInfo, resumeAskWho, saveDialogInfo, type Dialog, type DialogData, type DialogHost, type DialogStop } from './dialogs';
+import { createBackPic, dialogTextAt, drawDialogScreen, type DialogAssets } from './dialog-screen';
+import { blockBack, blockNext, buyItem, getSellPrice, haggleResult, keeperPrice, loadSavedShops, makeOffer, productIndex, rebuildKeepersItems, rerollAllShops, saveShops, sellItem, shopPriceSuffix, SHOP_SLOTS, type HaggleResult, type Shop } from './shops';
+import { displayKeepersItems, drawHaggle, haggleButtonAt, haggleKey, HAGGLE_CANCEL, HAGGLE_INPUT, keeperHoverAt, keeperSlotAt, openHaggle, showBuble, SHOP_BLOCK_BACK, SHOP_BLOCK_NEXT, SHOP_KEEPER_LEFT, SHOP_KEEPER_RECT, SHOP_PICTURE_X, SHOP_PICTURE_Y, type HaggleWindow, type ShopAssets } from './shop-screen';
+import { drawBag, drawInfoBox } from './inventory-view';
+import { HODINA, maxHlad, maxZizen } from './inventory';
+import { WEAPON_SKILL } from './fighters';
+import { MAX_PARTY_SIZE } from './party';
+import { MOB_IN_BATTLE } from './mob-world';
+import { delayAction } from './map-script';
+import { addSpell, isDemon } from './magic';
+import { bar32, zalamovani } from '../gui/primitives';
+import { ANIM_HEIGHT, ANIM_WIDTH } from '../video/mgif-play';
+
+const SD_THING_IMPS = 0x8;
+const SD_ITPUSH = 0x80;
 
 export interface DungeonTextureSet {
   main: ReadonlyMap<number, ImageData>;
@@ -123,6 +139,9 @@ export interface ScriptWorld {
   globals: ScriptGlobals;
   savedEvents?: GlobalEventDef[];
   savedSpells?: SavedSpell[];
+  dialogs?: DialogData;
+  shops?: Shop[];
+  templates?: readonly Character[];
 }
 
 // The real dungeon screen's chrome (TOPBAR.PCX, SIPKY.PCX) — all optional
@@ -151,6 +170,8 @@ export interface DungeonChromeAssets {
   setup?: SetupAssets;
   book?: BookAssets;
   globmap?: GlobMapAssets;
+  dialog?: DialogAssets;
+  shop?: ShopAssets;
 }
 
 export interface GlobMapAssets {
@@ -377,7 +398,7 @@ export function runDungeonView(
   let statusText = '';
   const settings = world.settings ?? defaultSettings();
   let setup: { screen: SetupScreen; drag: SetupObject | null; animTick: number } | null = null;
-  let sleeping: { state: SleepState; text: string; wait: number; broken: boolean } | null = null;
+  let sleeping: { state: SleepState; text: string; wait: number; broken: boolean; done?: () => void } | null = null;
   let bookOpen = false;
   const bott: BottTimer = { text: '', counter: 0 };
   let messageBox: { box: MessageBox; done: (id: number) => void } | null = null;
@@ -404,6 +425,7 @@ export function runDungeonView(
       created.soundTable = table;
       created.sound = (name, sector) => bank.play(name, soundVolume(created, sector));
     }
+    created.startDialog = (dialog, mob) => startDialog(dialog, mob);
     return created;
   }
 
@@ -1166,6 +1188,22 @@ export function runDungeonView(
   }
 
   function draw(): void {
+    if (!inventoryOpen && shopUi) {
+      drawShop();
+      if (automapView) drawAutomapScreen(automapView);
+      if (setup && chrome.setup) drawSetup(ctx, setup.screen, chrome.setup);
+      if (messageBox && chrome.bold) drawMessageBox(ctx, messageBox.box, { font: chrome.bold, ...(chrome.wintxtr ? { texture: chrome.wintxtr } : {}) });
+      drawHeldItemCursor();
+      return;
+    }
+    if (!inventoryOpen && dialogUi) {
+      drawDialog();
+      drawSleep();
+      if (setup && chrome.setup) drawSetup(ctx, setup.screen, chrome.setup);
+      if (messageBox && chrome.bold) drawMessageBox(ctx, messageBox.box, { font: chrome.bold, ...(chrome.wintxtr ? { texture: chrome.wintxtr } : {}) });
+      drawHeldItemCursor();
+      return;
+    }
     if (inventoryOpen) {
       const character = party[selected];
       if (character) {
@@ -1234,6 +1272,11 @@ export function runDungeonView(
     if (setup && e.button === 0) {
       const p = canvasPoint(e);
       onSetupMouseUp(p.x, p.y);
+      return;
+    }
+    if (!messageBox && shopUi?.haggle && e.button === 0) {
+      const p = canvasPoint(e);
+      onShopMouseUp(p.x, p.y);
       return;
     }
     if (!messageBox || e.button !== 0) return;
@@ -1406,10 +1449,12 @@ export function runDungeonView(
         }
       }
     }
+    const done = sleeping.done;
     sleeping = null;
     endSleep(host);
     afterScriptEvent();
     draw();
+    done?.();
   }
 
   function drawSleep(): void {
@@ -2125,6 +2170,8 @@ export function runDungeonView(
           showLives: magicState.showLives,
           book: scriptWorld.book?.save() ?? null,
           enableGlmap: scriptWorld.globals.enableGlmap ?? false,
+          ...(scriptWorld.dialogs ? { dialog: saveDialogInfo(scriptWorld.dialogs) } : {}),
+          ...(scriptWorld.shops ? { shops: saveShops(scriptWorld.shops) } : {}),
         },
       });
       statusText = 'Uloženo.';
@@ -2151,6 +2198,8 @@ export function runDungeonView(
       scriptWorld.globals.flags.set((save.script?.flags ?? []).slice(0, scriptWorld.globals.flags.length));
       restoreGlobals(scriptWorld, save.script);
       scriptWorld.book?.load(save.script?.book);
+      if (scriptWorld.dialogs) loadDialogInfo(scriptWorld.dialogs, save.script?.dialog);
+      if (scriptWorld.shops) loadSavedShops(scriptWorld.shops, save.script?.shops);
       party = save.party;
       heldItem = null;
       applySavedSpells(save.script?.showLives);
@@ -2178,8 +2227,9 @@ export function runDungeonView(
     const it = items?.[Math.abs(id) - 1];
     const character = party[selected];
     if (!items || !it || !character) return null;
+    const price = shopPriceSuffix(curShop, Math.abs(id));
     return {
-      title: it.jmeno,
+      title: price !== null ? `${it.jmeno} (${price})` : it.jmeno,
       description: it.popis,
       requirements: itemRequirements(items, Math.abs(id)),
       warn: !canWear(computeVlastnosti(character, items, selected), items, Math.abs(id)),
@@ -2385,6 +2435,15 @@ export function runDungeonView(
       onGlobalMapMouseDown(e, x, y);
       return;
     }
+    if (shopUi) {
+      if (!shopUi.haggle) shopUi.bubble = null;
+      onShopMouseDown(e, x, y);
+      return;
+    }
+    if (dialogUi) {
+      onDialogMouseDown(e, x, y);
+      return;
+    }
     if (runeUi) {
       onRuneMouseDown(e, x, y);
       return;
@@ -2539,11 +2598,13 @@ export function runDungeonView(
     // itself draws into (depth 0, lateral 0) — an over-approximation for the
     // sprite-bbox case (a door's own art is usually smaller than the full
     // wall), but far closer than accepting anywhere in the viewport.
+    let touched = false;
     if (rectContains(rectAtDepthLateral(1, 0), x, y)) {
       if (script) {
         scriptTouch();
-        return;
-      }
+        if (touchExt()) return;
+        touched = true;
+      } else {
       lockCancelled = false;
       runSideMacros(state.sector * 4 + state.direction, MC.TOUCHSUC);
       if (lockCancelled) {
@@ -2556,6 +2617,7 @@ export function runDungeonView(
         draw();
       }
       return;
+      }
     }
 
     for (const [button, area] of ARROW_BUTTONS) {
@@ -2569,7 +2631,37 @@ export function runDungeonView(
       throwFly(ctx, heldItem, x - VIEWPORT.x, y - VIEWPORT.y, false, selected + 1);
       heldItem = null;
       draw();
+      return;
     }
+    if (!heldItem && e.button === 0 && y >= 17 && y <= 250 && clkMobAlter()) return;
+    if (touched) draw();
+  }
+
+  function touchExt(): boolean {
+    const side = state.map.sides[state.sector * 4 + state.direction];
+    if (!side) return true;
+    if (side.flags & SD_SEC_VIS && side.sec !== 0) return true;
+    if (side.sec === 0) return (side.flags & SD_THING_IMPS) !== 0 && !(side.oblouk & SD_ITPUSH);
+    return false;
+  }
+
+  function clkMobAlter(): boolean {
+    const mw = mobWorld;
+    if (!mw) return false;
+    let xa = state.sector;
+    let id = mw.mobMap[xa] ?? 0;
+    while (id === 0 || mw.mobs[id - 1]!.dialog === -1) {
+      if (id) id = mw.mobs[id - 1]!.next;
+      if (id === 0 && xa === state.sector) {
+        if (~(state.map.sides[(xa << 2) + state.direction]?.flags ?? 0) & SD_PLAY_IMPS) {
+          xa = state.map.sectors[xa]?.stepNext[state.direction] ?? 0;
+          id = mw.mobMap[xa] ?? 0;
+        } else return false;
+      } else return false;
+    }
+    id--;
+    startDialog(mw.mobs[id]!.dialog, id);
+    return true;
   }
 
   function applyArrow(button: ArrowButton): void {
@@ -2624,6 +2716,18 @@ export function runDungeonView(
     }
     if (globalMap) {
       onGlobalMapMouseMove(x, y);
+      return;
+    }
+    if (!inventoryOpen && !automapView && shopUi) {
+      const before = info;
+      cursorX = x;
+      cursorY = y;
+      shopHover(x, y);
+      if (heldItem || before !== info) draw();
+      return;
+    }
+    if (!inventoryOpen && dialogUi) {
+      onDialogMouseMove(x, y);
       return;
     }
     if (runeUi && !teleportPick) {
@@ -2770,6 +2874,15 @@ export function runDungeonView(
       }
       return;
     }
+    if (shopUi) {
+      if (!shopUi.haggle) shopUi.bubble = null;
+      onShopKeydown(e);
+      return;
+    }
+    if (dialogUi) {
+      onDialogKeydown(e);
+      return;
+    }
     if (runeUi) {
       onRuneKeydown(e);
       return;
@@ -2853,6 +2966,7 @@ export function runDungeonView(
   let lastTickAt = 0;
   let lastChromeTickAt = 0;
   let lastBattleAt = 0;
+  let lastDialogTickAt = 0;
   const GAMESPEED_FASTBATTLE = 2;
   function tickLoop(now: number): void {
     animationFrameId = requestAnimationFrame(tickLoop);
@@ -2869,7 +2983,7 @@ export function runDungeonView(
       if (compassMoved || arrowsMoved || shaken) draw();
     }
     const timerMs = (25 * settings.timerspeed) / TIMERSPEED;
-    if (battle && settings.fastBattle && now - lastBattleAt >= GAMESPEED_FASTBATTLE * timerMs) {
+    if (battle && settings.fastBattle && !dialogUi && !shopUi && now - lastBattleAt >= GAMESPEED_FASTBATTLE * timerMs) {
       lastBattleAt = now;
       battleStep();
       draw();
@@ -2882,6 +2996,15 @@ export function runDungeonView(
       }
       return;
     }
+    if (dialogUi || shopUi) {
+      const ticks = Math.floor((now - lastDialogTickAt) / timerMs);
+      if (ticks > 0) {
+        lastDialogTickAt = now;
+        dialogTick(now, ticks);
+      }
+      return;
+    }
+    lastDialogTickAt = now;
     if (now - lastTickAt < (TICK_MS * settings.timerspeed) / TIMERSPEED) return;
     lastTickAt = now;
     if (statusText && statusText !== bott.text) bottDispText(bott, statusText);
@@ -2902,6 +3025,7 @@ export function runDungeonView(
       if (mobWorld.battle) startBattleNow();
       changed = true;
     }
+    runForcedDialog();
     if (script && !battle && !world.mobControl?.frozen && !levelLoading) {
       scriptCalcGame();
       afterScriptEvent();
@@ -3043,6 +3167,8 @@ export function runDungeonView(
       ending = 'victory';
     },
     fireball: scriptFireball,
+    dialog: (dialog, mob) => startDialog(dialog, mob),
+    shop: (shopId) => enterShop(shopId),
     spin: () => {
       if (!viewTransition) startViewTransition('turn', Math.random() < 0.5 ? -1 : 1);
     },
@@ -3081,6 +3207,7 @@ export function runDungeonView(
     delete scriptWorld.savedEvents;
     buildPlayerMap(script);
     startLevel(script);
+    if (scriptWorld.shops) rerollAllShops(scriptWorld.shops, dialogRnd);
   }
 
   function leaveMap(): void {
@@ -3187,6 +3314,7 @@ export function runDungeonView(
       draw();
       return;
     }
+    if (forceStartDialog) s.cancelPass = true;
     if (s.cancelPass || !globEvent(s, MAGLOB_ONSTEP, state.sector, state.direction)) {
       afterScriptEvent();
       draw();
@@ -3252,6 +3380,7 @@ export function runDungeonView(
     checkPlayersPlace(s, 1);
     s.cancelPass = false;
     s.passZavora = false;
+    runForcedDialog();
     if (battle && state.sector !== before) moverStepped(battle);
     if (mobWorld) syncParty(mobWorld);
     if (mobWorld?.battle && !battle) startBattleNow();
@@ -3761,6 +3890,733 @@ export function runDungeonView(
     else drawPowerBar(ctx, assets, ui.powers, null);
   }
 
+  let dialogVm: Dialog | null = null;
+  let dialogUi: {
+    mode: 'text' | 'who' | 'dark' | 'wait';
+    p1: number;
+    until: number;
+    gtime: number;
+    backPic: ImageData | null;
+    anim: { player: MgifPlayer; speed: number; rep: number; cntr: number; spdc: number; frame: ImageData; data: Uint8Array } | null;
+  } | null = null;
+  let forceStartDialog: { dialog: number; mob: number } | null = null;
+  let shopUi: {
+    shop: Shop;
+    topItem: number;
+    map: number[];
+    pos: number[];
+    curOwner: number;
+    sector: number;
+    bubble: string | null;
+    haggle: { win: HaggleWindow; args: { cena: number; puvod: number; pocet: number; posledni: number; money: number; mode: number }; done: (r: HaggleResult) => void } | null;
+  } | null = null;
+  let curShop: Shop | null = null;
+
+  function dialogRnd(n: number): number {
+    return mobWorld ? mobWorld.rnd(n) : n > 0 ? Math.floor(Math.random() * n) : 0;
+  }
+
+  function texty(n: number): string {
+    return scriptWorld?.systemTexts.get(n) ?? '';
+  }
+
+  function qItemSlot(c: Character, itnum: number): { list: 'inv' | 'wearing'; index: number } | null {
+    for (let j = 0; j < c.invSize; j++) if (c.inv[j] === itnum) return { list: 'inv', index: j };
+    for (let j = 0; j < c.wearing.length; j++) if (c.wearing[j] === itnum) return { list: 'wearing', index: j };
+    for (let j = 0; j < c.rings.length; j++) if (c.rings[j] === itnum) return { list: 'wearing', index: j };
+    return null;
+  }
+
+  function qItem(itnum: number): { member: number; list: 'inv' | 'wearing'; index: number } | null {
+    itnum++;
+    for (let i = 0; i < party.length; i++) {
+      const slot = qItemSlot(party[i]!, itnum);
+      if (slot) return { member: i, ...slot };
+    }
+    return null;
+  }
+
+  function unaffectDemons(): void {
+    const g = magic;
+    if (!g) return;
+    withParty((fighters) => {
+      fighters.forEach((f, i) => {
+        if (isDemon(f)) unaffectDemon(g, i);
+      });
+    });
+  }
+
+  const dialogHost: DialogHost = {
+    wrap: (text, width) => (chrome.bold ? zalamovani(chrome.bold, text, width).lines : [text]),
+    texty,
+    levelText: (n) => levelTexts.get(n) ?? '',
+    rnd: dialogRnd,
+    withParty: (fn) => withParty((fighters) => fn(fighters)),
+    recalc: (f) => recalcFighter(f as Fighter, world.items ?? []),
+    maxHlad: (f) => maxHlad(f.vlastnosti),
+    maxZizen: (f) => maxZizen(f.vlastnosti),
+    weaponSkill: (level) => WEAPON_SKILL[level] ?? 0,
+    money: () => scriptWorld?.globals.money ?? 0,
+    setMoney: (value) => {
+      if (scriptWorld) scriptWorld.globals.money = value;
+    },
+    runes: scriptWorld?.globals.runes ?? new Uint8Array(5),
+    hasItem: (item) => qItem(item) !== null,
+    createItem: (item) => {
+      scriptHost.placePicked();
+      heldItem = [item + 1];
+    },
+    destroyItem: (item) => {
+      const q = qItem(item);
+      if (!q) return;
+      party = party.map((m, i) => {
+        if (i !== q.member) return m;
+        const list = [...m[q.list]];
+        list[q.index] = 0;
+        return { ...m, [q.list]: list };
+      });
+    },
+    addToBook: (odst) => {
+      const book = scriptWorld?.book;
+      if (!book || !scriptWorld) return;
+      scriptWorld.bookPage = (book.countPages() & ~1) + 1;
+      void addTextToBook(BOOK_TEXTS, odst);
+    },
+    startBattle: () => {
+      const m = dialogVm && dialogVm.mob !== -1 ? mobWorld?.mobs[dialogVm.mob] : undefined;
+      if (m) m.vlajky |= MOB_IN_BATTLE;
+      if (mobWorld) mobWorld.battle = true;
+    },
+    delayAction: (sector, dir) => {
+      if (script) delayAction(script, 0, sector, dir, 0, 0, 0);
+    },
+    teleportGroup: (sector, dir) => {
+      if (script) {
+        recheckButton(script, state.sector, true);
+        recheckButton(script, sector, true);
+      }
+      state = { ...state, sector, direction: (dir & 3) as DungeonState['direction'] };
+      if (script) buildPlayerMap(script);
+    },
+    picture: () => undefined,
+    runAnim: (name, speed, rep) => {
+      if (!dialogUi) return;
+      dialogUi.anim = null;
+      const data = magicData?.extract(name.toUpperCase());
+      const player = data ? openMgif(data) : null;
+      if (player && data) dialogUi.anim = { player, speed, rep, cntr: rep, spdc: 0, frame: new ImageData(ANIM_WIDTH, ANIM_HEIGHT), data };
+    },
+    story: (text) => scriptHost.story?.(text),
+    join: (index) => {
+      const template = scriptWorld?.templates?.[index];
+      if (!template || party.length >= MAX_PARTY_SIZE) return true;
+      party = [...party, { ...template, groupnum: 1 }];
+      return false;
+    },
+    drop: (index) => {
+      if (index < 0 || index >= MAX_PARTY_SIZE) return true;
+      if (index < party.length) {
+        party = party.filter((_, i) => i !== index);
+        if (selected >= party.length) selected = Math.max(0, party.length - 1);
+      }
+      return false;
+    },
+    isall: () => true,
+    setEnableGlmap: (value) => {
+      if (scriptWorld) scriptWorld.globals.enableGlmap = value !== 0;
+    },
+    viewSector: () => state.sector,
+    castSpell: (spell, cil) => withMagic((g) => addSpell(g, spell, cil, cil, true)),
+    spellSound: (name) => world.sounds?.bank.play(name.toUpperCase(), 1),
+    error: (text) => console.warn(text),
+  };
+
+  function startDialog(dialog: number, mob: number): void {
+    if (battle) callDialogNow(dialog, mob);
+    else forceStartDialog = { dialog, mob };
+  }
+
+  function runForcedDialog(): void {
+    if (!forceStartDialog || dialogUi || shopUi) return;
+    const f = forceStartDialog;
+    forceStartDialog = null;
+    callDialogNow(f.dialog, f.mob);
+  }
+
+  function dialogMobFlags(mob: number): Mob | undefined {
+    return mob > -1 ? mobWorld?.mobs[mob] : undefined;
+  }
+
+  function dialogStep(fn: () => DialogStop): void {
+    let stop: DialogStop;
+    try {
+      stop = fn();
+    } catch (err) {
+      console.error(err);
+      stop = { kind: 'exit' };
+    }
+    handleDialogStop(stop);
+  }
+
+  function callDialogNow(entr: number, mob: number): void {
+    if (!scriptWorld?.dialogs || !chrome.dialog || !chrome.bold) return;
+    dialogVm ??= createDialog(scriptWorld.dialogs, scriptWorld.globals.flags);
+    const vm = dialogVm;
+    const backPic = createBackPic(ctx.getImageData(0, 0, canvas.width, canvas.height));
+    unaffectDemons();
+    scriptHost.placePicked();
+    dialogUi = { mode: 'text', p1: 0, until: 0, gtime: 0, backPic, anim: null };
+    dialogStep(() => callDialog(vm, dialogHost, entr, mob, dialogMobFlags(mob)));
+  }
+
+  function handleDialogStop(stop: DialogStop): void {
+    const ui = dialogUi;
+    if (!ui || !dialogVm) return;
+    switch (stop.kind) {
+      case 'select':
+        ui.mode = 'text';
+        break;
+      case 'askWho':
+        ui.mode = 'who';
+        ui.p1 = stop.p1;
+        break;
+      case 'dark':
+        ui.mode = 'dark';
+        ui.until = performance.now() + stop.time * 50 * settings.timerspeed;
+        ui.gtime = stop.gtime;
+        break;
+      case 'sleep': {
+        ui.mode = 'wait';
+        const globals = scriptWorld?.globals;
+        const st = globals ? (((globals.sleepTicks = stop.hours * HODINA), startSleep(sleepHost(globals)))) : null;
+        if (!st) {
+          dialogStep(() => doDialog(dialogVm!, dialogHost));
+          return;
+        }
+        sleeping = { state: st, text: '', wait: 0, broken: false, done: () => dialogStep(() => doDialog(dialogVm!, dialogHost)) };
+        break;
+      }
+      case 'exit':
+        closeDialog();
+        return;
+    }
+    draw();
+  }
+
+  function closeDialog(): void {
+    const vm = dialogVm;
+    if (!vm) return;
+    const shopId = exitDialog(vm, dialogMobFlags(vm.mob));
+    dialogUi = null;
+    if (shopId !== -1 && !battle) enterShop(shopId);
+    draw();
+  }
+
+  function dialogTick(now: number, ticks: number): void {
+    const ui = dialogUi;
+    if (!ui || !dialogVm) return;
+    if (ui.anim) {
+      const a = ui.anim;
+      for (let t = 0; t < ticks && ui.anim; t++) {
+        if (!a.spdc) {
+          if (!mgifPlay(a.player)) {
+            a.rep--;
+            if (!a.cntr && a.rep) a.player = openMgif(a.data) ?? a.player;
+            else ui.anim = null;
+          }
+          for (let i = 0; i < ANIM_WIDTH * ANIM_HEIGHT; i++) {
+            const c = a.player.buffer[i]! & 0x7fff;
+            a.frame.data[i * 4] = (((c >> 10) & 31) << 3) | ((c >> 12) & 7);
+            a.frame.data[i * 4 + 1] = (((c >> 5) & 31) << 3) | ((c >> 7) & 7);
+            a.frame.data[i * 4 + 2] = ((c & 31) << 3) | ((c >> 2) & 7);
+            a.frame.data[i * 4 + 3] = 255;
+          }
+          a.spdc = a.speed;
+        }
+        a.spdc--;
+      }
+      draw();
+    }
+    if (ui.mode === 'dark' && now >= ui.until) {
+      const gtime = ui.gtime;
+      if (scriptWorld) scriptWorld.globals.gameTime += darkScreenTime(gtime);
+      withParty((fighters) => darkScreenRegen(fighters, gtime));
+      ui.mode = 'text';
+      dialogStep(() => doDialog(dialogVm!, dialogHost));
+    }
+  }
+
+  function dialogContinue(): void {
+    if (!dialogVm) return;
+    dialogStep(() => dialogCont(dialogVm!, dialogHost));
+  }
+
+  function canSelectDialogPlayer(m: Character): boolean {
+    const lives = m.lives ?? 1;
+    if (dialogVm?.deadPlayers) return lives === 0;
+    return !(lives === 0 && (m.kondice ?? 1) === 0);
+  }
+
+  function onDialogMouseDown(e: MouseEvent, x: number, y: number): void {
+    const ui = dialogUi;
+    const vm = dialogVm;
+    if (!ui || !vm) return;
+    if (ui.mode === 'who') {
+      if (e.button === 2) {
+        dialogStep(() => resumeAskWho(vm, dialogHost, ui.p1, -1));
+        return;
+      }
+      if (e.button !== 0) return;
+      const slot = partySlotAt(x, y);
+      if (slot !== null && canSelectDialogPlayer(party[slot]!)) {
+        ui.mode = 'text';
+        dialogStep(() => resumeAskWho(vm, dialogHost, ui.p1, slot));
+      }
+      return;
+    }
+    if (ui.mode !== 'text' || e.button !== 0) return;
+    if (rectContains(TOPBAR_BUTTONS.konec, x, y)) {
+      konec();
+      return;
+    }
+    if (rectContains(TOPBAR_BUTTONS.nastaveni, x, y)) {
+      gameSetup();
+      return;
+    }
+    if (rectContains(TOPBAR_BUTTONS.obnov, x, y)) {
+      dialogUi = null;
+      loadGame();
+      return;
+    }
+    const yr = dialogTextAt(x, y);
+    if (yr === null) return;
+    const r = caseClick(vm, yr, true);
+    if (r === 'cont') dialogContinue();
+    else if (r === 'redraw') draw();
+  }
+
+  function onDialogMouseMove(x: number, y: number): void {
+    const vm = dialogVm;
+    if (!vm || dialogUi?.mode !== 'text') return;
+    const yr = dialogTextAt(x, y);
+    if (yr !== null && caseClick(vm, yr, false) === 'redraw') draw();
+  }
+
+  function onDialogKeydown(e: KeyboardEvent): void {
+    const ui = dialogUi;
+    const vm = dialogVm;
+    if (!ui || !vm || ui.mode !== 'text') return;
+    switch (e.code) {
+      case 'Escape':
+        konec();
+        return;
+      case 'KeyW':
+      case 'ArrowUp':
+        e.preventDefault();
+        dialogKey(vm, 'up');
+        draw();
+        return;
+      case 'KeyS':
+      case 'ArrowDown':
+        e.preventDefault();
+        dialogKey(vm, 'down');
+        draw();
+        return;
+      case 'Enter':
+      case 'Space':
+        e.preventDefault();
+        dialogContinue();
+        return;
+      case 'F3':
+        e.preventDefault();
+        dialogUi = null;
+        loadGame();
+        return;
+      case 'F1':
+        e.preventDefault();
+        gameSetup();
+        return;
+    }
+  }
+
+  function drawDialog(): void {
+    const vm = dialogVm;
+    const ui = dialogUi;
+    if (!vm || !ui || !chrome.dialog || !chrome.bold) return;
+    drawDialogScreen(ctx, vm, chrome.dialog, chrome.bold, ui.backPic, () => {
+      drawTopBar();
+      drawBottomBar();
+    }, ui.anim?.frame ?? null);
+    if (ui.mode === 'dark') bar32(ctx, 0, 17, 639, 377, 0);
+  }
+
+  function rebuildKeepers(): void {
+    const su = shopUi;
+    if (!su) return;
+    const r = rebuildKeepersItems(su.shop, su.topItem);
+    su.topItem = r.topItem;
+    su.map = r.map;
+    su.pos = r.pos;
+  }
+
+  function enterShop(shopid: number): void {
+    unaffectDemons();
+    if (party.length === 0) return;
+    if (battle) return;
+    const shop = scriptWorld?.shops?.find((s) => s.shopId === shopid);
+    if (!shop || !chrome.shop) return;
+    selected = 0;
+    statsMode = false;
+    curShop = shop;
+    shopUi = { shop, topItem: 0, map: [], pos: [], curOwner: heldItem ? 1 : 0, sector: state.sector, bubble: null, haggle: null };
+    rebuildKeepers();
+    if (script) script.cancelPass = true;
+    info = null;
+    draw();
+  }
+
+  function exitShop(): void {
+    const su = shopUi;
+    if (!su) return;
+    if (su.curOwner === -1) heldItem = null;
+    shopUi = null;
+    info = null;
+    draw();
+  }
+
+  function playObchod(): void {
+    world.sounds?.bank.play('OBCHOD.WAV', 1);
+  }
+
+  function putToSelected(member: number): boolean {
+    const m = party[member];
+    if (!m || !heldItem) return false;
+    const { character, leftover } = depositItems(m, heldItem, world.items ?? [], neprezbrojit());
+    party = party.map((p, i) => (i === member ? character : p));
+    heldItem = leftover.length > 0 ? [...leftover] : null;
+    return leftover.length === 0;
+  }
+
+  function smlouvatDlg(cena: number, puvod: number, pocet: number, posledni: number, mode: number, done: (r: HaggleResult) => void): void {
+    const su = shopUi;
+    if (!su) return;
+    su.haggle = { win: openHaggle(cena), args: { cena, puvod, pocet, posledni, money: scriptWorld?.globals.money ?? 0, mode }, done };
+    draw();
+  }
+
+  function finishHaggle(ok: boolean): void {
+    const hg = shopUi?.haggle;
+    if (!hg || !shopUi) return;
+    shopUi.haggle = null;
+    const r = haggleResult(ok ? hg.win.text : null, hg.args, texty, dialogRnd);
+    if (r.noMoney) {
+      message([texty(104), texty(78)], texty(100), 0, 0, () => hg.done(r));
+      return;
+    }
+    hg.done(r);
+  }
+
+  function applyHaggle(r: HaggleResult, pp: number): number {
+    const su = shopUi!;
+    const st = su.shop.state[pp]!;
+    if (r.canceled) return -1;
+    if (r.message) {
+      su.bubble = r.message;
+      st.previousPrice = r.hprice & 0xffff;
+      return -1;
+    }
+    return r.hprice;
+  }
+
+  function shopKeeperAction(xa: number, ya: number, fast: boolean): boolean {
+    const su = shopUi;
+    if (!su) return false;
+    const globals = scriptWorld?.globals;
+    if (heldItem === null) {
+      const i = keeperSlotAt(xa, ya);
+      if (i === null) return false;
+      const j = su.map[i] ?? 0;
+      if (!j) return false;
+      heldItem = [j];
+      su.map[i] = 0;
+      su.curOwner = -1;
+      if (fast && globals && getSellPrice(su.shop, heldItem[0]!) <= globals.money) {
+        playObchod();
+        globals.money -= getSellPrice(su.shop, heldItem[0]!);
+        sellItem(su.shop, heldItem[0]!);
+        if (putToSelected(selected)) heldItem = null;
+        rebuildKeepers();
+        su.curOwner = heldItem !== null ? 1 : 0;
+      }
+      draw();
+      return true;
+    } else if (su.curOwner === -1) {
+      heldItem = null;
+      rebuildKeepers();
+      su.curOwner = 0;
+      draw();
+      return true;
+    }
+    const items = world.items ?? [];
+    if (heldItem.length > 1) {
+      message([texty(100), texty(80)], '', 0, 0, () => draw());
+      return true;
+    }
+    const z = heldItem[0]!;
+    let price = makeOffer(su.shop, z);
+    if (!price) {
+      message([texty(103).replace('%s', items[z - 1]?.jmeno ?? ''), texty(80)], '', 0, 0, () => draw());
+      return true;
+    }
+    const pp = productIndex(su.shop, z);
+    const finish = (finalPrice: number) => {
+      if (finalPrice >= 0 && shopUi && globals) {
+        shopUi.shop.state[pp]!.previousPrice = 0;
+        playObchod();
+        buyItem(shopUi.shop, z);
+        heldItem = null;
+        globals.money += finalPrice;
+        rebuildKeepers();
+      }
+      draw();
+    };
+    message([texty(102).replace('%d', String(price)), texty(77), texty(230), texty(78)], texty(118), 0, 2, (p) => {
+      if (p === 2) price = -1;
+      if (p === 1) {
+        const prod = su.shop.list[pp]!;
+        const st = su.shop.state[pp]!;
+        smlouvatDlg(price, prod.cena, st.count, st.previousPrice, 0, (r) => finish(applyHaggle(r, pp)));
+        return;
+      }
+      finish(price);
+    });
+    return true;
+  }
+
+  function shopBagAction(xr: number, yr: number, fast: boolean): boolean {
+    const su = shopUi;
+    const character = party[selected];
+    if (!su || !character) return false;
+    const items = world.items ?? [];
+    const globals = scriptWorld?.globals;
+    if (su.curOwner > -1) {
+      const pos = bagSlotAt(xr, yr);
+      if (pos >= character.invSize) return false;
+      applyInventory(bagClick(character, heldItem, pos, items, selected, world.combinations ? { combinations: world.combinations } : {}));
+      su.curOwner = heldItem !== null ? 1 : 0;
+      if (heldItem && heldItem.length === 1 && fast && globals) {
+        const z = heldItem[0]!;
+        const price = makeOffer(su.shop, z);
+        if (price) {
+          playObchod();
+          buyItem(su.shop, z);
+          heldItem = null;
+          globals.money += price;
+          rebuildKeepers();
+        }
+      }
+      draw();
+      return true;
+    }
+    if (!heldItem || !globals) return false;
+    const z = heldItem[0]!;
+    let price = getSellPrice(su.shop, z);
+    const pp = productIndex(su.shop, z);
+    if (pp < 0) return false;
+    if (!price) return false;
+    const finish = (finalPrice: number) => {
+      if (finalPrice >= 0 && shopUi) {
+        playObchod();
+        globals.money -= finalPrice;
+        sellItem(shopUi.shop, z);
+        rebuildKeepers();
+        const ch = party[selected];
+        if (ch) applyInventory(bagClick(ch, heldItem, bagSlotAt(xr, yr), items, selected, world.combinations ? { combinations: world.combinations } : {}));
+        shopUi.curOwner = heldItem !== null ? 1 : 0;
+      } else shopKeeperAction(0, 0, false);
+      draw();
+    };
+    const choose = (p: number) => {
+      if (p === 1) {
+        const prod = su.shop.list[pp]!;
+        const st = su.shop.state[pp]!;
+        smlouvatDlg(price, prod.cena, st.count, st.previousPrice, 1, (r) => finish(applyHaggle(r, pp)));
+        return;
+      }
+      if (p === 2) price = -1;
+      finish(price);
+    };
+    if (price > globals.money) message([texty(104), texty(230), texty(78)], '', 0, 1, (p) => choose(p + 1));
+    else message([texty(101).replace('%d', String(price)), texty(77), texty(230), texty(78)], texty(118), 0, 2, choose);
+    return true;
+  }
+
+  function shopBlockClick(id: number): void {
+    const su = shopUi;
+    if (!su) return;
+    su.topItem = id === 1 ? blockBack(su.shop, su.topItem) : blockNext(su.shop, su.topItem);
+    rebuildKeepers();
+    draw();
+  }
+
+  function shopChangePlayer(slot: number, button: number): void {
+    const su = shopUi;
+    const p = party[slot];
+    if (!su || !p) return;
+    if (button === 0) {
+      const j = selected;
+      selected = slot;
+      if (slot === j && su.curOwner > -1) {
+        openInventory(slot);
+        draw();
+      } else draw();
+    } else if (heldItem && su.curOwner > -1) {
+      if (putToSelected(slot)) heldItem = null;
+      draw();
+    } else if (!heldItem) exitShop();
+  }
+
+  function shopHover(x: number, y: number): void {
+    const su = shopUi;
+    if (!su) return;
+    const i = heldItem ? null : keeperHoverAt(x, y);
+    if (i !== null && i < SHOP_SLOTS && su.map[i]) {
+      const j = su.map[i] - 1;
+      const it = world.items?.[j];
+      const character = party[selected];
+      if (it && character) {
+        const items = world.items ?? [];
+        info = {
+          title: `${it.jmeno} (${keeperPrice(su.shop, su.pos[i]!)})`,
+          description: it.popis,
+          requirements: itemRequirements(items, j + 1),
+          warn: !canWear(computeVlastnosti(character, items, selected), items, j + 1),
+        };
+      }
+      return;
+    }
+    updateInventoryInfo(x, y);
+  }
+
+  function onShopMouseDown(e: MouseEvent, x: number, y: number): void {
+    const su = shopUi;
+    if (!su) return;
+    if (su.haggle) {
+      if (e.button !== 0) return;
+      const id = haggleButtonAt(x, y);
+      su.haggle.win.pressed = id;
+      if (id === null && x >= HAGGLE_INPUT.x && x <= HAGGLE_INPUT.x + HAGGLE_INPUT.xs && y >= HAGGLE_INPUT.y && y <= HAGGLE_INPUT.y + HAGGLE_INPUT.ys && chrome.bold) {
+        let xpos = 0;
+        let c = 0;
+        const text = su.haggle.win.text;
+        for (; c < text.length; c++) {
+          xpos += textWidth(chrome.bold, text[c]!);
+          if (xpos > x - HAGGLE_INPUT.x) break;
+        }
+        su.haggle.win.cursor = c;
+      }
+      draw();
+      return;
+    }
+    const slot = partySlotAt(x, y);
+    const fast = e.ctrlKey;
+    if (y >= 378 && x >= 54 && x <= 497 && (e.button === 0 || e.button === 2)) {
+      if (slot !== null) {
+        shopChangePlayer(slot, e.button);
+        return;
+      }
+    }
+    if (e.button === 2) {
+      exitShop();
+      return;
+    }
+    if (e.button !== 0) return;
+    if (rectContains(BAG_RECT, x, y) && shopBagAction(x - INV_X, y - INV_Y, fast)) return;
+    if (rectContains(SHOP_BLOCK_BACK, x, y)) {
+      shopBlockClick(1);
+      return;
+    }
+    if (rectContains(SHOP_BLOCK_NEXT, x, y)) {
+      shopBlockClick(2);
+      return;
+    }
+    if ((rectContains(SHOP_KEEPER_RECT, x, y) || rectContains(SHOP_KEEPER_LEFT, x, y)) && shopKeeperAction(x, y, fast)) return;
+    if (rectContains(TOPBAR_BUTTONS.map, x, y)) {
+      openAutomap();
+      return;
+    }
+    if (rectContains(TOPBAR_BUTTONS.nastaveni, x, y)) {
+      gameSetup();
+      return;
+    }
+    if (rectContains(TOPBAR_BUTTONS.konec, x, y)) konec();
+  }
+
+  function onShopMouseUp(x: number, y: number): boolean {
+    const hg = shopUi?.haggle;
+    if (!hg) return false;
+    const pressed = hg.win.pressed;
+    hg.win.pressed = null;
+    if (pressed !== null && haggleButtonAt(x, y) === pressed) finishHaggle(pressed !== HAGGLE_CANCEL.id);
+    else draw();
+    return true;
+  }
+
+  function onShopKeydown(e: KeyboardEvent): void {
+    const su = shopUi;
+    if (!su) return;
+    if (su.haggle) {
+      e.preventDefault();
+      const r = haggleKey(su.haggle.win, e);
+      if (r) finishHaggle(r === 'ok');
+      else draw();
+      return;
+    }
+    switch (e.code) {
+      case 'Escape':
+        exitShop();
+        return;
+      case 'Space': {
+        e.preventDefault();
+        if (rectContains(BAG_RECT, cursorX, cursorY)) shopBagAction(cursorX - INV_X, cursorY - INV_Y, true);
+        else if (rectContains(SHOP_KEEPER_RECT, cursorX, cursorY) || rectContains(SHOP_KEEPER_LEFT, cursorX, cursorY)) shopKeeperAction(cursorX, cursorY, true);
+        return;
+      }
+      case 'KeyD':
+      case 'ArrowRight':
+        shopBlockClick(2);
+        return;
+      case 'KeyA':
+      case 'ArrowLeft':
+        shopBlockClick(1);
+        return;
+    }
+  }
+
+  function drawShop(): void {
+    const su = shopUi;
+    const assets = chrome.shop;
+    const character = party[selected];
+    if (!su || !assets || !chrome.bold) return;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    const items = world.items ?? [];
+    if (character) drawBag(ctx, { character, vls: computeVlastnosti(character, items, selected), items, statsMode: false, info: null }, inventoryAssets);
+    displayKeepersItems(ctx, su.shop, su.map, items, assets.panel, chrome.bold, (n) => inventoryAssets.icon?.(n));
+    drawTopBar();
+    drawBottomBar();
+    if (!statusText && chrome.okno && party[selected]) {
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(54 + chrome.okno.width * selected + 3 + 0.5, BOTTOM_BAR.y + 12 + 0.5, 54, 75);
+    }
+    const pic = assets.picture(su.shop.picture);
+    if (pic) ctx.putImageData(pic, SHOP_PICTURE_X, SHOP_PICTURE_Y);
+    if (info) drawInfoBox(ctx, info, inventoryAssets);
+    if (su.bubble && pic && chrome.automap?.tiny) showBuble(ctx, chrome.automap.tiny, SHOP_PICTURE_X, SHOP_PICTURE_Y + pic.height, pic.width, su.bubble);
+    if (su.haggle) drawHaggle(ctx, su.haggle.win, chrome.bold, chrome.wintxtr, texty);
+  }
+
   function dispose(): void {
     if (demonDeath.handler === onDemonDeath) delete demonDeath.handler;
     canvas.style.transform = '';
@@ -3824,6 +4680,12 @@ export function runDungeonView(
       case 'sleep':
         clkSleep();
         sleepTick(0);
+        break;
+      case 'dialog':
+        callDialogNow(512, -1);
+        break;
+      case 'shop':
+        enterShop(6);
         break;
       case 'setup':
         gameSetup();

@@ -72,6 +72,7 @@ export interface MobWorld {
   areaCast?: (spell: number, sector: number, owner: number) => void;
   hlubinaLevel?: number;
   busy?: () => boolean;
+  startDialog?: (dialog: number, mob: number) => void;
 }
 
 export interface SpecTexture {
@@ -1037,7 +1038,8 @@ export function mobAlter(world: MobWorld, sector: number): boolean {
     const index = num - MOB_START;
     if (index < 0) return 0xff;
     const mob = world.mobs[index]!;
-    if (!(mob.dialog > -1 && ~mob.vlajky & MOB_PASSABLE) && mob.stayStrategy & MOB_WATCH) {
+    if (mob.dialog > -1 && ~mob.vlajky & MOB_PASSABLE) world.startDialog?.(mob.dialog, index);
+    else if (mob.stayStrategy & MOB_WATCH) {
       stopMob(world, mob);
       world.battle = true;
     }

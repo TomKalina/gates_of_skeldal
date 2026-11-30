@@ -71,6 +71,8 @@ const ALLOWED_DEV_MAPS = new Set([
   'LESDRIA2.ENC',
   'KNIHA.ENC',
   'GLOBMAP.DAT',
+  'DIALOGY.DAT',
+  'SHOPS.DAT',
 ]);
 
 function serveLocalGameData(): Plugin {

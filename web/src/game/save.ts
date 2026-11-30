@@ -2,6 +2,7 @@ import type { Character } from './party';
 import type { SerializedStore } from './map-state';
 import { MAX_SLEEP, type GlobalEventDef, type ScriptGlobals } from './map-script';
 import type { SavedSpell } from './magic';
+import type { SavedDialogInfo } from './dialogs';
 
 // A single implicit localStorage slot — there's no save-slot picker UI,
 // and no inventory/combat state exists yet to persist beyond position and
@@ -26,6 +27,8 @@ export interface DungeonSave {
     showLives?: boolean;
     book?: string[] | null;
     enableGlmap?: boolean;
+    dialog?: SavedDialogInfo;
+    shops?: number[];
   };
 }
 

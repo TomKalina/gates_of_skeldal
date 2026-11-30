@@ -33,6 +33,9 @@ import { Book } from './game/book';
 import { defaultSettings, type GameSettings } from './game/setup-screen';
 import { hiColorTexture, paletteShadow, rgb888, shadedTexture, type HiColorTexture, type MobSprites, type Rgb, type ShadedTexture, type SpriteFrame, type View3dTextures } from './engine/view3d';
 import { parseLegacyMobTable, parseMobPlacements, type Mob } from './game/mobs';
+import { loadDialogInfo, parseDialogData } from './game/dialogs';
+import { loadSavedShops, parseShops } from './game/shops';
+import { decodeHiPicture } from './game/dialog-screen';
 
 const START_MAP = 'LESPRED.MAP'; // skeldal.c: default_map, the real new-game starting map
 
@@ -529,6 +532,19 @@ function loadDungeonChromeAssets(archive: DDLArchive, deskPanel: ImageData | und
       ...(fontLitt5 ? { litt5: parseBitmapFont(fontLitt5) } : {}),
     };
   }
+  const hiPictures = new Map<string, ImageData | undefined>();
+  const hiPicture = (name: string): ImageData | undefined => {
+    const key = name.toUpperCase();
+    if (!hiPictures.has(key)) {
+      const raw = archive.extract(key);
+      hiPictures.set(key, raw ? decodeHiPicture(raw) : undefined);
+    }
+    return hiPictures.get(key);
+  };
+  const dialogBackground = loadIndexedImage(archive, 'DIALOG.PCX');
+  if (dialogBackground) assets.dialog = { background: dialogBackground, picture: hiPicture };
+  const shopPanel = loadIndexedImage(archive, 'SHOP.PCX');
+  if (shopPanel) assets.shop = { panel: shopPanel, picture: hiPicture };
   if (tiny) {
     const pictures = new Map<string, IndexedImage | undefined>();
     assets.globmap = {
@@ -750,7 +766,18 @@ async function enterDungeon(
   const [kouzlaBuffer, postavyBuffer] = await Promise.all([tryAutoLoadMap('KOUZLA.DAT'), tryAutoLoadMap('POSTAVY.DAT')]);
   const postavyText = postavyBuffer ? kamenickyToUnicode(new Uint8Array(postavyBuffer)) : '';
   if (!save) globals.runes.set(allRunes ? [0x7f, 0x7f, 0x7f, 0x7f, 0x7f] : parsePostavyRunes(postavyText));
-  const magic = kouzlaBuffer ? loadMagicData(archive, new Uint8Array(kouzlaBuffer), postavyText ? parsePostavyDat(postavyText, itemsFile?.items ?? []) : []) : undefined;
+  const templates = postavyText ? parsePostavyDat(postavyText, itemsFile?.items ?? []) : [];
+  const magic = kouzlaBuffer ? loadMagicData(archive, new Uint8Array(kouzlaBuffer), templates) : undefined;
+  scriptWorld.templates = templates;
+  const [dialogsBuffer, shopsBuffer] = await Promise.all([tryAutoLoadMap('DIALOGY.DAT'), tryAutoLoadMap('SHOPS.DAT')]);
+  if (dialogsBuffer) {
+    scriptWorld.dialogs = parseDialogData(new Uint8Array(dialogsBuffer));
+    loadDialogInfo(scriptWorld.dialogs, save?.script?.dialog);
+  }
+  if (shopsBuffer) {
+    scriptWorld.shops = parseShops(shopsBuffer);
+    loadSavedShops(scriptWorld.shops, save?.script?.shops);
+  }
   const view = runDungeonView(
     ctx,
     { map, sector: start?.sector ?? map.startSector, direction: start?.direction ?? (map.startDirection as Direction) },
