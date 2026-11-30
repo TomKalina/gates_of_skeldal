@@ -28,6 +28,16 @@ const DEFAULT_POSITIONS = [
   'stryga:SKRETI.MAP:287:2',
   'mobside:SKRETI.MAP:290:3',
   'runes:LESPRED.MAP:18:0:runes',
+  'text:LESPRED.MAP:18:0:text',
+  'quit:LESPRED.MAP:18:0:quit',
+  'setup:LESPRED.MAP:18:0:setup',
+  'sleep:LESPRED.MAP:18:0:sleep',
+  'book:LESPRED.MAP:18:0:book',
+  'book2:LESPRED.MAP:18:0:book2',
+  'notes:LESPRED.MAP:18:0:notes',
+  'globbtn:LESPRED.MAP:18:0:globbtn',
+  'globmap:LESPRED.MAP:18:0:globmap',
+  'minimap:LESPRED.MAP:82:1:minimap',
 ];
 
 function parsePosition(spec) {
