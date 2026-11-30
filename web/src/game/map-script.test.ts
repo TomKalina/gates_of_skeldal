@@ -21,6 +21,7 @@ import {
   cancelAction,
   checkPlayersPlace,
   checkPostavyTeleport,
+  postavyTeleportEffect,
   createItemMoney,
   createMapScript,
   delayAction,
@@ -396,6 +397,23 @@ describe('sectors', () => {
     s.host.pos = { sector: 2, dir: 1 };
     checkPostavyTeleport(s);
     expect(s.host.pos).toEqual({ sector: 4, dir: 3 });
+  });
+
+  it('a running teleport effect blocks the next one like the zavora in postavy_teleport_effect', () => {
+    const map = corridor(5);
+    const s = script(map);
+    const calls: boolean[] = [];
+    let busy = false;
+    s.host.teleportEffect = (effect) => {
+      calls.push(effect);
+      return !busy;
+    };
+    postavyTeleportEffect(s, 4, 2, 3, true);
+    expect(s.host.pos).toEqual({ sector: 4, dir: 2 });
+    busy = true;
+    postavyTeleportEffect(s, 3, 1, 3, false);
+    expect(s.host.pos).toEqual({ sector: 4, dir: 2 });
+    expect(calls).toEqual([true, false]);
   });
 
   it('pits drop the party to the sector tag with damage', () => {

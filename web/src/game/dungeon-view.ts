@@ -973,7 +973,9 @@ export function runDungeonView(
   const magicState = createMagicState();
   let magicFighters: Fighter[] = [];
   let activeFighters: Fighter[] | null = null;
-  let spellAnim: { player: MgifPlayer; last: boolean } | null = null;
+  let spellAnim: { player: MgifPlayer; last: boolean; name: string } | null = null;
+  let teleEffect: { sector: number; direction: number; counter: number; started: boolean; moved: boolean; blank: boolean } | null = null;
+  let virSpin: { smer: 1 | -1; left: number } | null = null;
   let pendingAnim: string | null = null;
   let magicBusy = false;
   let spellIconPhase = 0;
@@ -1975,8 +1977,9 @@ export function runDungeonView(
       const picnum = world.items?.[itemNumber - 1]?.vLetu[(smr << 2) + fly.animPos] ?? 0;
       return picnum ? raster.fly?.get(picnum) : raster.item.get(itemNumber);
     };
-    const viewSector = magicState.halucination ? magicState.halSector : state.sector;
-    const viewDirection = magicState.halucination ? magicState.halDir : state.direction;
+    const shown = teleEffect && !teleEffect.moved ? teleEffect : teleEffect?.blank ? { sector: 0, direction: state.direction } : state;
+    const viewSector = magicState.halucination ? magicState.halSector : shown.sector;
+    const viewDirection = magicState.halucination ? magicState.halDir : shown.direction;
     renderScene(frame, { map: state.map, textures: raster, sector: viewSector, direction: viewDirection, ...(mobs ? { mobs } : {}), flies: visibleFlies, flySprite, spectxtrs: mobWorld?.spectxtrs ?? [] });
     if (spellAnim) klicovaniAnm(frame.pixels, VIEW_WIDTH, spellAnim.player.buffer, false);
     frameImage.data.set(frame.toRgba(VIEW_HEIGHT));
@@ -2397,6 +2400,7 @@ export function runDungeonView(
   }
 
   function onMouseDown(e: MouseEvent): void {
+    if (teleEffect || virSpin) return;
     const rect = canvas.getBoundingClientRect();
     const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
     const offX = rect.left + (rect.width - canvas.width * scale) / 2;
@@ -2824,6 +2828,7 @@ export function runDungeonView(
   }
 
   function onKeydown(e: KeyboardEvent): void {
+    if (teleEffect || virSpin) return;
     if (messageBox) {
       const id = messageKey(messageBox.box, e.key);
       if (id !== null) {
@@ -3012,6 +3017,16 @@ export function runDungeonView(
       statusText = '';
       draw();
     }
+    if (virSpin) {
+      while (virSpin && !viewTransition) virTurn();
+      return;
+    }
+    if (teleEffect) {
+      stepAllAnimations(state.map, animationMacros());
+      draw();
+      magicFrame();
+      return;
+    }
     regenTimer();
     pumpTick();
     let changed = stepAllAnimations(state.map, animationMacros());
@@ -3170,8 +3185,13 @@ export function runDungeonView(
     dialog: (dialog, mob) => startDialog(dialog, mob),
     shop: (shopId) => enterShop(shopId),
     spin: () => {
-      if (!viewTransition) startViewTransition('turn', Math.random() < 0.5 ? -1 : 1);
+      if (virSpin) return;
+      const rnd = mobWorld ? mobWorld.rnd : (n: number) => Math.floor(Math.random() * n);
+      virSpin = { smer: rnd(100) < 50 ? -1 : 1, left: 8 };
+      do virTurn();
+      while (virSpin && !viewTransition);
     },
+    teleportEffect: (effect) => teleportEffectStart(effect, false),
     boat: () => undefined,
     book: (name, pos) => {
       void addTextToBook(name, pos);
@@ -3261,7 +3281,7 @@ export function runDungeonView(
 
   let levelLoading = false;
   function afterScriptEvent(): void {
-    if (script?.pendingLevel && !levelLoading) {
+    if (script?.pendingLevel && !levelLoading && !teleEffect) {
       const level = script.pendingLevel;
       script.pendingLevel = null;
       levelLoading = true;
@@ -3467,11 +3487,11 @@ export function runDungeonView(
           mobWorld.flies.unshift({ sector: spec.sector, smer: spec.smer, xpos: spec.xpos, ypos: spec.ypos, zpos: spec.zpos, items: [spec.item], counter: 0, animPos: 0, flags: spec.flags, owner: spec.owner, speed: spec.speed, velocity: 0, hitBonus: 0, damage: 0, lives: spec.lives });
         },
         teleportParty: (sector, dir, mask, effect) => {
-          if (effect) startSpellAnim('TELEPORT.MGF');
           if (!mask) {
-            world.sounds?.bank.play('TELEPIN.WAV', 1);
+            teleportEffectStart(true, true);
             return;
           }
+          if (effect && !script) startSpellAnim('TELEPORT.MGF');
           if (script) postavyTeleportEffect(script, sector, dir, mask, effect);
           else state = { ...state, sector, direction: (dir & 3) as DungeonState['direction'] };
         },
@@ -3537,6 +3557,28 @@ export function runDungeonView(
     mw.hlubinaLevel = magicState.hlubinaLevel;
   }
 
+  function teleportEffectStart(effect: boolean, blank: boolean): boolean {
+    if (teleEffect) return false;
+    if (!effect) return true;
+    if (mobWorld) addSpecTexture(mobWorld, state.sector, 14, 1, 0, 'telep');
+    world.sounds?.bank.play('TELEPIN.WAV', 1);
+    teleEffect = { sector: state.sector, direction: state.direction, counter: 0, started: false, moved: false, blank };
+    if (script?.passZavora) script.cancelPass = true;
+    startSpellAnim('TELEPORT.MGF');
+    return true;
+  }
+
+  function virTurn(): void {
+    const spin = virSpin;
+    if (!spin) return;
+    if (script) script.passZavora = false;
+    turn(spin.smer === 1 ? 'turnRight' : 'turnLeft');
+    if (--spin.left <= 0) {
+      virSpin = null;
+      if (script) script.cancelPass = true;
+    }
+  }
+
   function startSpellAnim(name: string): void {
     if (spellAnim) {
       if (name.toUpperCase() === 'TELEPORT.MGF') pendingAnim = name;
@@ -3544,7 +3586,8 @@ export function runDungeonView(
     }
     const raw = magicData?.extract(name.toUpperCase());
     const player = raw ? openMgif(raw) : null;
-    if (player) spellAnim = { player, last: false };
+    if (player) spellAnim = { player, last: false, name: name.toUpperCase() };
+    else if (teleEffect && name.toUpperCase() === 'TELEPORT.MGF') teleEffect = null;
   }
 
   function magicFrame(): void {
@@ -3552,13 +3595,24 @@ export function runDungeonView(
     if (spellAnim) {
       busy = true;
       if (spellAnim.last) {
+        const wasTeleport = spellAnim.name === 'TELEPORT.MGF';
         spellAnim = null;
         if (pendingAnim) {
           const next = pendingAnim;
           pendingAnim = null;
           startSpellAnim(next);
         }
-      } else if (!mgifPlay(spellAnim.player)) spellAnim.last = true;
+        if (wasTeleport && teleEffect?.started) {
+          teleEffect = null;
+          afterScriptEvent();
+        }
+      } else {
+        if (!mgifPlay(spellAnim.player)) spellAnim.last = true;
+        if (teleEffect && spellAnim.name === 'TELEPORT.MGF') {
+          teleEffect.started = true;
+          if (++teleEffect.counter === 6) teleEffect.moved = true;
+        }
+      }
     }
     if (spellIconMask && ++spellIconPhase >= 10) {
       spellIconMask = 0;

@@ -34,7 +34,7 @@ import {
   type MacroWound,
 } from './macros';
 import { MOB_START } from './mobs';
-import { labyrinthFindPath, MOB_LIVE, MOB_MOBILE, MOB_WALK, type MobWorld, type Rnd } from './mob-world';
+import { addSpecTexture, labyrinthFindPath, MOB_LIVE, MOB_MOBILE, MOB_WALK, type MobWorld, type Rnd } from './mob-world';
 
 export const A_OPEN_CLOSE = 3;
 export const A_DISPLAY_TEXT = 13;
@@ -53,6 +53,7 @@ export const S_DIRA = 11;
 export const S_TELEPORT = 12;
 export const S_TLAC_OFF = 13;
 export const S_TLAC_ON = 14;
+const H_TELEP_CNT = 14;
 export const S_VIR = 20;
 export const S_SSMRT = 21;
 export const S_ACID = 22;
@@ -162,6 +163,7 @@ export interface MapScriptHost {
   music?(trackdef: string): void;
   identify?(): boolean;
   teleportMob?(mob: number): void;
+  teleportEffect?(effect: boolean): boolean;
 }
 
 export interface MapScript {
@@ -676,7 +678,9 @@ export function postavyTeleportGroup(s: MapScript, sector: number, dir: number, 
   if (!postava) return;
   const from = s.host.view().sector;
   if (efMode) {
+    if (mw) addSpecTexture(mw, from, H_TELEP_CNT, 1, 0, 'telep');
     s.host.sample('TELEPOUT.WAV', from);
+    if (mw) addSpecTexture(mw, sector, H_TELEP_CNT, 1, 0, 'telep');
     s.host.sample('TELEPOUT.WAV', sector);
   }
   s.host.setView(sector, dir & 3);
@@ -745,8 +749,9 @@ export function buildPlayerMap(s: MapScript): void {
 }
 
 export function postavyTeleportEffect(s: MapScript, sector: number, dir: number, postava: number, effect: boolean): void {
+  if (s.host.teleportEffect && !s.host.teleportEffect(effect)) return;
   if (effect) {
-    s.host.sample('TELEPIN.WAV', s.host.view().sector);
+    if (!s.host.teleportEffect) s.host.sample('TELEPIN.WAV', s.host.view().sector);
     postavyTeleportGroup(s, sector, dir, postava, false);
   } else postavyTeleportGroup(s, sector, dir, postava, true);
   s.host.setView(sector, dir & 3);
