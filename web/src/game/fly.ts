@@ -96,7 +96,7 @@ function interruptFly(ctx: FlyContext, p: Fly): void {
 }
 
 function livingOn(ctx: FlyContext, sector: number): Fighter[] {
-  return sector === ctx.world.party.sector ? ctx.fighters().filter((f) => f.lives > 0) : [];
+  return ctx.fighters().filter((f) => f.lives > 0 && f.sektor >= 0 && f.sektor === sector);
 }
 
 function hitParty(ctx: FlyContext, sector: number, fl: Fly, it: ItemDef, all: boolean): boolean {
@@ -287,7 +287,7 @@ export function tracePath(world: MobWorld, sector: number, dir: number): number 
 }
 
 export function throwDagger(ctx: FlyContext, p: Fighter, where: number, bonus: number): void {
-  const ps = tracePath(ctx.world, ctx.world.party.sector, ctx.world.party.direction);
+  const ps = tracePath(ctx.world, p.sektor, p.direction);
   if (ps === -255) return;
   const weapon = p.character.wearing[where] ?? 0;
   const fly = throwFly(ctx, [weapon], 320, 100, false, p.index + 1);
@@ -310,7 +310,7 @@ export function throwDagger(ctx: FlyContext, p: Fighter, where: number, bonus: n
 }
 
 export function shootArrow(ctx: FlyContext, p: Fighter, bonus: number): boolean {
-  const ps = tracePath(ctx.world, ctx.world.party.sector, ctx.world.party.direction);
+  const ps = tracePath(ctx.world, p.sektor, p.direction);
   if (ps === -255) return true;
   if (!p.character.arrows) return false;
   const arrow = ctx.items.findIndex((it) => it.umisteni === ItemPlace.SIP && it.userValue === 0);

@@ -3,7 +3,7 @@ import { pickDDLFile } from './platform/asset-source';
 import { runMainMenu, type MainMenuAssets } from './game/main-menu';
 import { runCharacterCreation, type CharacterCreationAssets, type ChargenFonts } from './game/character-creation';
 import { parseBitmapFont } from './gfx/bitmap-font';
-import { runDungeonView, type ArrowButton, type DungeonChromeAssets, type DungeonTextureSet, type DungeonViewHandle, type BookFiles, type MagicData, type MapLoader, type ScriptWorld } from './game/dungeon-view';
+import { runDungeonView, type ArrowButton, type DungeonChromeAssets, type DungeonTextureSet, type DungeonViewHandle, type BookFiles, type HumanSprites, type IndexedSprite, type MagicData, type MapLoader, type ScriptWorld } from './game/dungeon-view';
 import type { InventoryAssets } from './game/inventory-view';
 import type { Direction } from './game/dungeon';
 import { createCharacter, type Character } from './game/party';
@@ -602,6 +602,27 @@ function loadWornSprites(archive: DDLArchive, names: readonly string[]): Map<num
   return sprites;
 }
 
+function humanSprites(archive: DDLArchive, itemsFile: ItemsFile | null): HumanSprites {
+  const cache = new Map<string, IndexedSprite | undefined>();
+  const load = (name: string | null | undefined): IndexedSprite | undefined => {
+    if (!name) return undefined;
+    if (!cache.has(name)) {
+      const raw = archive.extract(name);
+      if (!raw) cache.set(name, undefined);
+      else {
+        const { width, height, indices } = decodePcx(raw);
+        cache.set(name, { width, height, indices, palette: raw.subarray(raw.length - 768) });
+      }
+    }
+    return cache.get(name);
+  };
+  return {
+    body: (portrait) => load(`CHAR${portrait.toString(16).padStart(2, '0').toUpperCase()}.PCX`),
+    worn: (vzhled, female) => load((female ? itemsFile?.wornFemale : itemsFile?.wornMale)?.[vzhled - 1]),
+    bones: load('BONES.PCX'),
+  };
+}
+
 function iconLoader(archive: DDLArchive): (icon: number) => ImageData | undefined {
   const cache = new Map<number, ImageData | undefined>();
   return (icon) => {
@@ -759,7 +780,10 @@ async function enterDungeon(
   const book = new Book();
   book.load(save?.script?.book);
   const scriptWorld: ScriptWorld = { book, bookPage: 0, bookFiles: bookFiles(), fileName: mapName, systemTexts: await loadSystemTexts(), store: save?.script ? deserializeStore(save.script.store) : createMapStore(), globals };
-  if (save) restoreGlobals(scriptWorld, save.script);
+  if (save) {
+    restoreGlobals(scriptWorld, save.script);
+    scriptWorld.curGroup = save.curGroup ?? 1;
+  }
   const globmapBuffer = await tryAutoLoadMap('GLOBMAP.DAT');
   const combBuffer = await tryAutoLoadMap('COMBITEM.DAT');
   const combinations = combBuffer ? parseCombItems(new TextDecoder('latin1').decode(combBuffer)) : undefined;
@@ -787,7 +811,7 @@ async function enterDungeon(
     loadMap,
     levelTexts,
     inventoryAssets,
-    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), settings: readSettings(), saveSettings: writeSettings, ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
+    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), settings: readSettings(), saveSettings: writeSettings, humans: humanSprites(archive, itemsFile), ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
   );
   onEnter?.(view);
   await view.result; // resolves when KONEC is clicked

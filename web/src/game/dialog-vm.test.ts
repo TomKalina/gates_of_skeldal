@@ -40,7 +40,7 @@ function build(paras: { num: number; alt?: number; code: number[] }[]) {
 function fighter(name: string, female: boolean, vls: Partial<Record<number, number>> = {}, portraitIndex = 0): DialogFighter {
   const vlastnosti = new Array<number>(24).fill(10);
   for (const [k, v] of Object.entries(vls)) vlastnosti[Number(k)] = v!;
-  return { character: { name, female, portraitIndex }, vlastnosti, stareVls: [...vlastnosti], bonusZbrani: new Array<number>(8).fill(0), weaponExpy: new Array<number>(8).fill(0), lives: 10, mana: 10, kondice: 10, jidlo: 0, voda: 0 };
+  return { character: { name, female, portraitIndex }, vlastnosti, stareVls: [...vlastnosti], bonusZbrani: new Array<number>(8).fill(0), weaponExpy: new Array<number>(8).fill(0), lives: 10, mana: 10, kondice: 10, jidlo: 0, voda: 0, sektor: 5 };
 }
 
 type TestHost = DialogHost & { log: string[]; money_: number };

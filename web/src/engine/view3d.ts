@@ -695,10 +695,33 @@ function getPos(x: number, y: number, dir: number): { posx: number; posy: number
   }
 }
 
-function drawEnemy(frame: Frame, mob: Mob, sprites: MobSprites, curdir: number, celx: number, cely: number, shiftup: number, clip: Clip, dark: boolean): void {
+const SPL_INVIS = 0x1;
+const SPL_STONED = 0x2000;
+const HUMAN_ADJUST = 97;
+
+export interface SceneLabel {
+  x: number;
+  y: number;
+  text: string;
+  color: number;
+}
+
+export function stonedPalette(palette: Uint16Array): Uint16Array {
+  const out = new Uint16Array(palette.length);
+  for (let i = 0; i < palette.length; i++) {
+    const col = palette[i]!;
+    let bw = idiv(((col & 0xf800) >> 8) + ((col & 0x07e0) >> 3) + ((col & 0x001f) << 3), 3);
+    if (bw > 255) bw = 255;
+    out[i] = rgb888(bw, bw, bw);
+  }
+  return out;
+}
+
+function drawEnemy(frame: Frame, mob: Mob, sprites: MobSprites, curdir: number, celx: number, cely: number, shiftup: number, clip: Clip, dark: boolean, trueSeeing = false, labels?: SceneLabel[]): void {
   const view = enemyFace(mob, curdir);
-  const texture = sprites.frames[view.face];
-  const palette = sprites.palettes[mob.palette] ?? sprites.palettes[0];
+  const texture = (mob.vlastnosti[23] ?? 0) & SPL_INVIS && !trueSeeing ? undefined : sprites.frames[view.face];
+  let palette = sprites.palettes[mob.palette] ?? sprites.palettes[0];
+  if (palette && (mob.vlastnosti[23] ?? 0) & SPL_STONED) palette = stonedPalette(palette);
   if (!texture || !palette) return;
   let { posx, posy } = getPos(mob.locx - 128, mob.locy - 128, curdir);
   posx += 64;
@@ -718,6 +741,80 @@ function drawEnemy(frame: Frame, mob: Mob, sprites: MobSprites, curdir: number, 
   }
   const clipr = clip.right - x;
   if (clipr > 0) enemyDrawTransp(frame, texture, x, pos.y, palette, paletteBase(grcel, dark), pos.scale, pos.y + 1, clipl, clipr, view.mirror);
+  if (labels) labels.push({ x: pos.x, y: pos.y - idiv(pos.scale * 5, 6), text: String(mob.lives), color: rgb555(31, 31, 0) });
+}
+
+export interface ScenePlayer {
+  sektor: number;
+  direction: number;
+  lives: number;
+  groupnum: number;
+  name: string;
+  texture: ShadedTexture | undefined;
+}
+
+export interface ScenePlayers {
+  list: readonly ScenePlayer[];
+  viewSector: number;
+  bones?: ShadedTexture | undefined;
+  showNames: boolean;
+  nameColor: (groupnum: number) => number;
+}
+
+const P_PLACE_TABLE: readonly (readonly number[])[] = [
+  [0, 1, 4, 2, 3],
+  [1, 2, 4, 3, 0],
+  [2, 3, 4, 0, 1],
+  [3, 0, 4, 1, 2],
+];
+const P_POSITIONS_X = [-32, 32, 32, -32, 0] as const;
+const P_POSITIONS_Y = [32, 32, -32, -32, 0] as const;
+
+function drawPlayer(frame: Frame, texture: ShadedTexture | undefined, celx: number, cely: number, posx: number, posy: number, adjust: number, dark: boolean, name: string | null, labels: SceneLabel[] | undefined, color: number): void {
+  const pos = mapPos(celx, cely, posx + 64, posy + 64, 0);
+  let x = pos.x;
+  const lx = x;
+  x -= idiv(adjust * pos.scale, 320);
+  const yc = idiv(20 * pos.scale, 320) + pos.y;
+  let clipl = 0;
+  if (x < 0) {
+    clipl = -x;
+    x = 0;
+  }
+  const clipr = VIEW_WIDTH - x;
+  if (clipr > 0 && texture) enemyDraw(frame, texture, x, yc, paletteBase(cely, dark), pos.scale, pos.y, clipl, clipr);
+  if (name !== null && labels) labels.push({ x: lx, y: pos.y - idiv(pos.scale * 5, 6), text: name, color });
+}
+
+function drawPlayers(frame: Frame, players: ScenePlayers, sector: number, dir: number, celx: number, cely: number, dark: boolean, labels: SceneLabel[] | undefined): void {
+  if (!players.list.some((p) => p.sektor === sector)) return;
+  const freep = [0, 0, 0, 0, 0];
+  let pp = 0;
+  let f = 0;
+  for (let i = 0; i < players.list.length; i++) {
+    const p = players.list[i]!;
+    if (p.sektor !== sector || !((!p.lives && p.groupnum === 0) || p.sektor !== players.viewSector)) continue;
+    pp++;
+    const d = (p.direction - dir) & 3;
+    let j: number;
+    if (p.lives) for (j = 0; j < 5 && freep[P_PLACE_TABLE[d]![j]!]; j++);
+    else for (j = 4; j >= 0 && freep[P_PLACE_TABLE[d]![j]!]; j--);
+    if (j === 5 || j === -1) break;
+    freep[(f = P_PLACE_TABLE[d]![j]!)] = i + 1;
+  }
+  if (pp === 1 && freep[f]! & 1) {
+    pp = (f + 1) & 3;
+    freep[pp] = freep[f]!;
+    freep[f] = 0;
+  }
+  for (let i = 0; i < 5; i++) {
+    const d = P_PLACE_TABLE[0]![i]!;
+    const j = freep[d]!;
+    if (!j) continue;
+    const p = players.list[j - 1]!;
+    if (p.lives) drawPlayer(frame, p.texture, celx, cely, P_POSITIONS_X[d]!, P_POSITIONS_Y[d]!, HUMAN_ADJUST, dark, players.showNames ? p.name : null, labels, players.nameColor(p.groupnum));
+    else drawPlayer(frame, players.bones, celx, cely, P_POSITIONS_X[d]!, P_POSITIONS_Y[d]! - 32, HUMAN_ADJUST, dark, null, labels, 0);
+  }
 }
 
 const ITEMS_INDEX_TAB: readonly (readonly [number, number])[] = [
@@ -863,9 +960,14 @@ export interface SceneOptions {
   flies?: readonly Fly[];
   flySprite?: (fly: Fly, smr: number) => ShadedTexture | undefined;
   spectxtrs?: readonly { sector: number; pos: number; xpos: number; kind?: 'kill' | 'telep' | 'arma' }[];
+  players?: ScenePlayers;
+  trueSeeing?: boolean;
+  showLives?: boolean;
+  labels?: SceneLabel[];
+  onMob?: (index: number) => void;
 }
 
-export function renderScene(frame: Frame, { map, textures, sector, direction, animCounter = 0, mobs, flies, flySprite, spectxtrs }: SceneOptions): Minimap {
+export function renderScene(frame: Frame, { map, textures, sector, direction, animCounter = 0, mobs, flies, flySprite, spectxtrs, players, trueSeeing = false, showLives = false, labels, onMob }: SceneOptions): Minimap {
   const minimap = createMinimap(map, sector, direction, automappedOf(map));
   const dirs = [(direction - 1) & 3, direction, (direction + 1) & 3] as const;
   const backColor = rgb888(map.fadeColor.r, map.fadeColor.g, map.fadeColor.b);
@@ -970,13 +1072,15 @@ export function renderScene(frame: Frame, { map, textures, sector, direction, an
     const num = mobs.mobMap[s] ?? 0;
     if (!num) return;
     const clip = mobClip(celx, cely, map.sides[s * 4 + ((curdir + 3) & 3)]?.lclip ?? 0, map.sides[s * 4 + ((curdir + 1) & 3)]?.lclip ?? 0);
+    onMob?.(num - 1);
     const p = mobs.mobs[num - 1];
     if (!p) return;
     const shift = shiftup | (p.stayStrategy & 0x8);
+    if (p.next) onMob?.(p.next - 1);
     const q = p.next ? mobs.mobs[p.next - 1] : undefined;
     const draw = (m: Mob) => {
       const sprites = mobs.sprites(m);
-      if (sprites) drawEnemy(frame, m, sprites, curdir, celx, cely, shift, clip, dark);
+      if (sprites) drawEnemy(frame, m, sprites, curdir, celx, cely, shift, clip, dark, trueSeeing, showLives ? labels : undefined);
     };
     if (!q) {
       draw(p);
@@ -1051,12 +1155,14 @@ export function renderScene(frame: Frame, { map, textures, sector, direction, an
     for (let j = VIEW3D_X - 1; j >= 0; j--) {
       const right = row[VIEW3D_X + j]!;
       if (right) {
+        if (players) drawPlayers(frame, players, right, direction, j, i, shaded(right), labels);
         drawMob(right, direction, j, i, 0, shaded(right));
         drawFlyItems(j, i, right, shaded(right));
         drawSpecTextures(j, i, right, shaded(right));
       }
       const left = j ? row[VIEW3D_X - j]! : 0;
       if (left) {
+        if (players) drawPlayers(frame, players, left, direction, -j, i, shaded(left), labels);
         drawMob(left, direction, -j, i, 0, shaded(left));
         drawFlyItems(-j, i, left, shaded(left));
         drawSpecTextures(-j, i, left, shaded(left));

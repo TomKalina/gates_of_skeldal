@@ -37,7 +37,7 @@ function skret(fields: Partial<Mob> = {}): Mob {
 function setup(rnd: (n: number) => number = () => 0, mob: Partial<Mob> = {}): { battle: Battle; world: MobWorld; fighters: Fighter[] } {
   const map = corridor();
   const world = loadEnemies(map, [{ sector: 2, templateNumber: 0, dir: 2 }], [skret(mob)], { sector: 1, direction: 0, members: 2 }, rnd);
-  const fighters = [hero('A', {}), hero('B', {})].map((c, i) => createFighter(c, i, []));
+  const fighters = [hero('A', {}), hero('B', {})].map((c, i) => createFighter({ ...c, sektor: 1, direction: 0 }, i, []));
   world.combat = { fighters, items: [], selectPlayer: 0, vybranaZbran: -1, log: [] };
   world.battle = true;
   world.mobs[0]!.vlajky |= MOB_IN_BATTLE;

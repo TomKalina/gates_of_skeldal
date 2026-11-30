@@ -125,7 +125,7 @@ interface TestHost extends MapScriptHost {
 
 function testHost(members = 2): TestHost {
   const ranges = computeAttributeRanges(0, 0);
-  const fighters = Array.from({ length: members }, (_, i) => createFighter(createCharacter(`P${i}`, i, ranges, () => 0.5), i, []));
+  const fighters = Array.from({ length: members }, (_, i) => createFighter({ ...createCharacter(`P${i}`, i, ranges, () => 0.5), sektor: 1, direction: 1 }, i, []));
   const host: TestHost = {
     texts: [],
     sounds: [],
@@ -157,6 +157,14 @@ function testHost(members = 2): TestHost {
     boat: () => undefined,
   };
   return host;
+}
+
+function place(host: TestHost, sector: number, dir: number): void {
+  host.pos = { sector, dir };
+  for (const f of host.fighters) {
+    f.sektor = sector;
+    f.direction = dir;
+  }
 }
 
 function script(map: DungeonMap, records: [number, number[][]][] = [], host = testHost(), items: ItemDef[] = []): MapScript & { host: TestHost } {
@@ -344,7 +352,7 @@ describe('macros', () => {
     callMacro(s, 12, MC.INCOMING);
     expect(s.host.texts).toEqual(['one', 'two']);
     s.host.texts.length = 0;
-    s.host.pos = { sector: 3, dir: 0 };
+    place(s.host, 3, 0);
     callMacro(s, 12, MC.INCOMING);
     expect(s.host.texts).toEqual(['two']);
   });
@@ -394,7 +402,7 @@ describe('sectors', () => {
     map.sectors[2]!.sectorTag = 4;
     map.sectors[2]!.sideTag = 3;
     const s = script(map);
-    s.host.pos = { sector: 2, dir: 1 };
+    place(s.host, 2, 1);
     checkPostavyTeleport(s);
     expect(s.host.pos).toEqual({ sector: 4, dir: 3 });
   });
@@ -421,7 +429,7 @@ describe('sectors', () => {
     map.sectors[2]!.sectorType = S_DIRA;
     map.sectors[2]!.sectorTag = 4;
     const s = script(map);
-    s.host.pos = { sector: 2, dir: 1 };
+    place(s.host, 2, 1);
     const before = s.host.fighters.map((f) => f.lives);
     expect(postavyPropadnout(s, 2)).toBe(4);
     expect(s.host.pos.sector).toBe(4);

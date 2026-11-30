@@ -47,6 +47,9 @@ export interface Fighter {
   level: number;
   bonus: number;
   groupnum: number;
+  sektor: number;
+  direction: number;
+  inmap: string;
   dying: boolean;
   actions: number;
   programovano: number;
@@ -76,6 +79,9 @@ export function createFighter(character: Character, index: number, items: readon
     level: character.level,
     bonus: character.bonusPoints,
     groupnum: character.groupnum ?? 1,
+    sektor: character.sektor ?? 0,
+    direction: character.direction ?? 0,
+    inmap: character.inmap ?? '',
     dying: false,
     actions: 0,
     programovano: 0,
@@ -103,6 +109,9 @@ export function fighterToCharacter(f: Fighter): Character {
     level: f.level,
     bonusPoints: f.bonus,
     groupnum: f.groupnum,
+    sektor: f.sektor,
+    direction: f.direction,
+    inmap: f.inmap,
     dostal: f.dostal,
     bonusZbrani: f.bonusZbrani,
     weaponExpy: f.weaponExpy,

@@ -215,6 +215,11 @@ export interface MagicHost {
   demon: (index: number) => Character | undefined;
   extras?: number;
   changed?: () => void;
+  curGroup?: () => number;
+  setCurGroup?: (group: number) => void;
+  autoGroup?: () => void;
+  addToGroup?: (member: number) => void;
+  zmenSkupinu?: (member: number) => void;
 }
 
 export function createMagicState(): MagicState {
@@ -266,12 +271,12 @@ function member(g: Magic, cil: number): Fighter | undefined {
   return g.host.party()[cil];
 }
 
-function memberSector(g: Magic, f: Fighter | undefined): number {
-  return f ? g.host.viewSector() : 0;
+function memberSector(_g: Magic, f: Fighter | undefined): number {
+  return f ? f.sektor : 0;
 }
 
-function memberDir(g: Magic, f: Fighter | undefined): number {
-  return f ? g.host.viewDir() : 0;
+function memberDir(_g: Magic, f: Fighter | undefined): number {
+  return f ? f.direction : 0;
 }
 
 function mob(g: Magic, idx: number): Mob | undefined {
@@ -295,7 +300,14 @@ function mapsize(g: Magic): number {
 }
 
 function mcPlayer(g: Magic, sector: number): boolean {
-  return sector === g.host.viewSector() && g.host.party().some((f) => f.lives > 0);
+  return g.host.party().some((f) => f.lives > 0 && f.sektor >= 0 && f.sektor === sector);
+}
+
+function afterMemberTeleport(g: Magic, cil: number, owner: number): void {
+  const f = member(g, cil);
+  if (f) g.host.setCurGroup?.(f.groupnum);
+  g.host.addToGroup?.(cil);
+  if (owner >= 0) g.host.zmenSkupinu?.(owner);
 }
 
 function recalc(g: Magic, f: Fighter): void {
@@ -692,10 +704,14 @@ export function spellHit(g: Magic, cil: number, min: number, max: number, owner:
   if (!h) return;
   const vysl = (min + crnd(g.host, max - min + 1)) | 0;
   if (vysl < 0) {
+    if (h.lives === 0 && h.sektor === 0) {
+      h.sektor = g.host.viewSector();
+      h.inmap = g.host.party().find((f) => f.sektor >= 0 && f.inmap)?.inmap ?? h.inmap;
+    }
     h.lives -= vysl;
     if (h.lives < 0) h.lives = 0;
     if (h.lives > h.vlastnosti[VLS.MAXHIT]!) h.lives = h.vlastnosti[VLS.MAXHIT]!;
-    if (h.groupnum === 0) h.groupnum = 1;
+    if (h.groupnum === 0) h.groupnum = g.host.curGroup?.() ?? 1;
   } else g.host.playerHit(h, vysl, true);
 }
 
@@ -757,29 +773,57 @@ export function spellAutomap(g: Magic, kolik: number, cil: number): void {
   }
 }
 
-function spellPripojeni(g: Magic, cil: number): void {
+function spellPripojeni(g: Magic, kolik: number, cil: number, owner: number): void {
   if (cil <= 0) return;
+  const party = g.host.party();
   const p = member(g, cil - 1);
+  const o = member(g, owner);
   if (!p) return;
   const fromSect = memberSector(g, p);
   if (mapFlags(g, fromSect) & MC_NOSUMMON) {
     g.host.text(format(g.host.texty(87), p.character.name));
     return;
   }
-  g.host.spectxtr(g.host.viewSector(), 'telep', H_TELEP_CNT);
+  const view = g.host.viewSector();
+  if (o) {
+    p.sektor = o.sektor;
+    p.inmap = o.inmap;
+  }
+  kolik--;
+  for (let i = 0; i < party.length && kolik; i++) {
+    if (party[i]!.groupnum === p.groupnum && party[i]!.sektor === fromSect) {
+      party[i]!.sektor = view;
+      kolik--;
+    }
+  }
+  for (let i = 0; i < party.length && kolik; i++) {
+    if (party[i]!.sektor === fromSect) {
+      p.sektor = view;
+      kolik--;
+    }
+  }
+  g.host.spectxtr(view, 'telep', H_TELEP_CNT);
+  g.host.autoGroup?.();
+  for (const f of party) if (f.sektor === view) g.host.setCurGroup?.(f.groupnum);
   g.host.changed?.();
 }
 
-function spellPripojenia(g: Magic): void {
+function spellPripojenia(g: Magic, owner: number): void {
   let h: Fighter | null = null;
   let more = false;
+  const o = member(g, owner);
   for (const f of g.host.party()) {
     const sect = memberSector(g, f);
     if (sect > 0 && sect < mapsize(g) && mapFlags(g, sect) & MC_NOSUMMON) {
       if (h === null) h = f;
       else more = true;
+    } else if (o) {
+      f.sektor = o.sektor;
+      f.direction = o.direction;
+      f.inmap = o.inmap;
     }
   }
+  g.host.autoGroup?.();
   if (more) g.host.text(g.host.texty(89));
   else if (h !== null) g.host.text(format(g.host.texty(87), h.character.name));
   g.host.changed?.();
@@ -860,6 +904,7 @@ export function spellTeleport(g: Magic, cil: number, owner: number, teleportTarg
     cil--;
     const f = member(g, cil);
     g.host.teleportParty(teleportTarget, memberDir(g, f), 1 << cil, owner === cil);
+    afterMemberTeleport(g, cil, owner);
   } else if (cil < 0) {
     if (mcPlayer(g, teleportTarget)) {
       if (owner >= 0) g.host.text(g.host.texty(85));
@@ -891,7 +936,10 @@ function spellTeleportSector(g: Magic, cil: number, owner: number): void {
       if (cil !== owner) return;
       g.host.teleportParty(0, 0, 0, true);
       g.host.loadLevel(tl.map.slice(0, 12), tl.sector, tl.dir);
-    } else g.host.teleportParty(tl.sector, tl.dir, 1 << cil, owner === cil);
+    } else {
+      g.host.teleportParty(tl.sector, tl.dir, 1 << cil, owner === cil);
+      afterMemberTeleport(g, cil, owner);
+    }
     return;
   }
   const map = g.host.map();
@@ -942,6 +990,7 @@ function spellTeleportSector(g: Magic, cil: number, owner: number): void {
     return;
   }
   g.host.teleportParty(sector, dir, 1 << cil, owner === cil);
+  afterMemberTeleport(g, cil, owner);
 }
 
 function spellSummon(g: Magic, cil: number): void {
@@ -1145,11 +1194,13 @@ export function spellSpecial(g: Magic, num: number, spl: SpellDef, spc: number):
       spellAutomap(g, 15, spl.cil);
       break;
     case SP.PRIPOJENI1:
+      spellPripojeni(g, 1, spl.cil, spl.owner);
+      break;
     case SP.PRIPOJENI3:
-      spellPripojeni(g, spl.cil);
+      spellPripojeni(g, 3, spl.cil, spl.owner);
       break;
     case SP.PRIPOJENIA:
-      spellPripojenia(g);
+      spellPripojenia(g, spl.owner);
       break;
     case SP.CHVENI:
       g.host.chveni(100);

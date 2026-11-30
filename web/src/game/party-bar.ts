@@ -22,6 +22,33 @@ export interface PartyBarMember {
   fill?: { lives: number; stamina: number; mana: number };
   faceFrame?: number;
   dead?: boolean;
+  index?: number;
+  nameColor?: number;
+  groupLabel?: string;
+  dim?: boolean;
+}
+
+function channel(v: number): number {
+  return (v << 3) | (v >> 2);
+}
+
+export function transBar25(ctx: CanvasRenderingContext2D, x: number, y: number, width: number, height: number): void {
+  const left = Math.max(0, x);
+  const top = Math.max(0, y);
+  const right = Math.min(ctx.canvas.width, x + width);
+  const bottom = Math.min(ctx.canvas.height, y + height);
+  if (right <= left || bottom <= top) return;
+  const image = ctx.getImageData(left, top, right - left, bottom - top);
+  const d = image.data;
+  for (let at = 0; at < d.length; at += 4) {
+    const back = rgb555(d[at]! >> 3, d[at + 1]! >> 3, d[at + 2]! >> 3);
+    const half = (back & 0x7bde) >> 1;
+    const c = ((back & 0x7bde) + (half & 0x7bde)) >> 1;
+    d[at] = channel((c >> 10) & 31);
+    d[at + 1] = channel((c >> 5) & 31);
+    d[at + 2] = channel(c & 31);
+  }
+  ctx.putImageData(image, left, top);
 }
 
 export const PARTY_SLOT = { firstX: 54, y: 378 } as const;
@@ -58,10 +85,11 @@ export function drawPartyBar(ctx: CanvasRenderingContext2D, assets: PartyBarAsse
         if (empty > 0) ctx.fillRect(x + from, PARTY_BAR_Y + BARS.top, to - from + 1, empty + 1);
       }
     }
+    if (member.dim) transBar25(ctx, x, PARTY_BAR_Y, 74, 102);
     const font = assets.nameFont;
     if (!font) return;
-    const colors = fontColors(SEL_COLOR);
+    const colors = fontColors(member.nameColor ?? SEL_COLOR);
     drawAlignedText(ctx, font, member.name, x + 36, PARTY_BAR_Y + 92, 1, 0, colors);
-    drawAlignedText(ctx, font, String(member.group), x + 5, PARTY_BAR_Y + 86, 0, 2, colors);
+    drawAlignedText(ctx, font, member.groupLabel ?? String(member.group), x + 5, PARTY_BAR_Y + 86, 0, 2, colors);
   });
 }

@@ -42,10 +42,29 @@ export type Rnd = (max: number) => number;
 
 export const defaultRnd: Rnd = (max) => (max <= 0 ? 0 : Math.floor(Math.random() * max));
 
+export interface PartyMember {
+  sektor: number;
+  direction: number;
+  lives: number;
+  vlastnosti: readonly number[];
+}
+
 export interface Party {
   sector: number;
   direction: number;
   members: number;
+  fighters?: readonly PartyMember[];
+  curGroup?: number;
+}
+
+export function players(world: MobWorld): readonly PartyMember[] {
+  const list = world.combat?.fighters ?? world.party.fighters;
+  if (list) return list;
+  return Array.from({ length: world.party.members }, () => ({ sektor: world.party.sector, direction: world.party.direction, lives: 1, vlastnosti: [] }));
+}
+
+export function playerOn(world: MobWorld, sector: number): boolean {
+  return players(world).some((h) => h.lives && h.sektor >= 0 && h.sektor === sector);
 }
 
 export interface MobWorld {
@@ -61,6 +80,7 @@ export interface MobWorld {
   motion?: boolean;
   hitFormula?: (att: readonly number[], def: readonly number[], chaos: number) => number;
   surprise?: boolean;
+  attSector?: number;
   flies?: Fly[];
   shoot?: (m: Mob) => void;
   spectxtrs?: SpecTexture[];
@@ -73,6 +93,24 @@ export interface MobWorld {
   hlubinaLevel?: number;
   busy?: () => boolean;
   startDialog?: (dialog: number, mob: number) => void;
+  mobSave?: Map<number, { animCounter: number; animPhase: number; dir: number }>;
+}
+
+export function checkMobStoned(world: MobWorld, num: number): void {
+  const p = world.mobs[num];
+  if (!p) return;
+  if ((p.vlastnosti[VLS_KOUZLA] ?? 0) & SPL_STONED) {
+    world.mobSave ??= new Map();
+    const save = world.mobSave.get(num);
+    if (!save) world.mobSave.set(num, { animCounter: p.animCounter, animPhase: p.animPhase, dir: p.dir });
+    else {
+      p.animCounter = save.animCounter;
+      p.animPhase = save.animPhase;
+      p.dir = save.dir;
+      p.headx = p.locx;
+      p.heady = p.locy;
+    }
+  } else world.mobSave?.delete(num);
 }
 
 export interface SpecTexture {
@@ -151,7 +189,7 @@ function mobMapView(world: MobWorld): MobMap {
     sectorCount: map.sectors.length,
     sideFlags: (sector, dir) => map.sides[sector * 4 + (dir & 3)]?.flags ?? 0,
     stepNext: (sector, dir) => map.sectors[sector]?.stepNext[dir & 3] ?? 0,
-    coordFlags: (sector) => (sector === world.party.sector && world.party.members > 0 ? 0x4 : 0),
+    coordFlags: (sector) => (playerOn(world, sector) ? 0x4 : 0),
     mobsOnSector: (sector) => mobsOnSector(world, sector),
     mobAt: (sector) => {
       const num = world.mobMap[sector] ?? 0;
@@ -236,14 +274,15 @@ function seesParty(world: MobWorld, sector: number, dir: number, p: Mob): Sight 
   if (p.fleeNum === 100) return null;
   let best: Sight | null = null;
   let dis = 255;
-  for (let i = 0; i < world.party.members; i++) {
+  for (const ps of players(world)) {
+    if (ps.sektor < 0) continue;
     const here = coord(world, sector);
-    const there = coord(world, world.party.sector);
+    const there = coord(world, ps.sektor);
     const xs = here.x - there.x;
     const ys = here.y - there.y;
     let d = Math.max(Math.abs(xs), Math.abs(ys));
     let ok = false;
-    if (d <= p.dohled) {
+    if (d <= p.dohled && (!((ps.vlastnosti[VLS_KOUZLA] ?? 0) & SPL_INVIS_FLAG) || p.vlajky & MOB_SENSE) && ps.lives) {
       if (dir === 0) ok = ys >= 0;
       else if (dir === 1) ok = xs <= 0;
       else if (dir === 2) ok = ys <= 0;
@@ -253,7 +292,7 @@ function seesParty(world: MobWorld, sector: number, dir: number, p: Mob): Sight 
     if (ok) {
       const shoots = p.stayStrategy & MOB_ROGUE;
       const blockFlag = shoots && Math.min(Math.abs(xs), Math.abs(ys)) === 0 ? SD_THING_IMPS : SD_MONST_IMPS | SD_PLAY_IMPS;
-      if (canSee(world, sector, world.party.sector, blockFlag)) {
+      if (canSee(world, sector, ps.sektor, blockFlag)) {
         let alt = 0;
         if (ys >= Math.abs(xs)) {
           nd = 0;
@@ -284,7 +323,7 @@ function seesParty(world: MobWorld, sector: number, dir: number, p: Mob): Sight 
       if (xs !== 0 && ys !== 0) d += 3;
       if (d < dis || (d === dis && world.rnd(10) < 3)) {
         dis = d;
-        best = { distance: 0, turnTo: nd, sector: world.party.sector };
+        best = { distance: 0, turnTo: nd, sector: ps.sektor };
       }
     }
   }
@@ -296,10 +335,10 @@ function seesParty(world: MobWorld, sector: number, dir: number, p: Mob): Sight 
 function shouldStartBattle(world: MobWorld, p: Mob, d: number, sector: number): boolean {
   if ((p.vlastnosti[VLS_KOUZLA] ?? 0) & (SPL_STONED | SPL_FEAR)) return false;
   if (d > p.dosah) return false;
-  const surprised = !(world.party.sector === sector && world.party.direction === ((p.dir + 2) & 3)) && !world.battle;
+  const surprised = !players(world).some((h) => h.sektor === sector && h.direction === ((p.dir + 2) & 3)) && !world.battle;
   if (d === 1) {
     const ss = world.map.sectors[p.sector]?.stepNext[p.dir] ?? 0;
-    if (!(ss === world.party.sector && world.party.members > 0)) return false;
+    if (!playerOn(world, ss)) return false;
   }
   if (world.battle && p.vlajky & MOB_CASTING && world.spellTrack?.(p.casting)) {
     world.surprise = surprised;
@@ -388,7 +427,10 @@ export function testBattle(world: MobWorld, p: Mob): boolean {
     if (shouldStartBattle(world, p, sight.distance, sight.sector)) {
       stopMob(world, p);
       p.vlajky |= MOB_IN_BATTLE;
-      if (!world.battle) world.battle = true;
+      if (!world.battle) {
+        world.battle = true;
+        world.attSector = sight.sector;
+      }
     }
     started = true;
   }
@@ -682,7 +724,7 @@ const PO_RUKA_L = 7;
 const PO_RUKA_R = 8;
 
 function aliveFighters(world: MobWorld, sector: number): Fighter[] {
-  return sector === world.party.sector ? (world.combat?.fighters ?? []).filter((f) => f.lives > 0 && f.groupnum) : [];
+  return (world.combat?.fighters ?? []).filter((f) => f.lives > 0 && f.sektor >= 0 && f.sektor === sector);
 }
 
 export function mobsOn(world: MobWorld, sector: number): number {
@@ -828,7 +870,7 @@ export function attackSector(world: MobWorld, f: Fighter, mm: Mob, chaos: number
     f.lives -= dostal;
     playerHit(f, 0, world.battle, combat.items);
   }
-  world.sound?.(dostal ? `SWD_HIT${world.rnd(2)}.WAV` : `SWD_MIS${world.rnd(2)}.WAV`, world.party.sector);
+  world.sound?.(dostal ? `SWD_HIT${world.rnd(2)}.WAV` : `SWD_MIS${world.rnd(2)}.WAV`, f.sektor);
   if (dostal) {
     mm.dir = (direction + 2) & 3;
     if (f.vlastnosti[VLS_KOUZLA]! & SPL_DRAIN) {
@@ -885,7 +927,7 @@ export function mobBattleAction(world: MobWorld, m: Mob): boolean {
       smerujMoba(m, 0);
       return false;
     }
-    const path = findPath(mobMapView(world), m.sector, world.party.sector, SD_MONST_IMPS, m.stayStrategy & MOB_BIG ? 1 : 2);
+    const path = findPath(mobMapView(world), m.sector, sight.sector, SD_MONST_IMPS, m.stayStrategy & MOB_BIG ? 1 : 2);
     if (path && path.length) {
       let j = 0;
       while (j < 4 && world.map.sectors[m.sector]?.stepNext[j] !== path[0]) j++;
@@ -956,7 +998,7 @@ export function mobsHit(world: MobWorld, p: Mob, hit?: (att: readonly number[], 
     if (p.lives > p.vlastnosti[VLS_MAXHIT]!) p.lives = p.vlastnosti[VLS_MAXHIT]!;
   }
   const dead = playerHit(h, dostal, world.battle, combat.items, true);
-  if (dostal > 0) world.sound?.(`JAUU${world.rnd(2) + 1}${h.character.female ? 'F' : 'M'}.WAV`, world.party.sector);
+  if (dostal > 0) world.sound?.(`JAUU${world.rnd(2) + 1}${h.character.female ? 'F' : 'M'}.WAV`, h.sektor);
   if (h.lives > h.vlastnosti[VLS_MAXHIT]!) h.lives = h.vlastnosti[VLS_MAXHIT]!;
   if (spec & SPL_TVAR && spec & SPL_OKO) h.lives = 0;
   combat.log.push({ kind: 'partyHit', member: i, amount: dostal });
@@ -1076,7 +1118,7 @@ export function trackMob(world: MobWorld, sect: number, dir: number): boolean {
   if ((world.map.sides[sect * 4 + dir]?.flags ?? 0) & thing) return false;
   sect = world.map.sectors[sect]?.stepNext[dir] ?? 0;
   for (let guard = 0; guard < world.map.sectors.length; guard++) {
-    if (sect === world.party.sector && world.party.members > 0) return true;
+    if (playerOn(world, sect)) return true;
     let i = -1;
     for (let mm = world.mobMap[sect] ?? 0; mm; ) {
       const m = world.mobs[mm - MOB_START]!;
@@ -1123,8 +1165,9 @@ export function labyrinthFindPath(world: MobWorld, start: number, goal: number, 
 
 export function fleeMonster(world: MobWorld, m: Mob): boolean {
   const marked = new Set<number>();
-  if (world.party.members > 0) {
-    const s = world.party.sector;
+  for (const h of players(world)) {
+    if (!h.lives || h.sektor < 0) continue;
+    const s = h.sektor;
     for (let i = 0; i < 4; i++) if (~(world.map.sides[s * 4 + i]?.flags ?? 0) & 0x2) marked.add(world.map.sectors[s]?.stepNext[i] ?? 0);
     marked.add(s);
   }

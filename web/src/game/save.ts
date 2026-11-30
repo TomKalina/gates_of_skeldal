@@ -14,6 +14,7 @@ export interface DungeonSave {
   sector: number;
   direction: number;
   party: readonly Character[];
+  curGroup?: number;
   fileName?: string;
   script?: {
     flags: number[];

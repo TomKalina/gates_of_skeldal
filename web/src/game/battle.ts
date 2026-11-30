@@ -6,6 +6,7 @@ import { pomalaRegeneracePostavy } from './survival';
 import { PO, VLS } from './inventory';
 import { ItemType, ItemPlace, type ItemDef } from './items';
 import { MOB_START } from './mobs';
+import { autoGroup as groupsAutoGroup, checkEndGame, onMap, sortGroups, vyberHrace, zmenSkupinu } from './groups';
 import { attackSector, chooseTarget, decideDirection, krokMoba, mobBattleAction, mobLive, MOB_IN_BATTLE, MOB_LIVE, MOB_WALK, testBattle, type MobWorld } from './mob-world';
 
 export const AC = { ATTACK: 1, MOVE: 2, CANCEL: 3, RUN: 4, ARMOR: 5, STAND: 6, MAGIC: 7, START: 8, THROW: 9 } as const;
@@ -32,6 +33,11 @@ export interface Battle {
   pgmHelp: number;
   movingPlayer: number;
   autoattack: boolean;
+  enableSort: boolean;
+  attPlayer: number;
+  pozdrzeno: number;
+  clock?: () => number;
+  battleSpeed: number;
   noArrows: number;
   onRoundEnd?: () => void;
   onMagic?: () => void;
@@ -66,33 +72,54 @@ export function createBattle(world: MobWorld): Battle {
     pgmHelp: 0,
     movingPlayer: -1,
     autoattack: false,
+    enableSort: false,
+    attPlayer: attPlayer(world),
+    pozdrzeno: 0,
+    battleSpeed: 5,
     noArrows: -1,
   };
 }
 
-function autoGroup(b: Battle): void {
-  for (const f of fighters(b)) f.groupnum = f.lives ? 1 : 0;
+function attPlayer(world: MobWorld): number {
+  const i = world.combat!.fighters.findIndex((f) => f.sektor === world.attSector && onMap(f));
+  return i >= 0 ? i : 0xff;
 }
 
-function chooseFighter(b: Battle): number {
-  let candidate0 = -1;
-  let candidate1 = -1;
-  let candidate2 = -1;
-  const list = fighters(b);
-  for (let i = list.length; i > 0; ) {
-    --i;
-    const h = list[i]!;
-    if (h.lives) {
-      candidate0 = i;
-      if (h.groupnum === 1) {
-        candidate1 = i;
-        if (h.actions) candidate2 = i;
-      }
-    }
-  }
-  if (candidate2 >= 0) return candidate2;
-  if (candidate1 >= 0) return candidate1;
-  return Math.max(0, candidate0);
+export function curGroup(b: Battle): number {
+  return b.world.party.curGroup ?? 1;
+}
+
+function setView(b: Battle, sector: number, dir: number): void {
+  b.world.party.sector = sector;
+  b.world.party.direction = dir & 3;
+}
+
+function autoGroup(b: Battle): void {
+  const { party } = b.world;
+  party.curGroup = groupsAutoGroup(fighters(b), { sector: party.sector, dir: party.direction }, curGroup(b));
+}
+
+function selectFighter(b: Battle, i: number): void {
+  b.selectPlayer = i;
+  b.world.combat!.selectPlayer = i;
+}
+
+export function zmenSkupinuBattle(b: Battle, i: number): void {
+  const p = fighters(b)[i];
+  if (!p) return;
+  const r = zmenSkupinu(fighters(b), p);
+  if (!r) return;
+  b.world.party.curGroup = r.curGroup;
+  setView(b, r.view.sector, r.view.dir);
+}
+
+export function prejdiNaPohled(b: Battle, p: Fighter): void {
+  setView(b, p.sektor, p.direction);
+  if (b.clock) b.pozdrzeno = b.clock() + Math.trunc((b.battleSpeed * 2000) / 6);
+}
+
+export function groupSortOf(b: Battle): number[] {
+  return sortGroups(fighters(b), b.enableSort);
 }
 
 export function startRound(b: Battle): void {
@@ -106,7 +133,7 @@ export function startRound(b: Battle): void {
   b.plrSwitcher = b.plrSwitcher.map(() => false);
   fighters(b).forEach((p, i) => {
     p.programovano = 0;
-    if (p.kondice && p.lives) {
+    if (p.kondice && p.lives && onMap(p)) {
       b.pohyblivost[i] = (b.pohyblivost[i] ?? 0) + p.vlastnosti[VLS.POHYB]!;
       p.actions = Math.max(1, Math.trunc(p.vlastnosti[VLS.POHYB]! / 15));
     } else p.actions = 0;
@@ -114,8 +141,10 @@ export function startRound(b: Battle): void {
     p.cursor = 0;
   });
   autoGroup(b);
-  b.selectPlayer = chooseFighter(b);
-  b.world.combat!.selectPlayer = b.selectPlayer;
+  selectFighter(b, vyberHrace(fighters(b), b.attPlayer, curGroup(b)));
+  zmenSkupinuBattle(b, b.selectPlayer);
+  const sel = fighters(b)[b.selectPlayer];
+  if (sel) setView(b, sel.sektor, sel.direction);
   b.phase = 'programming';
 }
 
@@ -128,28 +157,39 @@ export function startBattle(b: Battle): void {
 
 function nextFighter(b: Battle): void {
   const list = fighters(b);
-  let i = b.selectPlayer;
+  const sort = groupSortOf(b);
+  let i = Math.max(0, sort.indexOf(b.selectPlayer));
+  const cd = list[b.selectPlayer]?.groupnum ?? 0;
   let j = 12;
+  let sel = b.selectPlayer;
   do {
     i++;
-    if (i >= list.length) i = 0;
+    if (i >= sort.length) i = 0;
+    sel = sort[i]!;
     j--;
-  } while ((!list[i]!.actions || (list[i]!.groupnum !== 1 && j > 6)) && j);
-  b.selectPlayer = i;
-  b.world.combat!.selectPlayer = i;
+  } while ((!onMap(list[sel]!) || !list[sel]!.actions || (list[sel]!.groupnum !== cd && j > 6)) && j);
+  selectFighter(b, sel);
+  const p = list[sel]!;
+  setView(b, p.sektor, p.direction);
+  b.world.party.curGroup = p.groupnum;
 }
 
 export function nextFighterUser(b: Battle): void {
   const list = fighters(b);
-  let i = b.selectPlayer;
+  const sort = groupSortOf(b);
+  let i = Math.max(0, sort.indexOf(b.selectPlayer));
   let j = 6;
+  let k = b.selectPlayer;
   do {
     i++;
-    if (i >= list.length) i = 0;
+    if (i >= sort.length) i = 0;
+    k = sort[i]!;
     j--;
-  } while (!list[i]!.lives && j);
-  b.selectPlayer = i;
-  b.world.combat!.selectPlayer = i;
+  } while ((!list[k]!.lives || !onMap(list[k]!)) && j);
+  selectFighter(b, k);
+  const p = list[k]!;
+  setView(b, p.sektor, p.direction);
+  b.world.party.curGroup = p.groupnum;
 }
 
 function actionChosen(b: Battle, d: number): void {
@@ -184,6 +224,7 @@ export function addPcAction(b: Battle, d: number): void {
   if (d === AC.THROW) return;
   if (d === AC.RUN) p.utek = 5 + p.actions;
   if (!p.actions) return;
+  p.direction = b.world.party.direction;
   if (d === AC.MAGIC) {
     b.onMagic?.();
     return;
@@ -196,6 +237,7 @@ export function addPcAction(b: Battle, d: number): void {
 export function addMagicAction(b: Battle, data1: number, data2: number): void {
   const p = fighters(b)[b.selectPlayer];
   if (!p || b.phase !== 'programming') return;
+  p.direction = b.world.party.direction;
   p.program.push({ action: AC.MAGIC, data1, data2 });
   actionChosen(b, AC.MAGIC);
 }
@@ -210,8 +252,9 @@ export function beginRound(b: Battle, prekvapeni: boolean): void {
   const { world } = b;
   const items = world.combat!.items;
   fighters(b).forEach((p, index) => {
-    let sect = world.party.sector;
-    const dir = world.party.direction;
+    if (!onMap(p)) return;
+    let sect = p.sektor;
+    const dir = p.direction;
     let monster = false;
     let monsterFar = false;
     let near = true;
@@ -219,6 +262,7 @@ export function beginRound(b: Battle, prekvapeni: boolean): void {
     usePohyblivost(b, index);
     while (~(world.map.sides[sect * 4 + dir]?.flags ?? 0) & SD_PLAY_IMPS) {
       sect = world.map.sectors[sect]?.stepNext[dir] ?? 0;
+      if (fighters(b).filter((h) => h.lives && onMap(h) && h.sektor === sect).length > 2) break;
       const m1 = (world.mobMap[sect] ?? 0) - MOB_START;
       const m2 = m1 >= 0 ? world.mobs[m1]!.next - MOB_START : -1;
       if ((m1 >= 0 && world.mobs[m1]!.vlajky & MOB_IN_BATTLE) || (m2 >= 0 && world.mobs[m2]!.vlajky & MOB_IN_BATTLE)) {
@@ -260,7 +304,7 @@ export function beginRound(b: Battle, prekvapeni: boolean): void {
     if (m.vlajky & MOB_LIVE && m.vlajky & MOB_IN_BATTLE) for (let j = 0; j < m.actions; j++) order.push(i + 1);
   });
   fighters(b).forEach((p, i) => {
-    for (let j = 0; j < p.programovano; j++) order.push(-i - 1);
+    if (onMap(p)) for (let j = 0; j < p.programovano; j++) order.push(-i - 1);
   });
   for (let i = 0; i < order.length; i++) {
     const j = world.rnd(order.length);
@@ -291,14 +335,18 @@ function useWeapon(b: Battle, p: Fighter, ruka: number): void {
   const it = itm ? items[itm - 1] : undefined;
   for (let k = 0; k < 3; k++) p.vlastnosti[VLS.MGSIL_L + k] = it ? (it.zmeny[VLS.MGSIL_L + k] ?? 0) : 0;
   if (!it || it.druh === ItemType.UTOC) {
-    const target = chooseTarget(world, world.party.sector, world.party.direction);
-    if (target && attackSector(world, p, world.mobs[target.mob]!, target.chaos, bonus, !it || it.umisteni === ItemPlace.OBOUR ? 0 : where, world.party.direction, hit(b)) > 0 && it) {
+    const target = chooseTarget(world, p.sektor, p.direction);
+    if (target) prejdiNaPohled(b, p);
+    if (target && attackSector(world, p, world.mobs[target.mob]!, target.chaos, bonus, !it || it.umisteni === ItemPlace.OBOUR ? 0 : where, p.direction, hit(b)) > 0 && it) {
       const roll = world.rnd(100) + 1;
       if (roll < it.magie) b.thingCast?.(it.spell, p, target.mob, true);
     }
-  } else if (it.druh === ItemType.VRHACI) throwDagger(flyContext(b), p, where, bonus);
-  else if (it.druh === ItemType.STRELNA && !shootArrow(flyContext(b), p, bonus)) b.noArrows = p.index;
-  else if (it.druh === ItemType.SVITEK) pouzijSvitek(b, p, where);
+  } else {
+    prejdiNaPohled(b, p);
+    if (it.druh === ItemType.VRHACI) throwDagger(flyContext(b), p, where, bonus);
+    else if (it.druh === ItemType.STRELNA && !shootArrow(flyContext(b), p, bonus)) b.noArrows = p.index;
+    else if (it.druh === ItemType.SVITEK) pouzijSvitek(b, p, where);
+  }
 }
 
 function pouzijSvitek(b: Battle, p: Fighter, ruka: number): void {
@@ -348,14 +396,7 @@ function endRound(b: Battle): void {
 }
 
 export function battleOver(b: Battle): 0 | 1 | 2 {
-  let end: 0 | 1 | 2 = 1;
-  for (const p of fighters(b)) {
-    if (p.lives) {
-      end = 2;
-      if (p.groupnum === 1) return 0;
-    }
-  }
-  return end;
+  return checkEndGame(fighters(b), curGroup(b));
 }
 
 function checkMobsBattle(b: Battle): void {
@@ -368,6 +409,7 @@ function runPlayerAction(b: Battle, index: number): 'repeat' | 'done' {
   b.world.combat!.selectPlayer = index;
   if (!p.programovano || !p.lives) return 'done';
   b.plrSwitcher[index] = !b.plrSwitcher[index];
+  b.world.party.curGroup = p.groupnum;
   const action = p.program[p.cursor];
   if (action && (p.kondice || action.action === AC.STAND)) {
     const items = b.world.combat!.items;
@@ -384,8 +426,8 @@ function runPlayerAction(b: Battle, index: number): 'repeat' | 'done' {
             break;
           }
         }
-        b.movingPlayer = index;
-        b.phase = 'moving';
+        setView(b, p.sektor, p.direction);
+        startMoving(b, index);
         break;
       }
       case AC.ATTACK:
@@ -406,9 +448,11 @@ function runPlayerAction(b: Battle, index: number): 'repeat' | 'done' {
         flee(b, p);
         break;
       case AC.THROW:
+        prejdiNaPohled(b, p);
         throwFly(flyContext(b), [action.data2], (action.data1 & 0xff) * 4, (action.data1 >> 8) * 2, false, index + 1);
         break;
       case AC.MAGIC:
+        prejdiNaPohled(b, p);
         b.castSpell?.(p, action.data1, action.data2);
         break;
     }
@@ -430,8 +474,14 @@ function flee(b: Battle, p: Fighter): void {
       p.kondice = 0;
     }
   }
-  b.movingPlayer = p.index;
+  startMoving(b, p.index);
+  prejdiNaPohled(b, p);
+}
+
+function startMoving(b: Battle, index: number): void {
+  b.movingPlayer = index;
   b.phase = 'moving';
+  autoGroup(b);
 }
 
 export interface StepResult {
@@ -481,6 +531,7 @@ function core(b: Battle): StepResult {
     startRound(b);
     return {};
   }
+  leaveBattle(b);
   b.phase = 'over';
   return { ended: true };
 }
@@ -508,12 +559,23 @@ export function battleTick(b: Battle): StepResult {
     if (++b.counter >= b.maxwait && b.maxwait > 0) busy = false;
   } else if (++b.counter < b.minwait) busy = true;
   if (!busy) {
+    if (b.clock && b.clock() < b.pozdrzeno) busy = true;
     b.counter = 0;
     b.maxwait = -1;
     b.minwait = 0;
   }
   if (busy && !b.nowait) return {};
   return core(b);
+}
+
+function leaveBattle(b: Battle): void {
+  const list = fighters(b);
+  let i = list.findIndex((p) => p.sektor === b.world.party.sector && onMap(p) && p.groupnum);
+  if (i < 0) i = list.findIndex((p) => p.groupnum && onMap(p));
+  const p = list[i];
+  if (!p) return;
+  b.world.party.curGroup = p.groupnum;
+  setView(b, p.sektor, p.direction);
 }
 
 export function endMoving(b: Battle): void {

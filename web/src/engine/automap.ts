@@ -66,6 +66,7 @@ export interface AutomapScene {
   noteFont?: BitmapFont;
   editing?: { x: number; y: number; text: string };
   playerMarker?: boolean;
+  playerAt?: (sector: number) => { direction: number; color: number } | null;
 }
 
 function cislovka(i: number): number {
@@ -372,7 +373,7 @@ export function drawMediumMap(image: ImageData, scene: MediumMapScene): void {
   }
 }
 
-export function drawAutomap(image: ImageData, { map, sector, direction, view, backmap, fonts, clock, marked, notes, noteFont, editing, playerMarker = true }: AutomapScene): void {
+export function drawAutomap(image: ImageData, { map, sector, direction, view, backmap, fonts, clock, marked, notes, noteFont, editing, playerMarker = true, playerAt }: AutomapScene): void {
   const screen = new Screen(image);
   const { xr, yr, depth } = view;
   if (backmap) screen.texturedBar(backmap, 0, 17, 640, 360, -xr * 8, -yr * 8);
@@ -391,7 +392,10 @@ export function drawAutomap(image: ImageData, { map, sector, direction, view, ba
       x += 320;
       y += 197;
       drawSector(screen, fonts, map, x, y, i, k, 0);
-      if (k === 1 && i === sector && playerMarker) symbol(screen, fonts, x, y, direction + 4, fontColors(WHITE));
+      if (k === 1 && playerMarker && playerAt) {
+        const pl = playerAt(i);
+        if (pl) symbol(screen, fonts, x, y, pl.direction + 4, fontColors(pl.color));
+      } else if (k === 1 && i === sector && playerMarker) symbol(screen, fonts, x, y, direction + 4, fontColors(WHITE));
     }
   }
   if (notes && noteFont) drawMapNotes(image, notes, noteFont, automapOrigin(map, sector, view), depth);

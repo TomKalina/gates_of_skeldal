@@ -141,6 +141,7 @@ export interface DialogFighter {
   kondice: number;
   jidlo: number;
   voda: number;
+  sektor: number;
 }
 
 export interface DialogHost {
@@ -427,7 +428,7 @@ function nahodne(d: Dialog, host: DialogHost, vls: number, omz: number, check: n
   host.withParty((f) => {
     const chk = new Uint8Array(POCET_POSTAV);
     if (!check) for (let i = 0; i < SAVE_POSTS; i++) if (d.snNums[i]! < POCET_POSTAV) chk[d.snNums[i]!]! |= 1;
-    for (let i = 0; i < POCET_POSTAV; i++) if (!f[i] || !f[i]!.lives) chk[i]! |= 2;
+    for (let i = 0; i < POCET_POSTAV; i++) if (!f[i] || f[i]!.sektor !== host.viewSector() || !f[i]!.lives) chk[i]! |= 2;
     let m = 0;
     let l = -1;
     for (let i = 0; i < POCET_POSTAV; i++) {
@@ -566,7 +567,7 @@ function testVls(d: Dialog, host: DialogHost, h: number, vls: number, oper: numb
 
 export function darkScreenRegen(fighters: readonly DialogFighter[], gtime: number): void {
   for (const h of fighters) {
-    if (!h.lives) continue;
+    if (!h.lives || h.sektor < 0) continue;
     let z = h.vlastnosti[DIALOG_VLS_HPREG]! * gtime + h.lives;
     if (z > h.vlastnosti[DIALOG_VLS_MAXHIT]!) {
       z = h.vlastnosti[DIALOG_VLS_MAXHIT]!;
@@ -592,11 +593,11 @@ export function darkScreenTime(gtime: number): number {
 function najistPostavy(host: DialogHost, cena: number): number {
   return host.withParty((f) => {
     let s = 0;
-    for (const h of f) if (h.lives) s += cena;
+    for (const h of f) if (h.sektor === host.viewSector() && h.lives) s += cena;
     if (s > host.money()) return 1;
     host.setMoney(host.money() - s);
     for (const h of f) {
-      if (!h.lives) continue;
+      if (h.sektor !== host.viewSector() || !h.lives) continue;
       h.jidlo = host.maxHlad(h);
       h.voda = host.maxZizen(h);
     }

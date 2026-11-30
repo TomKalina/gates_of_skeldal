@@ -34,6 +34,7 @@ import {
   type MacroWound,
 } from './macros';
 import { MOB_START } from './mobs';
+import { onMap } from './groups';
 import { addSpecTexture, labyrinthFindPath, MOB_LIVE, MOB_MOBILE, MOB_WALK, type MobWorld, type Rnd } from './mob-world';
 
 export const A_OPEN_CLOSE = 3;
@@ -164,6 +165,9 @@ export interface MapScriptHost {
   identify?(): boolean;
   teleportMob?(mob: number): void;
   teleportEffect?(effect: boolean): boolean;
+  curGroup?(): number;
+  autoGroup?(): void;
+  groupAll?(): void;
 }
 
 export interface MapScript {
@@ -186,6 +190,7 @@ export interface MapScript {
   pendingLevel: MacroLoadLevel | null;
   ended: boolean;
   safePlace: boolean;
+  safeSectors: Set<number>;
   waterBreath: number;
   rnd: Rnd;
   host: MapScriptHost;
@@ -217,6 +222,7 @@ export function createMapScript(
     pendingLevel: null,
     ended: false,
     safePlace: false,
+    safeSectors: new Set(),
     waterBreath: options.waterBreath ?? -1,
     rnd: options.rnd ?? ((n) => (n > 0 ? Math.floor(Math.random() * n) : 0)),
     host,
@@ -236,7 +242,11 @@ function sideOf(s: MapScript, sid: number): MapSide | undefined {
 }
 
 function partyOn(s: MapScript, sector: number): boolean {
-  return s.host.withParty((f) => f.length > 0) && s.host.view().sector === sector;
+  return s.host.withParty((f) => f.some((h) => onMap(h) && h.sektor === sector));
+}
+
+function curGroup(s: MapScript): number {
+  return s.host.curGroup?.() ?? 1;
 }
 
 function systemText(s: MapScript, index: number): string {
@@ -253,17 +263,16 @@ export function getPlayerTriggered(s: MapScript, p: number): boolean {
 
 function buildTrigGroup(s: MapScript, mode: number, side: number): void {
   s.trigGroup = 0;
-  const view = s.host.view();
   s.host.withParty((fighters) => {
     if (mode === TRIG_GROUP) {
       const sel = s.host.selectPlayer();
       if (s.host.battle() && sel >= 0) s.trigGroup |= 1 << sel;
       else fighters.forEach((f, i) => {
-        if (f.groupnum === 1) s.trigGroup |= 1 << i;
+        if (f.groupnum === curGroup(s)) s.trigGroup |= 1 << i;
       });
     } else if (mode === TRIG_SECTOR) {
-      fighters.forEach((_, i) => {
-        if (view.sector === side >> 2) s.trigGroup |= 1 << i;
+      fighters.forEach((f, i) => {
+        if (f.sektor === side >> 2 && onMap(f)) s.trigGroup |= 1 << i;
       });
     }
   });
@@ -478,6 +487,7 @@ function macroSound(s: MapScript, p: MacroSound, psect: number, pdir: number): v
 
 function macroLoadAnotherMap(s: MapScript, level: MacroLoadLevel): void {
   if (s.host.battle()) return;
+  s.host.groupAll?.();
   const view = s.host.view();
   if (!globEvent(s, MAGLOB_LEAVEMAP, view.sector, view.dir)) return;
   s.pendingLevel = level;
@@ -523,7 +533,7 @@ export function ifLock(s: MapScript, side: number, keyId: number, level: number)
       let j = 0;
       let min = -1;
       fighters.forEach((h, i) => {
-        if (h.groupnum === 1 && h.vlastnosti[VLS.OBRAT]! > min) {
+        if (h.groupnum === curGroup(s) && h.vlastnosti[VLS.OBRAT]! > min) {
           min = h.vlastnosti[VLS.OBRAT]!;
           j = i;
         }
@@ -637,8 +647,8 @@ export function hitPlayer(s: MapScript, w: MacroWound, sector: number): void {
       i--;
       const h = fighters[i];
       if (h) hit1Player(s, h, w, pocet);
-    } else if (s.host.view().sector === sector) {
-      for (const h of fighters) hit1Player(s, h, w, pocet);
+    } else {
+      for (const h of fighters) if (h.sektor === sector) hit1Player(s, h, w, pocet);
     }
   });
 }
@@ -658,10 +668,24 @@ export function sendExperience(s: MapScript, what: number): void {
 export function moveGroup(s: MapScript, where: number, turn: number, effect: number): void {
   if (!s.trigGroup) return;
   if (!effect) {
+    s.host.withParty((fighters) => fighters.forEach((h, i) => {
+      if (getPlayerTriggered(s, i)) {
+        h.sektor = where;
+        h.direction = turn;
+      }
+    }));
     s.host.setView(where, turn);
     return;
   }
-  postavyTeleportEffect(s, where, turn, s.trigGroup, true);
+  let kdo = 0;
+  let sctr = 0;
+  s.host.withParty((fighters) => fighters.forEach((h, i) => {
+    if (getPlayerTriggered(s, i)) {
+      kdo |= 1 << i;
+      sctr = h.sektor;
+    }
+  }));
+  postavyTeleportEffect(s, where, turn, kdo, s.host.view().sector === sctr);
 }
 
 export function postavyTeleportGroup(s: MapScript, sector: number, dir: number, postava: number, efMode: boolean): void {
@@ -675,17 +699,21 @@ export function postavyTeleportGroup(s: MapScript, sector: number, dir: number, 
       mw.mobMap[sector] = 0;
     }
   }
-  if (!postava) return;
-  const from = s.host.view().sector;
-  if (efMode) {
-    if (mw) addSpecTexture(mw, from, H_TELEP_CNT, 1, 0, 'telep');
-    s.host.sample('TELEPOUT.WAV', from);
-    if (mw) addSpecTexture(mw, sector, H_TELEP_CNT, 1, 0, 'telep');
-    s.host.sample('TELEPOUT.WAV', sector);
-  }
-  s.host.setView(sector, dir & 3);
-  if (!sector) s.host.withParty((fighters) => fighters.forEach((f, i) => {
-    if (postava & (1 << i)) playerHit(f, f.lives, s.host.battle(), s.items);
+  let ef = efMode;
+  s.host.withParty((fighters) => fighters.forEach((f, i) => {
+    if (!(postava & (1 << i))) return;
+    if (ef) {
+      if (mw) addSpecTexture(mw, f.sektor, H_TELEP_CNT, 1, 0, 'telep');
+      s.host.sample('TELEPOUT.WAV', s.host.view().sector);
+    }
+    f.sektor = sector;
+    f.direction = dir;
+    if (!sector) playerHit(f, f.lives, s.host.battle(), s.items);
+    if (ef) {
+      if (mw) addSpecTexture(mw, sector, H_TELEP_CNT, 1, 0, 'telep');
+      s.host.sample('TELEPOUT.WAV', sector);
+    }
+    ef = false;
   }));
   buildPlayerMap(s);
 }
@@ -744,8 +772,12 @@ export function qItemOne(c: Character, itnum: number): boolean {
 
 export function buildPlayerMap(s: MapScript): void {
   s.safePlace = false;
+  s.safeSectors.clear();
   if (s.map.mapEffector !== ME_PVODA) return;
-  s.safePlace = s.host.withParty((fighters) => fighters.some((f) => qItemOne(f.character, s.waterBreath + 1)));
+  s.host.withParty((fighters) => {
+    for (const f of fighters) if (onMap(f) && qItemOne(f.character, s.waterBreath + 1)) s.safeSectors.add(Math.abs(f.sektor));
+  });
+  s.safePlace = s.safeSectors.has(s.host.view().sector);
 }
 
 export function postavyTeleportEffect(s: MapScript, sector: number, dir: number, postava: number, effect: boolean): void {
@@ -757,15 +789,15 @@ export function postavyTeleportEffect(s: MapScript, sector: number, dir: number,
   s.host.setView(sector, dir & 3);
 }
 
-function partyBits(s: MapScript): number {
-  return s.host.withParty((fighters) => fighters.reduce((bits, _, i) => bits | (1 << i), 0));
+function bitsOn(s: MapScript, sector: number): number {
+  return s.host.withParty((fighters) => fighters.reduce((bits, f, i) => (f.sektor === sector && onMap(f) ? bits | (1 << i) : bits), 0));
 }
 
 export function checkPostavyTeleport(s: MapScript): void {
   const view = s.host.view();
   const sec = sectorOf(s, view.sector);
   if (!sec || !isTeleport(sec.sectorType)) return;
-  const ss = partyBits(s);
+  const ss = bitsOn(s, view.sector);
   const target = sec.sectorTag ?? 0;
   const dir = sec.sideTag ?? 0;
   if ((sideOf(s, view.sector * 4 + view.dir)?.flags ?? 0) & SD_SEC_VIS) postavyTeleportEffect(s, target, dir, ss, true);
@@ -779,18 +811,16 @@ export function postavyPropadnout(s: MapScript, sector: number): number {
   let z = sector;
   if (!partyOn(s, sector) || sectorOf(s, sector)?.sectorType !== S_DIRA) return z;
   const target = sectorOf(s, sector)?.sectorTag ?? 0;
-  let moved = false;
   s.host.withParty((fighters) => {
     for (const f of fighters) {
-      if (f.vlastnosti[VLS.KOUZLA]! & SPL_LEVITATION) continue;
+      if (f.sektor !== sector || !onMap(f) || f.vlastnosti[VLS.KOUZLA]! & SPL_LEVITATION) continue;
       const l = f.vlastnosti[VLS.MAXHIT]!;
-      z = target;
-      moved = true;
+      z = f.sektor = target;
+      if (f.groupnum === curGroup(s)) s.host.setView(z, s.host.view().dir);
       if (z) playerHit(f, s.rnd(Math.trunc(l / 2)) + Math.trunc(l / 3), s.host.battle(), s.items);
       else playerHit(f, f.lives, s.host.battle(), s.items);
     }
   });
-  if (moved) s.host.setView(z, s.host.view().dir);
   return z;
 }
 
@@ -820,7 +850,8 @@ function mapTeleport(s: MapScript, sector: number, target: number): boolean {
   }
   if (partyOn(s, sector)) {
     const view = s.host.view();
-    postavyTeleportEffect(s, target, view.dir, partyBits(s), view.sector === sector);
+    postavyTeleportEffect(s, target, view.dir, bitsOn(s, sector), view.sector === sector);
+    s.host.autoGroup?.();
     result = true;
   }
   return result;
@@ -828,7 +859,10 @@ function mapTeleport(s: MapScript, sector: number, target: number): boolean {
 
 function mapLiana(s: MapScript): boolean {
   s.host.withParty((fighters) => fighters.forEach((h, i) => {
-    if (getPlayerTriggered(s, i)) playerHit(h, h.lives, s.host.battle(), s.items);
+    if (getPlayerTriggered(s, i)) {
+      playerHit(h, h.lives, s.host.battle(), s.items);
+      h.sektor = 0;
+    }
   }));
   s.cancelPass = true;
   return true;
@@ -1064,15 +1098,14 @@ function akceVoda(h: Fighter, mode: number, battle: boolean, items: readonly Ite
 }
 
 export function checkPlayersPlace(s: MapScript, mode: number): void {
-  const view = s.host.view();
-  const sect = view.sector;
-  if (sect >= mapsize(s)) return;
-  const type = sectorOf(s, sect)?.sectorType ?? 0;
   const battle = s.host.battle();
   let spin = false;
   s.host.withParty((fighters) => {
     for (const h of fighters) {
-      if (!h.lives) continue;
+      if (!h.lives || !onMap(h)) continue;
+      const sect = h.sektor;
+      if (sect >= mapsize(s)) continue;
+      const type = sectorOf(s, sect)?.sectorType ?? 0;
       const levitat = (h.vlastnosti[VLS.KOUZLA]! & SPL_LEVITATION) !== 0;
       switch (type) {
         case S_ACID:
@@ -1095,25 +1128,29 @@ export function checkPlayersPlace(s: MapScript, mode: number): void {
         case S_VODA:
           if (!levitat) akceVoda(h, mode, battle, s.items);
           break;
+        case S_DIRA:
+          if (!s.passZavora) postavyPropadnout(s, sect);
+          break;
+        case S_LODKA:
+          if (!s.lodka && mode) {
+            s.host.boat(true);
+            s.lodka = true;
+          }
+          break;
         default:
           break;
       }
-      if (s.map.mapEffector === ME_PVODA && !s.safePlace) akceVoda(h, mode, battle, s.items);
+      if (s.map.mapEffector === ME_PVODA && !s.safeSectors.has(h.sektor)) akceVoda(h, mode, battle, s.items);
+      if (sectorOf(s, sect)?.sectorType !== S_LODKA && s.lodka) {
+        s.host.boat(false);
+        s.lodka = false;
+      }
     }
   });
-  if (type === S_DIRA && !s.passZavora) postavyPropadnout(s, sect);
-  if (type === S_LODKA && !s.lodka && mode) {
-    s.host.boat(true);
-    s.lodka = true;
-  }
   if (spin) {
     s.passZavora = false;
     s.host.spin();
     s.cancelPass = true;
-  }
-  if (type !== S_LODKA && s.lodka) {
-    s.host.boat(false);
-    s.lodka = false;
   }
 }
 

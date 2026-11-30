@@ -51,6 +51,9 @@ export interface Character {
   jidlo?: number;
   voda?: number;
   groupnum?: number;
+  sektor?: number;
+  direction?: number;
+  inmap?: string;
   dostal?: number;
   bonusZbrani?: readonly number[];
   weaponExpy?: readonly number[];

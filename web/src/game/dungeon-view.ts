@@ -71,6 +71,11 @@ import { delayAction } from './map-script';
 import { addSpell, isDemon } from './magic';
 import { bar32, zalamovani } from '../gui/primitives';
 import { ANIM_HEIGHT, ANIM_WIDTH } from '../video/mgif-play';
+import { addToGroup, autoGroup as groupsAutoGroup, checkEndGame, chodSPostavama as groupsChod, enterMap, groupAll, mrtvaSkupina, onMap, sortGroups, zmenSkupinu, type GroupMember } from './groups';
+import { groupSortOf, zmenSkupinuBattle } from './battle';
+import { buildItemsWearing } from './human-sprite';
+import { shadedTexture, stonedPalette, type SceneLabel, type ScenePlayers, type ShadedTexture } from '../engine/view3d';
+import { checkMobStoned } from './mob-world';
 
 const SD_THING_IMPS = 0x8;
 const SD_ITPUSH = 0x80;
@@ -115,6 +120,20 @@ export interface DungeonWorld {
   saveSettings?: (s: GameSettings) => void;
   globmap?: Uint8Array;
   minimap?: boolean;
+  humans?: HumanSprites;
+}
+
+export interface IndexedSprite {
+  width: number;
+  height: number;
+  indices: Uint8Array;
+  palette?: Uint8Array;
+}
+
+export interface HumanSprites {
+  body(portrait: number): IndexedSprite | undefined;
+  worn(vzhled: number, female: boolean): IndexedSprite | undefined;
+  bones?: IndexedSprite | undefined;
 }
 
 export interface MagicData {
@@ -142,6 +161,7 @@ export interface ScriptWorld {
   dialogs?: DialogData;
   shops?: Shop[];
   templates?: readonly Character[];
+  curGroup?: number;
 }
 
 // The real dungeon screen's chrome (TOPBAR.PCX, SIPKY.PCX) — all optional
@@ -393,6 +413,7 @@ export function runDungeonView(
   let textures = initialTextures;
   let levelTexts = initialLevelTexts;
   let party = initialParty;
+  let curGroup = world.script?.curGroup ?? 1;
   let arrowAnim: { button: ArrowButton; phase: number } | null = null;
   let compassPhase = compassTarget();
   let statusText = '';
@@ -814,19 +835,27 @@ export function runDungeonView(
   }
 
   function partyBarMembers(): PartyBarMember[] {
-    return party.map((member, i) => {
+    const order = encounter ? party.map((_, i) => i) : groupSort();
+    return order.map((i) => {
+      const member = party[i]!;
       if (!encounter) {
         const vls = computeVlastnosti(member, world.items ?? [], i);
         const maxHp = vls[4]!;
         const lives = member.lives ?? maxHp;
         const ratio = (value: number, max: number) => (max > 0 ? Math.max(0, value) / max : 0);
+        const g = member.groupnum ?? 1;
+        const sektor = member.sektor ?? state.sector;
         return {
           name: member.name,
           portraitIndex: member.portraitIndex,
-          group: member.groupnum ?? 1,
+          group: g,
           dead: lives <= 0,
           faceFrame: faceFrameForLives(lives, maxHp),
           fill: { lives: ratio(lives, maxHp), stamina: ratio(member.kondice ?? vls[5]!, vls[5]!), mana: ratio(member.mana ?? vls[6]!, vls[6]!) },
+          index: i,
+          nameColor: g === curGroup && !battle ? 0x7fff : (BARVY_SKUPIN[g] ?? 0),
+          groupLabel: sektor < 0 ? '-' : String(g),
+          dim: sektor !== state.sector,
         };
       }
       const maxHp = encounter.maxHp[i] ?? member.stats.maxHp;
@@ -844,7 +873,8 @@ export function runDungeonView(
 
   function partySlotAt(x: number, y: number): number | null {
     if (chrome.desk && chrome.okno) {
-      for (let i = 0; i < party.length; i++) if (rectContains(partySlotRect(chrome.okno, i), x, y)) return i;
+      const order = encounter ? party.map((_, i) => i) : groupSort();
+      for (let i = 0; i < party.length; i++) if (rectContains(partySlotRect(chrome.okno, i), x, y)) return order[i] ?? null;
       return null;
     }
     const positions = partyBoxPositions();
@@ -1004,17 +1034,27 @@ export function runDungeonView(
   function drawBattleBar(b: Battle, assets: BattleChrome, okno: ImageData): void {
     const moving = b.phase === 'moving';
     const members = partyBarMembers();
-    const shown = moving ? members.map((m, i) => (i === b.movingPlayer ? m : null)) : members;
+    const shown = moving ? members.map((m) => (m.index === b.movingPlayer ? m : null)) : members;
     const visible = shown.filter((m): m is PartyBarMember => m !== null);
     drawPartyBar(ctx, { desk: assets.bar, okno, faces: chrome.faces, nameFont: chrome.nameFont, death: chrome.death }, visible);
     const fighters = mobWorld?.combat?.fighters ?? [];
     let slot = 0;
-    shown.forEach((member, i) => {
+    shown.forEach((member) => {
       if (!member) return;
+      const i = member.index ?? 0;
       const x = 54 + okno.width * slot++;
       const f = fighters[i];
       if (!f) return;
-      if (!moving) drawAlignedText(ctx, assets.bold, (assets.labels[40] || '%d').replace('%d', String(f.actions)), x + 56, BOTTOM_BAR.y + 86, 2, 2, BATTLE_YELLOW);
+      if (!moving && onMap(f)) {
+        drawAlignedText(ctx, assets.bold, (assets.labels[40] || '%d').replace('%d', String(f.actions)), x + 56, BOTTOM_BAR.y + 86, 2, 2, BATTLE_YELLOW);
+        const dir = (((state.direction - f.direction) << 24) >> 24);
+        let c = 0;
+        if (Math.abs(dir) === 2) c = 2;
+        else if (dir === -1 || dir === 3) c = 1;
+        else if (dir === -3 || dir === 1) c = 3;
+        const symbols = chrome.automap?.fonts.symbols;
+        if (dir && symbols) drawAlignedText(ctx, symbols, String.fromCharCode(c + 4), x + 10, BOTTOM_BAR.y + 86, 0, 2, fontColors(BARVY_SKUPIN[f.groupnum] ?? 0));
+      }
       if (i === b.selectPlayer && !moving) {
         ctx.strokeStyle = '#fff';
         ctx.lineWidth = 1;
@@ -1055,7 +1095,9 @@ export function runDungeonView(
       transBar(ctx, 0, 377 - maxy, 640, maxy, 0);
     }
     let x = 54 + Math.trunc(okno.width / 2);
-    for (const f of fighters) {
+    for (const i of groupSortOf(b)) {
+      const f = fighters[i];
+      if (!f) continue;
       let y = 386 - 10 * f.programovano;
       for (let j = 0; j < f.programovano; j++) {
         const action = f.program[f.cursor + j]?.action ?? 0;
@@ -1080,8 +1122,12 @@ export function runDungeonView(
     if (!mobWorld || battle || !chrome.battle) return;
     const items = world.items ?? [];
     mobWorld.combat = { fighters: party.map((m, i) => createFighter(m, i, items)), items, selectPlayer: 0, vybranaZbran: -1, log: [] };
+    syncParty(mobWorld);
     battle = createBattle(mobWorld);
     battle.autoattack = settings.autoattack;
+    battle.enableSort = settings.enableSort;
+    battle.clock = () => performance.now();
+    battle.battleSpeed = settings.fastBattle ? GAMESPEED_FASTBATTLE : 5;
     battle.onRoundEnd = battleRoundEnd;
     battle.onMagic = () => {
       if (battle) openRunes(battle.selectPlayer, true);
@@ -1094,6 +1140,7 @@ export function runDungeonView(
       withMagic((g) => magicThingCast(g, spell, p.index, state.sector, victim, noanim));
     };
     startBattle(battle);
+    battleView();
     heldItem = null;
     statusText = '';
     syncFighters();
@@ -1127,6 +1174,7 @@ export function runDungeonView(
     if (!battle) return;
     battlePress = { d, until: performance.now() + 150 };
     addPcAction(battle, d);
+    battleView();
     syncFighters();
     draw();
   }
@@ -1134,6 +1182,7 @@ export function runDungeonView(
   function battleStep(): void {
     if (!battle || !mobWorld) return;
     const result = battleTick(battle);
+    battleView();
     syncFighters();
     if (battle.phase === 'armor' && !inventoryOpen) openInventory(battle.movingPlayer);
     if (battle.noArrows >= 0) {
@@ -1171,19 +1220,27 @@ export function runDungeonView(
     }
     if (e.code === 'Space') {
       nextFighterUser(b);
+      battleView();
       draw();
       return true;
     }
     if (/^Digit[1-6]$/.test(e.code)) {
-      const i = Number(e.code.slice(5)) - 1;
-      if (party[i]) {
+      const i = groupSort()[Number(e.code.slice(5)) - 1];
+      if (i !== undefined && party[i]) {
         b.selectPlayer = i;
+        if (mobWorld?.combat) mobWorld.combat.selectPlayer = i;
+        zmenSkupinuMember(i);
         draw();
       }
       return true;
     }
+    if (e.code === 'Insert') {
+      groupAllNow();
+      draw();
+      return true;
+    }
     if (e.code === 'ArrowLeft' || e.code === 'KeyQ' || e.code === 'ArrowRight' || e.code === 'KeyE') {
-      turn(e.code === 'ArrowLeft' || e.code === 'KeyQ' ? 'turnLeft' : 'turnRight');
+      soubojeTurn(e.code === 'ArrowLeft' || e.code === 'KeyQ' ? -1 : 1, e.shiftKey);
       return true;
     }
     return !['KeyM', 'Tab', 'KeyI', 'Escape', 'F1', 'F2', 'F3', 'F6'].includes(e.code);
@@ -1596,6 +1653,7 @@ export function runDungeonView(
       view,
       fonts: assets.fonts,
       playerMarker: !ac.another,
+      playerAt: automapPlayerAt,
       notes: ac.notes,
       ...(assets.litt5 ? { noteFont: assets.litt5 } : {}),
       ...(noteEdit && !marked ? { editing: noteEdit } : {}),
@@ -1605,6 +1663,24 @@ export function runDungeonView(
     });
     ctx.putImageData(image, 0, 0);
     drawAutomapButtons(assets, marked ? AUTOMAP_DISABLED_BUTTONS : ac.disables);
+  }
+
+  function automapPlayerAt(sector: number): { direction: number; color: number } | null {
+    const ms = groupMembers();
+    if (!ms.some((h) => h.lives && onMap(h) && h.sektor === sector)) return null;
+    let l = -1;
+    let j = 0;
+    for (; j < ms.length; j++) {
+      const h = ms[j]!;
+      if (Math.abs(h.sektor) === sector && onMap(h)) {
+        if (h.groupnum === curGroup) break;
+        l = j;
+      }
+    }
+    if (j === ms.length) j = l;
+    const h = ms[j];
+    if (!h) return null;
+    return { direction: h.direction, color: h.groupnum === curGroup ? 0x7fff : (BARVY_SKUPIN[h.groupnum] ?? 0) };
   }
 
   function drawAutomapButtons(assets: AutomapChrome, disabled: number): void {
@@ -1798,7 +1874,21 @@ export function runDungeonView(
         }
         return true;
       },
-      partyColor: (sector) => (sector === state.sector && party.length > 0 ? (battle ? BARVY_SKUPIN[1]! : 0x7fff) : null),
+      partyColor: (sector) => {
+        const ms = groupMembers();
+        if (!ms.some((h) => h.lives && onMap(h) && h.sektor === sector)) return null;
+        let u = -1;
+        let z = -1;
+        ms.forEach((h, k) => {
+          if (h.sektor !== sector) return;
+          if (h.groupnum === curGroup) z = k;
+          else u = k;
+        });
+        if (z !== -1) u = z;
+        const h = ms[u];
+        if (!h) return null;
+        return h.groupnum === curGroup && !battle ? 0x7fff : (BARVY_SKUPIN[h.groupnum] ?? 0);
+      },
     });
     ctx.putImageData(image, 0, 0);
   }
@@ -1911,6 +2001,7 @@ export function runDungeonView(
       return true;
     }
     if (mapname === sw.fileName.toUpperCase()) return false;
+    groupAllNow();
     const blocked = (sector: number): boolean => {
       const mw = mobWorld;
       if (!mw) return false;
@@ -1980,13 +2071,75 @@ export function runDungeonView(
     const shown = teleEffect && !teleEffect.moved ? teleEffect : teleEffect?.blank ? { sector: 0, direction: state.direction } : state;
     const viewSector = magicState.halucination ? magicState.halSector : shown.sector;
     const viewDirection = magicState.halucination ? magicState.halDir : shown.direction;
-    renderScene(frame, { map: state.map, textures: raster, sector: viewSector, direction: viewDirection, ...(mobs ? { mobs } : {}), flies: visibleFlies, flySprite, spectxtrs: mobWorld?.spectxtrs ?? [] });
+    const labels: SceneLabel[] = [];
+    const mw = mobWorld;
+    const players = scenePlayers(shown.sector);
+    renderScene(frame, {
+      map: state.map,
+      textures: raster,
+      sector: viewSector,
+      direction: viewDirection,
+      ...(mobs ? { mobs } : {}),
+      flies: visibleFlies,
+      flySprite,
+      spectxtrs: mobWorld?.spectxtrs ?? [],
+      ...(players ? { players } : {}),
+      trueSeeing: magicState.trueSeeing,
+      showLives: magicState.showLives,
+      labels,
+      ...(mw ? { onMob: (i: number) => checkMobStoned(mw, i) } : {}),
+    });
     if (spellAnim) klicovaniAnm(frame.pixels, VIEW_WIDTH, spellAnim.player.buffer, false);
     frameImage.data.set(frame.toRgba(VIEW_HEIGHT));
     currentView.getContext('2d')?.putImageData(frameImage, 0, 0);
     ctx.putImageData(frameImage, VIEWPORT.x, VIEWPORT.y);
     if (viewTransition) drawViewTransition(viewTransition);
+    else drawSceneLabels(labels);
     for (const cell of grid) drawMobs(cell);
+  }
+
+  const humanCache = new Map<string, ShadedTexture | undefined>();
+  let bonesTexture: { fade: string; texture: ShadedTexture } | null = null;
+
+  function humanTexture(m: Character, i: number): ShadedTexture | undefined {
+    const humans = world.humans;
+    if (!humans) return undefined;
+    const spells = computeVlastnosti(m, worldItems(), i)[VLS.KOUZLA] ?? 0;
+    const fade = state.map.fadeColor;
+    const key = `${m.portraitIndex}|${m.female}|${m.wearing.join(',')}|${spells & 0x2001}|${fade.r},${fade.g},${fade.b}`;
+    if (!humanCache.has(key)) {
+      const pic = buildItemsWearing(m, spells, worldItems(), humans);
+      let tex = pic ? shadedTexture(pic.width, pic.height, pic.indices, pic.palette, fade) : undefined;
+      if (tex && pic?.stoned) tex = { ...tex, palettes: stonedPalette(tex.palettes) };
+      humanCache.set(key, tex);
+    }
+    return humanCache.get(key);
+  }
+
+  function scenePlayers(viewSector: number): ScenePlayers | undefined {
+    if (encounter || !world.humans) return undefined;
+    const fade = state.map.fadeColor;
+    const fadeKey = `${fade.r},${fade.g},${fade.b}`;
+    const bones = world.humans.bones;
+    if (bones?.palette && bonesTexture?.fade !== fadeKey) bonesTexture = { fade: fadeKey, texture: shadedTexture(bones.width, bones.height, bones.indices, bones.palette, fade) };
+    const list = party.map((m, i) => {
+      const sektor = m.sektor ?? state.sector;
+      const lives = m.lives ?? 1;
+      return { sektor, direction: m.direction ?? state.direction, lives, groupnum: m.groupnum ?? 1, name: m.name, texture: lives && sektor !== viewSector ? humanTexture(m, i) : undefined };
+    });
+    return { list, viewSector, bones: bonesTexture?.texture, showNames: settings.showNames, nameColor: (g) => BARVY_SKUPIN[g] ?? 0 };
+  }
+
+  function drawSceneLabels(labels: readonly SceneLabel[]): void {
+    const font = chrome.automap?.litt5;
+    if (!font) return;
+    for (const l of labels) {
+      const sd = Math.trunc(textWidth(font, l.text) / 2);
+      if (!(l.x - sd > 0 && l.x + sd < 639)) continue;
+      const ly = l.y + VIEWPORT.y;
+      transBar(ctx, l.x - sd - 5, ly - 10, sd * 2 + 10, 10, 0);
+      drawAlignedText(ctx, font, l.text, l.x, ly, 1, 2, fontColors(l.color));
+    }
   }
 
   function drawViewTransition(transition: { kind: TransitionKind; sign: 1 | -1; start: number; maxTicks: number }): void {
@@ -2161,6 +2314,7 @@ export function runDungeonView(
         sector: state.sector,
         direction: state.direction,
         party,
+        curGroup,
         script: {
           flags: [...scriptWorld.globals.flags],
           store: serializeStore(scriptWorld.store),
@@ -2204,6 +2358,7 @@ export function runDungeonView(
       if (scriptWorld.dialogs) loadDialogInfo(scriptWorld.dialogs, save.script?.dialog);
       if (scriptWorld.shops) loadSavedShops(scriptWorld.shops, save.script?.shops);
       party = save.party;
+      curGroup = save.curGroup ?? 1;
       heldItem = null;
       applySavedSpells(save.script?.showLives);
       levelLoading = true;
@@ -2491,6 +2646,28 @@ export function runDungeonView(
       }
       const slot = partySlotAt(x, y);
       if (slot !== null && e.button === 0) {
+        const p = party[slot]!;
+        const off = (p.sektor ?? state.sector) !== state.sector;
+        if (e.ctrlKey) {
+          if (!off) {
+            addToGroupMember(slot);
+            zmenSkupinuMember(slot);
+          }
+          draw();
+          return;
+        }
+        if (battle.phase === 'programming' && battle.selectPlayer !== slot && battle.selectPlayer !== -1 && !heldItem) {
+          battle.selectPlayer = slot;
+          if (mobWorld?.combat) mobWorld.combat.selectPlayer = slot;
+          zmenSkupinuMember(slot);
+          draw();
+          return;
+        }
+        if ((party[slot]!.groupnum ?? 1) !== curGroup) {
+          if (heldItem && off) return;
+          zmenSkupinuMember(slot);
+        }
+        if (!(party[slot]!.groupnum ?? 1) && off) return;
         openInventory(slot);
         draw();
         return;
@@ -2563,9 +2740,33 @@ export function runDungeonView(
     // if-branch, switching the open inventory screen to the clicked member,
     // isn't wired).
     const slot = partySlotAt(x, y);
-    if (slot !== null && spellCast && e.button === 0) {
-      spellCast = false;
-      wireFlyCasting(slot);
+    if (slot !== null && !encounter && e.button === 0) {
+      const p = party[slot]!;
+      const off = (p.sektor ?? state.sector) !== state.sector;
+      if (e.ctrlKey) {
+        if (!off) {
+          addToGroupMember(slot);
+          zmenSkupinuMember(slot);
+        }
+        draw();
+        return;
+      }
+      if ((p.groupnum ?? 1) !== curGroup || spellCast) {
+        if (heldItem && off) return;
+        if (spellCast && !off) {
+          spellCast = false;
+          wireFlyCasting(slot);
+          draw();
+          return;
+        }
+        zmenSkupinuMember(slot);
+        if (party[slot]!.groupnum ?? 1) {
+          draw();
+          return;
+        }
+      }
+      if (!(party[slot]!.groupnum ?? 1) && off) return;
+      openInventory(slot);
       draw();
       return;
     }
@@ -2579,6 +2780,7 @@ export function runDungeonView(
         return;
       }
       if (!heldItem) return;
+      if (!encounter && (party[slot]!.sektor ?? state.sector) !== state.sector) return;
       if (consumeHeld(slot)) return;
       const member = party[slot]!;
       const { character, leftover } = depositItems(member, heldItem, world.items ?? [], neprezbrojit());
@@ -2624,6 +2826,11 @@ export function runDungeonView(
       }
     }
 
+    if (!encounter && e.button === 0 && rectContains({ x: 499, y: 379, width: 20, height: 12 }, x, y)) {
+      groupAllNow();
+      draw();
+      return;
+    }
     for (const [button, area] of ARROW_BUTTONS) {
       if (rectContains(area, x, y)) {
         applyArrow(button);
@@ -2678,6 +2885,20 @@ export function runDungeonView(
     attemptStep(dir, (s) => stepToward(s, dir));
   }
 
+  function soubojeTurn(smer: 1 | -1, shift: boolean): void {
+    const fighters = mobWorld?.combat?.fighters;
+    if (!battle || !fighters || script?.passZavora) return;
+    setViewPos(state.sector, state.direction + smer);
+    const sel = fighters[battle.selectPlayer];
+    if (shift && sel) {
+      for (const f of fighters) if (f.groupnum === sel.groupnum && !f.programovano) f.direction = state.direction;
+    } else if (sel) sel.direction = state.direction;
+    startViewTransition('turn', smer);
+    startArrowAnim(smer === 1 ? 'turnRight' : 'turnLeft');
+    syncFighters();
+    draw();
+  }
+
   function turn(button: 'turnLeft' | 'turnRight'): void {
     if (script) {
       if (script.passZavora || levelLoading) return;
@@ -2688,9 +2909,10 @@ export function runDungeonView(
       }
     }
     if (magicState.halucination) doHalucinace();
-    state = { ...state, direction: button === 'turnLeft' ? turnLeft(state.direction) : turnRight(state.direction) };
+    setViewPos(state.sector, button === 'turnLeft' ? turnLeft(state.direction) : turnRight(state.direction));
     startViewTransition('turn', button === 'turnRight' ? 1 : -1);
     startArrowAnim(button);
+    if (script) chodSPostavama(script);
     if (script) {
       if (!battle) {
         stepAllAnimations(state.map, animationMacros());
@@ -2821,6 +3043,85 @@ export function runDungeonView(
     world.party.sector = state.sector;
     world.party.direction = state.direction;
     world.party.members = party.length;
+    world.party.curGroup = curGroup;
+    if (!world.combat) {
+      world.party.fighters = party.map((m, i) => createFighter(m, i, worldItems()));
+    }
+  }
+
+  function worldItems(): readonly ItemDef[] {
+    return world.items ?? [];
+  }
+
+  function setViewPos(sector: number, dir: number): void {
+    state = { ...state, sector, direction: (dir & 3) as DungeonState['direction'] };
+    if (mobWorld) {
+      mobWorld.party.sector = state.sector;
+      mobWorld.party.direction = state.direction;
+    }
+  }
+
+  function battleView(): void {
+    if (!mobWorld) return;
+    const p = mobWorld.party;
+    if (p.sector !== state.sector || p.direction !== state.direction) state = { ...state, sector: p.sector, direction: (p.direction & 3) as DungeonState['direction'] };
+    curGroup = p.curGroup ?? curGroup;
+  }
+
+  function groupMembers(): GroupMember[] {
+    const fighters = mobWorld?.combat?.fighters;
+    if (fighters) return fighters;
+    return party.map((m) => ({ groupnum: m.groupnum ?? 1, sektor: m.sektor ?? state.sector, direction: m.direction ?? state.direction, lives: m.lives ?? 1 }));
+  }
+
+  function groupSort(): number[] {
+    if (battle) return groupSortOf(battle);
+    return sortGroups(groupMembers(), settings.enableSort);
+  }
+
+  function weightOf(fighters: readonly Fighter[]): (i: number) => number {
+    return (i) => weightDefect(fighters[i]!, worldItems());
+  }
+
+  function zmenSkupinuMember(i: number): void {
+    if (battle && mobWorld?.combat) {
+      zmenSkupinuBattle(battle, i);
+      battleView();
+      return;
+    }
+    withParty((fighters) => {
+      const p = fighters[i];
+      if (!p) return;
+      const r = zmenSkupinu(fighters, p);
+      if (!r) return;
+      curGroup = r.curGroup;
+      setViewPos(r.view.sector, r.view.dir);
+    });
+  }
+
+  function addToGroupMember(i: number): void {
+    withParty((fighters) => addToGroup(fighters, i, curGroup, script?.lodka ?? false));
+  }
+
+  function groupAllNow(): void {
+    withParty((fighters) => {
+      curGroup = groupAll(fighters, curGroup, { sector: state.sector, dir: state.direction }, weightOf(fighters));
+    });
+    if (script) buildPlayerMap(script);
+  }
+
+  function autoGroupNow(): void {
+    withParty((fighters) => {
+      curGroup = groupsAutoGroup(fighters, { sector: state.sector, dir: state.direction }, curGroup);
+    });
+  }
+
+  function chodGroup(): void {
+    withParty((fighters) => groupsChod(fighters, curGroup, { sector: state.sector, dir: state.direction }, weightOf(fighters), battle && battle.phase === 'moving' ? battle.movingPlayer : null));
+  }
+
+  function enterMapGroups(fileName: string): void {
+    withParty((fighters) => enterMap(fighters, curGroup, fileName));
   }
 
   function onContextMenu(e: MouseEvent): void {
@@ -2950,8 +3251,26 @@ export function runDungeonView(
       case 'Digit3':
       case 'Digit4':
       case 'Digit5':
-      case 'Digit6':
-        attackWith(Number(e.code.slice(5)) - 1);
+      case 'Digit6': {
+        const n = Number(e.code.slice(5)) - 1;
+        if (encounter) {
+          attackWith(n);
+          return;
+        }
+        const c = groupSort()[n];
+        if (c === undefined) return;
+        const p = party[c]!;
+        if ((p.sektor ?? state.sector) === state.sector && onMap({ sektor: p.sektor ?? 0 })) addToGroupMember(c);
+        zmenSkupinuMember(c);
+        draw();
+        return;
+      }
+      case 'KeyG':
+      case 'Insert':
+        if (!encounter) {
+          groupAllNow();
+          draw();
+        }
         return;
       default:
         return;
@@ -3148,9 +3467,10 @@ export function runDungeonView(
 
   const scriptHost: MapScriptHost = {
     view: () => ({ sector: state.sector, dir: state.direction }),
-    setView: (sector, dir) => {
-      state = { ...state, sector, direction: (dir & 3) as DungeonState['direction'] };
-    },
+    setView: (sector, dir) => setViewPos(sector, dir),
+    curGroup: () => curGroup,
+    autoGroup: () => autoGroupNow(),
+    groupAll: () => groupAllNow(),
     battle: () => battle !== null,
     selectPlayer: () => (battle ? battle.selectPlayer : -1),
     withParty,
@@ -3168,6 +3488,7 @@ export function runDungeonView(
     placePicked: () => {
       if (!heldItem) return;
       for (let i = 0; i < party.length && heldItem; i++) {
+        if (party[i]!.sektor !== state.sector) continue;
         const { character, leftover } = depositItems(party[i]!, heldItem);
         if (leftover.length === 0) {
           party = party.map((m, idx) => (idx === i ? character : m));
@@ -3272,10 +3593,13 @@ export function runDungeonView(
     textures = loaded.textures;
     levelTexts = loaded.levelTexts;
     battle = null;
+    enterMapGroups(fileName);
     mobWorld = createMobWorld();
     if (mobWorld) attachMagicHooks(mobWorld);
     statusText = '';
     setupScript();
+    if (script) chodSPostavama(script);
+    if (mobWorld) syncParty(mobWorld);
     draw();
   }
 
@@ -3289,7 +3613,14 @@ export function runDungeonView(
         levelLoading = false;
       });
     }
-    if (!ending && party.length > 0 && party.every((m) => (m.lives ?? 1) <= 0)) ending = 'defeat';
+    if (!ending && party.length > 0 && !battle) {
+      const d = checkEndGame(groupMembers(), curGroup);
+      if (d === 1) ending = 'defeat';
+      else if (d === 2) {
+        const i = mrtvaSkupina(groupMembers());
+        if (i >= 0) zmenSkupinuMember(i);
+      }
+    }
   }
 
   function scriptCalcGame(): void {
@@ -3309,7 +3640,7 @@ export function runDungeonView(
   }
 
   function testCanWalk(): boolean {
-    return withParty((fighters) => !fighters.some((h) => h.groupnum === 1 && h.lives && (h.vlastnosti[VLS.POHYB] === 0 || h.kondice === 0)));
+    return withParty((fighters) => !fighters.some((h) => h.groupnum === curGroup && h.lives && (h.vlastnosti[VLS.POHYB] === 0 || h.kondice === 0)));
   }
 
   function scriptStep(smer: number): void {
@@ -3344,11 +3675,11 @@ export function runDungeonView(
     let nsect: number;
     if (state.sector !== sect) {
       nsect = state.sector;
-      state = { ...state, sector: sect };
+      setViewPos(sect, state.direction);
     } else nsect = state.map.sectors[state.sector]?.stepNext[drs] ?? 0;
     const target = state.map.sectors[nsect];
     if (target?.sectorType === S_SCHODY) {
-      state = { ...state, direction: ((state.direction + (target.sideTag ?? 0)) & 3) as DungeonState['direction'] };
+      setViewPos(state.sector, state.direction + (target.sideTag ?? 0));
       nsect = target.sectorTag ?? 0;
       if (mobWorld) {
         let i = mobWorld.mobMap[nsect] ?? 0;
@@ -3381,7 +3712,7 @@ export function runDungeonView(
     const before = state.sector;
     if (!nopass) {
       aPass(s, state.sector, drs, mobWorld ? (sector) => spreadNoise(mobWorld!, sector) : undefined);
-      state = { ...state, sector: nsect };
+      setViewPos(nsect, state.direction);
       moveLodka(s, sect, nsect);
       chodSPostavama(s);
       if (mobWorld && !battle) {
@@ -3393,7 +3724,8 @@ export function runDungeonView(
       scriptCalcGame();
     }
     if (!s.cancelPass && !nopass) startViewTransition(smer % 2 === 0 ? 'walk' : 'turn', smer === 0 || smer === 1 ? 1 : -1);
-    postavyPropadnout(s, state.sector);
+    const z = postavyPropadnout(s, state.sector);
+    if (z !== state.sector) setViewPos(z, state.direction);
     checkPostavyTeleport(s);
     recheckButton(s, sect, true);
     recheckButton(s, state.sector, true);
@@ -3409,17 +3741,7 @@ export function runDungeonView(
   }
 
   function chodSPostavama(s: MapScript): void {
-    if (!(battle && battle.phase === 'moving')) {
-      const items = world.items ?? [];
-      withParty((fighters) => {
-        for (const f of fighters) {
-          if (f.groupnum !== 1) continue;
-          f.utek = 0;
-          f.kondice -= weightDefect(f, items);
-          if (f.kondice < 0) f.kondice = 0;
-        }
-      });
-    }
+    chodGroup();
     buildPlayerMap(s);
   }
 
@@ -3522,6 +3844,24 @@ export function runDungeonView(
           return last;
         },
         demon: (index) => magicData.demons[index],
+        curGroup: () => curGroup,
+        setCurGroup: (group) => {
+          curGroup = group;
+          if (mobWorld) mobWorld.party.curGroup = group;
+        },
+        autoGroup: () => {
+          curGroup = groupsAutoGroup(magicFighters, { sector: state.sector, dir: state.direction }, curGroup);
+          if (mobWorld) mobWorld.party.curGroup = curGroup;
+        },
+        addToGroup: (member) => addToGroup(magicFighters, member, curGroup, script?.lodka ?? false),
+        zmenSkupinu: (member) => {
+          const p = magicFighters[member];
+          const r = p ? zmenSkupinu(magicFighters, p) : null;
+          if (!r) return;
+          curGroup = r.curGroup;
+          if (mobWorld) mobWorld.party.curGroup = curGroup;
+          setViewPos(r.view.sector, r.view.dir);
+        },
         ...(magicData.extras !== undefined ? { extras: magicData.extras } : {}),
       }
     : null;
@@ -3804,15 +4144,29 @@ export function runDungeonView(
     });
   }
 
-  function canSelectPlayer(m: Character, deathPlay: boolean): boolean {
+  function isPlayerNear(sector: number, p: Character): boolean {
+    const mm = mobWorld?.mobMap;
+    if (mm?.[sector]) return false;
+    if (sector === p.sektor) return true;
+    for (let i = 0; i < 4; i++) {
+      const sn = state.map.sectors[sector]?.stepNext[i] ?? 0;
+      if (mm?.[sn]) continue;
+      if (sn === p.sektor && !((state.map.sides[sector * 4 + i]?.flags ?? 0) & SD_PLAY_IMPS)) return true;
+    }
+    return false;
+  }
+
+  function canSelectPlayer(m: Character, deathPlay: boolean, farPlay = false): boolean {
     const lives = m.lives ?? 1;
-    if (deathPlay) return lives === 0;
-    return !(lives === 0 && (m.kondice ?? 1) === 0);
+    const sektor = m.sektor ?? state.sector;
+    if (deathPlay) return lives === 0 && (sektor === 0 || sektor === state.sector);
+    const side = state.sector * 4 + state.direction;
+    return !(lives === 0 && (m.kondice ?? 1) === 0) && (farPlay || sektor === state.sector || (!((state.map.sides[side]?.flags ?? 0) & SD_PLAY_IMPS) && isPlayerNear(state.map.sectors[state.sector]?.stepNext[state.direction] ?? 0, m)));
   }
 
   function chooseWho(ui: RuneUi, i: number): void {
     const m = party[i];
-    if (!m || !canSelectPlayer(m, ui.deathPlay)) return;
+    if (!m || !canSelectPlayer(m, ui.deathPlay, ui.farPlay)) return;
     withTeleportTarget(ui, () => {
       ui.data1 += (i + 1) << 9;
       finishRune(ui);
@@ -4045,11 +4399,18 @@ export function runDungeonView(
       if (script) delayAction(script, 0, sector, dir, 0, 0, 0);
     },
     teleportGroup: (sector, dir) => {
-      if (script) {
-        recheckButton(script, state.sector, true);
-        recheckButton(script, sector, true);
-      }
-      state = { ...state, sector, direction: (dir & 3) as DungeonState['direction'] };
+      withParty((fighters) => {
+        for (const h of fighters) {
+          if (h.groupnum !== curGroup) continue;
+          if (script) {
+            recheckButton(script, h.sektor, true);
+            recheckButton(script, sector, true);
+          }
+          h.sektor = sector;
+          h.direction = dir;
+        }
+      });
+      setViewPos(sector, dir);
       if (script) buildPlayerMap(script);
     },
     picture: () => undefined,
@@ -4064,7 +4425,7 @@ export function runDungeonView(
     join: (index) => {
       const template = scriptWorld?.templates?.[index];
       if (!template || party.length >= MAX_PARTY_SIZE) return true;
-      party = [...party, { ...template, groupnum: 1 }];
+      party = [...party, { ...template, sektor: state.sector, direction: state.direction, groupnum: curGroup, inmap: scriptWorld?.fileName ?? '' }];
       return false;
     },
     drop: (index) => {
@@ -4075,7 +4436,7 @@ export function runDungeonView(
       }
       return false;
     },
-    isall: () => true,
+    isall: () => !groupMembers().some((h) => h.sektor !== state.sector && h.lives && onMap(h)),
     setEnableGlmap: (value) => {
       if (scriptWorld) scriptWorld.globals.enableGlmap = value !== 0;
     },
@@ -4206,9 +4567,7 @@ export function runDungeonView(
   }
 
   function canSelectDialogPlayer(m: Character): boolean {
-    const lives = m.lives ?? 1;
-    if (dialogVm?.deadPlayers) return lives === 0;
-    return !(lives === 0 && (m.kondice ?? 1) === 0);
+    return canSelectPlayer(m, dialogVm?.deadPlayers ?? false, false);
   }
 
   function onDialogMouseDown(e: MouseEvent, x: number, y: number): void {
@@ -4686,7 +5045,10 @@ export function runDungeonView(
   if (mobWorld) attachMagicHooks(mobWorld);
   applySavedSpells(undefined);
   applySettings();
+  if (scriptWorld) enterMapGroups(scriptWorld.fileName);
   setupScript();
+  if (script) chodSPostavama(script);
+  if (mobWorld) syncParty(mobWorld);
   canvas.addEventListener('mousedown', onMouseDown);
   window.addEventListener('mouseup', onMouseUp);
   canvas.addEventListener('mousemove', onMouseMove);
@@ -4740,6 +5102,21 @@ export function runDungeonView(
         break;
       case 'shop':
         enterShop(6);
+        break;
+      case 'split': {
+        const ss = state.map.sectors[state.sector]?.stepNext[state.direction] ?? 0;
+        withParty((fighters) => fighters.forEach((h, i) => {
+          if (i < 1) return;
+          h.groupnum = 2;
+          h.sektor = ss;
+          h.direction = (state.direction + 2) & 3;
+        }));
+        if (script) buildPlayerMap(script);
+        break;
+      }
+      case 'stoned':
+        for (const m of mobWorld?.mobs ?? []) if (m.vlajky & 0x80) m.vlastnosti[VLS.KOUZLA] = (m.vlastnosti[VLS.KOUZLA] ?? 0) | 0x2000;
+        magicState.showLives = true;
         break;
       case 'setup':
         gameSetup();

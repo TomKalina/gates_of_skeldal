@@ -40,6 +40,9 @@ const DEFAULT_POSITIONS = [
   'minimap:LESPRED.MAP:82:1:minimap',
   'dialog:CAREDBAR.MAP:127:2:dialog',
   'shop:CAREDBAR.MAP:127:2:shop',
+  'split:LESPRED.MAP:82:0:split',
+  'splitc:LESPRED.MAP:13:3:split',
+  'stoned:SKRETI.MAP:3:3:stoned',
 ];
 
 function parsePosition(spec) {

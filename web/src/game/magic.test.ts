@@ -99,7 +99,7 @@ function world(programs: [Partial<SpellDef>, Code][], rnd: (n: number) => number
     return def(i, { ...fields, start: fields.start ?? start });
   });
   const map = corridor();
-  const party = [hero('A'), hero('B')].map((c, i) => createFighter(c, i, []));
+  const party = [hero('A'), hero('B')].map((c, i) => createFighter({ ...c, sektor: 1, direction: 0 }, i, []));
   const mobs = [skret()];
   const mobMap = new Uint8Array(map.sectors.length);
   mobMap[2] = 1;
