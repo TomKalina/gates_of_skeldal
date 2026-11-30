@@ -13,6 +13,13 @@ describe('parseSnapshotParam', () => {
     expect(parseSnapshotParam('q:LESPRED.MAP:18:0:quit')?.screen).toBe('quit');
   });
 
+  it('parses the screens outside the game with the sector as their parameter', () => {
+    expect(parseSnapshotParam('menu:MENU:17')).toEqual({ name: 'menu', mapName: 'MENU', sector: 17, direction: 0, automap: false });
+    expect(parseSnapshotParam('e:TITLES:100:1')?.direction).toBe(1);
+    expect(parseSnapshotParam('c:CHARGEN')?.sector).toBe(0);
+    expect(parseSnapshotParam('../x:MENU:1')).toBeNull();
+  });
+
   it('rejects unsafe names, non-map files and bad numbers', () => {
     expect(parseSnapshotParam(null)).toBeNull();
     expect(parseSnapshotParam('../x:LESPRED.MAP')).toBeNull();

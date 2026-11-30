@@ -28,7 +28,7 @@ import { runLoadMenu } from './game/saveload-screen';
 import { parseCombItems } from './game/inventory';
 import { createScriptGlobals } from './game/map-script';
 import { createMapStore, deserializeStore } from './game/map-state';
-import { parseSnapshotParam, uploadSnapshot, type SnapshotRequest } from './platform/snapshot';
+import { parseSnapshotParam, SPECIAL_SNAPSHOTS, uploadSnapshot, type SnapshotRequest } from './platform/snapshot';
 import { computeAttributeRanges } from './game/attribute-wheel';
 import type { BackmapTexture } from './engine/automap';
 import type { IndexedImage } from './gui/primitives';
@@ -981,6 +981,40 @@ async function runSnapshot(ctx: CanvasRenderingContext2D, archive: DDLArchive, c
   }, mobControl, undefined, true);
 }
 
+async function runSpecialSnapshot(ctx: CanvasRenderingContext2D, archive: DDLArchive, menuAssets: MainMenuAssets, chargenAssets: CharacterCreationAssets, snap: SnapshotRequest): Promise<void> {
+  const texts = await loadSystemTexts();
+  const n = snap.sector ?? 0;
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  if (snap.mapName === 'MENU') {
+    const menu = runMainMenu(ctx, { ...menuAssets, ...(menuAssets.version ? { version: { font: menuAssets.version.font, text: 'Version: unknown' } } : {}) });
+    await wait(1500);
+    menu.dispose();
+    const frame = menuAssets.logoFrames?.[n];
+    if (frame) ctx.putImageData(frame, 0, 56);
+  } else if (snap.mapName === 'INTRO') {
+    const list = await loadVideoTitles(texts.get(7) ?? '');
+    const font = archive.extract('TIMESE.FON');
+    bar32(ctx, 0, 0, 639, 459, 0);
+    const data = await fetchDevData(`video/${(texts.get(7) ?? '').toUpperCase()}`);
+    await playAnimation(ctx, data, { posy: 60, sound: soundDevice, onFrame: (f) => f === n, ...(list && font ? { titles: list, titleFont: parseBitmapFont(font) } : {}) });
+  } else if (snap.mapName === 'TITLES') {
+    const env = titlesEnv(ctx, archive);
+    if (env) await runTitles({ ...env, snapLines: n }, await loadTitleText(snap.direction === 1 ? 'ENDTEXT.TXT' : 'TITULKY.TXT'));
+  } else {
+    runCharacterCreation(ctx, { ...chargenAssets, texts });
+    await wait(1000);
+    if (n >= 1) {
+      const rect = ctx.canvas.getBoundingClientRect();
+      const scale = Math.min(rect.width / ctx.canvas.width, rect.height / ctx.canvas.height);
+      const left = rect.left + (rect.width - ctx.canvas.width * scale) / 2;
+      const top = rect.top + (rect.height - ctx.canvas.height * scale) / 2;
+      ctx.canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: left + 344 * scale, clientY: top + 45 * scale }));
+      await wait(500);
+    }
+  }
+  await uploadSnapshot(ctx.canvas, snap.name);
+}
+
 async function boot(): Promise<void> {
   migrateLegacySave();
   const archive = await getArchive();
@@ -1000,6 +1034,10 @@ async function boot(): Promise<void> {
   if (import.meta.env.DEV) Object.assign(window, { skeldalAudio: { device: soundDevice, system: sys, context: () => audio.context() } });
 
   const snap = import.meta.env.DEV ? parseSnapshotParam(new URLSearchParams(location.search).get('snap')) : null;
+  if (snap && SPECIAL_SNAPSHOTS.includes(snap.mapName)) {
+    await runSpecialSnapshot(ctx, archive, menuAssets, chargenAssets, snap);
+    return;
+  }
   if (snap) {
     await runSnapshot(ctx, archive, dungeonChrome, snap);
     return;

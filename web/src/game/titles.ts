@@ -223,6 +223,7 @@ export interface TitlesEnv {
   picture: Uint16Array;
   timerspeed: number;
   target?: Window;
+  snapLines?: number;
 }
 
 export interface TitlesMusic {
@@ -261,17 +262,21 @@ export async function titles(env: TitlesEnv, data: Uint8Array | null, stop: () =
   const t = new Titles(new TitleReader(data), env.fonts, env.picture);
   await effectShow(ctx, screenToImage(t.screen, 0, 480));
   let newc = timerValue(env.timerspeed);
+  let total = 0;
   while (!(stop() || t.finished())) {
     const counter = timerValue(env.timerspeed);
     let skip = Math.trunc((counter - newc) / t.speedscroll);
+    if (env.snapLines !== undefined && skip > env.snapLines - total) skip = env.snapLines - total;
     if (skip > 0) {
       if (skip > 10) skip = 10;
+      total += skip;
       newc += skip * t.speedscroll;
       t.step(skip);
       ctx.putImageData(screenToImage(t.screen, SCROLL_TOP, SCROLL_LINES), 0, SCROLL_TOP);
       await waitTimer();
     } else await sleep(5);
     t.fill();
+    if (env.snapLines !== undefined && total === env.snapLines) return;
   }
 }
 

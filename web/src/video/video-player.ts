@@ -106,6 +106,7 @@ export interface VideoOptions {
   titleFont?: BitmapFont;
   sound?: SoundDevice | null;
   target?: Window;
+  onFrame?: (frame: number) => boolean;
 }
 
 function sleep(ms: number): Promise<void> {
@@ -168,7 +169,7 @@ export async function playAnimation(ctx: CanvasRenderingContext2D, data: Uint8Ar
       stretchImageHQ(picture, screen, opts.posy * 640, 640);
       ctx.putImageData(screenToImage(screen, opts.posy, VIDEO_HEIGHT), 0, opts.posy);
       titles?.show(ctx, curFrame);
-      if (skip) break;
+      if (skip || opts.onFrame?.(curFrame)) break;
       if (!waited) await sleep(0);
       if (skip) break;
     }

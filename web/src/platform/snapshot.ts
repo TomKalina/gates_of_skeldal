@@ -12,9 +12,12 @@ export interface SnapshotRequest {
 
 export const SNAPSHOT_SCREENS = ['setup', 'book', 'book2', 'globmap', 'globbtn', 'sleep', 'notes', 'quit', 'text', 'longtext', 'minimap', 'dialog', 'shop', 'split', 'stoned', 'dead', 'save', 'load', 'flute'];
 
+export const SPECIAL_SNAPSHOTS = ['MENU', 'INTRO', 'TITLES', 'CHARGEN'];
+
 export function parseSnapshotParam(value: string | null): SnapshotRequest | null {
   if (!value) return null;
   const [name, mapName, sector, direction, mode] = value.split(':');
+  if (name && /^[\w-]+$/.test(name) && mapName && SPECIAL_SNAPSHOTS.includes(mapName)) return { name, mapName, sector: sector ? Number(sector) || 0 : 0, direction: direction === '1' ? 1 : 0, automap: false };
   if (!name || !/^[\w-]+$/.test(name) || !mapName || !/^[\w-]+\.MAP$/i.test(mapName)) return null;
   const sectorNumber = sector ? Number(sector) : null;
   if (sectorNumber !== null && !Number.isInteger(sectorNumber)) return null;

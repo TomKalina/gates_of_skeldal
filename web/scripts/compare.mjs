@@ -46,6 +46,13 @@ const DEFAULT_POSITIONS = [
   'dead:LESPRED.MAP:18:0:dead',
   'save:LESPRED.MAP:18:0:save',
   'load:LESPRED.MAP:18:0:load',
+  'menu:MENU:0',
+  'menulogo:MENU:17',
+  'intro:INTRO:340',
+  'credits:TITLES:120',
+  'endtext:TITLES:100:1',
+  'chargen:CHARGEN:0',
+  'chargen1:CHARGEN:1',
 ];
 
 function parsePosition(spec) {
