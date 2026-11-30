@@ -125,6 +125,16 @@ export function createCharacter(
   return { ...character, lives: vls[VLS.MAXHIT]!, mana: vls[VLS.MAXMANA]!, kondice: vls[VLS.KONDIC]!, jidlo: maxHlad(vls), voda: maxZizen(vls) };
 }
 
+// game/inv.c's put_item_to_inv(): flattens a floor-pickup group (container
+// contents included — abs() strips the "inside a container" negative tag,
+// see map-file.ts's popFloorItemGroup) into separate backpack slots, one
+// per item, filling the first empty inv[] slot for each. Processes the
+// group in reverse, matching the source's own `while(i) { i--; ... }`
+// countdown, and stops entirely (not skip-and-continue) the moment
+// inv_size is exhausted — the source's real early exit. Returns whichever
+// leading items didn't fit, unchanged, for the caller to keep "on the
+// cursor". The real PL_SIP arrow-merge shortcut (arrows go into `arrows`
+// instead of a slot) isn't ported yet.
 export function depositItems(
   character: Character,
   items: readonly number[],
@@ -212,6 +222,11 @@ export function advanceVls(h: AdvanceTarget, id: number): number {
   return 0;
 }
 
+// The reference stat-review screen shows "Bonus: 5" alongside a [+] next to
+// each of the 4 primary stats — points the player allocates immediately
+// during character creation (not saved for later level-ups). Spending one
+// recomputes derived HP/mana/stamina the same way generuj_postavu does,
+// since they're a function of the primary stats.
 export function spendBonusPoint(character: Character, stat: PrimaryStat, items: readonly ItemDef[] = [], partyIndex?: number): Character {
   if (character.bonusPoints <= 0) return character;
   const before = computeVlastnosti(character, items, partyIndex);
