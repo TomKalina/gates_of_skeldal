@@ -39,6 +39,10 @@ export interface Battle {
   clock?: () => number;
   battleSpeed: number;
   noArrows: number;
+  weaponAnim?: (anim: number, mirror: boolean) => boolean;
+  weaponRunning?: () => boolean;
+  animFrames: number;
+  pendingAttack: { p: Fighter; mob: number; chaos: number; bonus: number; ruka: number; it: ItemDef; hitpos: number } | null;
   onRoundEnd?: () => void;
   onMagic?: () => void;
   castSpell?: (p: Fighter, data1: number, data2: number) => void;
@@ -77,6 +81,8 @@ export function createBattle(world: MobWorld): Battle {
     pozdrzeno: 0,
     battleSpeed: 5,
     noArrows: -1,
+    animFrames: 0,
+    pendingAttack: null,
   };
 }
 
@@ -340,16 +346,28 @@ function useWeapon(b: Battle, p: Fighter, ruka: number): void {
   for (let k = 0; k < 3; k++) p.vlastnosti[VLS.MGSIL_L + k] = it ? (it.zmeny[VLS.MGSIL_L + k] ?? 0) : 0;
   if (!it || it.druh === ItemType.UTOC) {
     const target = chooseTarget(world, p.sektor, p.direction);
-    if (target) prejdiNaPohled(b, p);
-    if (target && attackSector(world, p, world.mobs[target.mob]!, target.chaos, bonus, !it || it.umisteni === ItemPlace.OBOUR ? 0 : where, p.direction, hit(b)) > 0 && it) {
-      const roll = world.rnd(100) + 1;
-      if (roll < it.magie) b.thingCast?.(it.spell, p, target.mob, true);
+    if (!target) return;
+    prejdiNaPohled(b, p);
+    const ruk = !it || it.umisteni === ItemPlace.OBOUR ? 0 : where;
+    if (it && it.weaponAttack && b.weaponAnim?.(it.weaponAttack, ruka === 0)) {
+      b.animFrames = 0;
+      b.pendingAttack = { p, mob: target.mob, chaos: target.chaos, bonus, ruka: ruk, it, hitpos: it.hitpos };
+      return;
     }
+    resolveAttack(b, p, target.mob, target.chaos, bonus, ruk, it);
   } else {
     prejdiNaPohled(b, p);
     if (it.druh === ItemType.VRHACI) throwDagger(flyContext(b), p, where, bonus);
     else if (it.druh === ItemType.STRELNA && !shootArrow(flyContext(b), p, bonus)) b.noArrows = p.index;
     else if (it.druh === ItemType.SVITEK) pouzijSvitek(b, p, where);
+  }
+}
+
+function resolveAttack(b: Battle, p: Fighter, mob: number, chaos: number, bonus: number, ruka: number, it: ItemDef | undefined): void {
+  const { world } = b;
+  if (attackSector(world, p, world.mobs[mob]!, chaos, bonus, ruka, p.direction, hit(b)) > 0 && it) {
+    const roll = world.rnd(100) + 1;
+    if (roll < it.magie) b.thingCast?.(it.spell, p, mob, true);
   }
 }
 
@@ -561,6 +579,16 @@ export function battleTick(b: Battle): StepResult {
   world.mobs.forEach((m, i) => {
     if (m.vlajky & MOB_LIVE) mobLive(world, i);
   });
+  const pa = b.pendingAttack;
+  if (pa) {
+    if (b.animFrames > pa.hitpos || !b.weaponRunning?.()) {
+      b.pendingAttack = null;
+      world.combat!.vybranaZbran = pa.it ? world.combat!.items.indexOf(pa.it) + 1 : 0;
+      resolveAttack(b, pa.p, pa.mob, pa.chaos, pa.bonus, pa.ruka, pa.it);
+    }
+    world.motion = true;
+    return {};
+  }
   if (world.busy?.()) world.motion = true;
   let busy = world.motion;
   if (busy) {

@@ -818,7 +818,7 @@ async function enterDungeon(
     loadMap,
     levelTexts,
     inventoryAssets,
-    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), settings: readSettings(), saveSettings: writeSettings, humans: humanSprites(archive, itemsFile), itemCountOrgn, ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
+    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), settings: readSettings(), saveSettings: writeSettings, humans: humanSprites(archive, itemsFile), itemCountOrgn, weaponAnims: itemsFile?.weaponAnims ?? [], ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
   );
   onEnter?.(view);
   await view.result; // resolves when KONEC is clicked

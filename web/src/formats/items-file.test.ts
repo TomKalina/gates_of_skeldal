@@ -58,4 +58,9 @@ describe('parseItemsFile', () => {
     const items = parseItemsFile(buffer);
     expect(items.itemAppearance).toEqual(['ITEM02.PCX', 'ITEM01.PCX']);
   });
+
+  it('keeps the section 5 weapon animation names', () => {
+    const buffer = new Uint8Array([...block(5, nulSeparated(['SWORD.MGF', 'AXE.MGF'])), ...block(0x8000, new Uint8Array(0))]).buffer;
+    expect(parseItemsFile(buffer).weaponAnims).toEqual(['SWORD.MGF', 'AXE.MGF']);
+  });
 });

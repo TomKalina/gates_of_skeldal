@@ -128,6 +128,7 @@ export interface DungeonWorld {
   minimap?: boolean;
   humans?: HumanSprites;
   itemCountOrgn?: number;
+  weaponAnims?: readonly string[];
 }
 
 export interface IndexedSprite {
@@ -1078,7 +1079,7 @@ export function runDungeonView(
   const magicState = createMagicState();
   let magicFighters: Fighter[] = [];
   let activeFighters: Fighter[] | null = null;
-  let spellAnim: { player: MgifPlayer; last: boolean; name: string } | null = null;
+  let spellAnim: { player: MgifPlayer; last: boolean; name: string; mirror: boolean; weapon: boolean } | null = null;
   let teleEffect: { sector: number; direction: number; counter: number; started: boolean; moved: boolean; blank: boolean } | null = null;
   let virSpin: { smer: 1 | -1; left: number } | null = null;
   let pendingAnim: string | null = null;
@@ -1203,6 +1204,13 @@ export function runDungeonView(
     battle.enableSort = settings.enableSort;
     battle.clock = () => performance.now();
     battle.battleSpeed = settings.fastBattle ? GAMESPEED_FASTBATTLE : 5;
+    battle.weaponAnim = (anim, mirror) => {
+      const name = world.weaponAnims?.[anim - 1];
+      if (!name || spellAnim) return false;
+      startSpellAnim(name, mirror, true);
+      return spellAnim !== null;
+    };
+    battle.weaponRunning = () => spellAnim?.weapon === true;
     battle.onRoundEnd = battleRoundEnd;
     battle.onMagic = () => {
       if (battle) openRunes(battle.selectPlayer, true);
@@ -1257,6 +1265,7 @@ export function runDungeonView(
 
   function battleStep(): void {
     if (!battle || !mobWorld) return;
+    if (spellAnim?.weapon && settings.fastBattle) advanceSpellAnim();
     const result = battleTick(battle);
     battleView();
     syncFighters();
@@ -2179,7 +2188,7 @@ export function runDungeonView(
       labels,
       ...(mw ? { onMob: (i: number) => checkMobStoned(mw, i) } : {}),
     });
-    if (spellAnim) klicovaniAnm(frame.pixels, VIEW_WIDTH, spellAnim.player.buffer, false);
+    if (spellAnim) klicovaniAnm(frame.pixels, VIEW_WIDTH, spellAnim.player.buffer, spellAnim.mirror);
     frameImage.data.set(frame.toRgba(VIEW_HEIGHT));
     currentView.getContext('2d')?.putImageData(frameImage, 0, 0);
     ctx.putImageData(frameImage, VIEWPORT.x, VIEWPORT.y);
@@ -4155,14 +4164,14 @@ export function runDungeonView(
     }
   }
 
-  function startSpellAnim(name: string): void {
+  function startSpellAnim(name: string, mirror = false, weapon = false): void {
     if (spellAnim) {
       if (name.toUpperCase() === 'TELEPORT.MGF') pendingAnim = name;
       return;
     }
     const raw = magicData?.extract(name.toUpperCase());
     const player = raw ? openMgif(raw) : null;
-    if (player) spellAnim = { player, last: false, name: name.toUpperCase() };
+    if (player) spellAnim = { player, last: false, name: name.toUpperCase(), mirror, weapon };
     else if (teleEffect && name.toUpperCase() === 'TELEPORT.MGF') teleEffect = null;
   }
 
@@ -4170,6 +4179,24 @@ export function runDungeonView(
     let busy = false;
     if (spellAnim) {
       busy = true;
+      if (!(spellAnim.weapon && battle && settings.fastBattle)) advanceSpellAnim();
+    }
+    if (spellIconMask && ++spellIconPhase >= 10) {
+      spellIconMask = 0;
+      spellIconPhase = 0;
+    }
+    if (magic && (magicState.timers.length || magicState.table.some((t) => t?.wait))) {
+      withMagic((g) => {
+        if (kouzlaAnm(g)) busy = true;
+        magicTimers(g, TICK_MS / 25);
+      });
+      afterScriptEvent();
+    }
+    magicBusy = busy || spellAnim !== null;
+  }
+
+  function advanceSpellAnim(): void {
+    if (spellAnim) {
       if (spellAnim.last) {
         const wasTeleport = spellAnim.name === 'TELEPORT.MGF';
         spellAnim = null;
@@ -4184,24 +4211,13 @@ export function runDungeonView(
         }
       } else {
         if (!mgifPlay(spellAnim.player)) spellAnim.last = true;
+        if (spellAnim.weapon && battle) battle.animFrames++;
         if (teleEffect && spellAnim.name === 'TELEPORT.MGF') {
           teleEffect.started = true;
           if (++teleEffect.counter === 6) teleEffect.moved = true;
         }
       }
     }
-    if (spellIconMask && ++spellIconPhase >= 10) {
-      spellIconMask = 0;
-      spellIconPhase = 0;
-    }
-    if (magic && (magicState.timers.length || magicState.table.some((t) => t?.wait))) {
-      withMagic((g) => {
-        if (kouzlaAnm(g)) busy = true;
-        magicTimers(g, TICK_MS / 25);
-      });
-      afterScriptEvent();
-    }
-    magicBusy = busy;
   }
 
   function doHalucinace(): void {

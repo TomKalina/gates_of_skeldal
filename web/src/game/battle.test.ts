@@ -5,6 +5,7 @@ import { checkNewLevel, createFighter, playerCheckDeath, type Fighter } from './
 import { loadEnemies, MOB_IN_BATTLE, MOB_LIVE, type MobWorld } from './mob-world';
 import { createMob, type Mob } from './mobs';
 import type { Character } from './party';
+import type { ItemDef } from './items';
 
 const WALL = SD_PLAY_IMPS | 0x4 | SD_PRIM_VIS;
 
@@ -120,6 +121,47 @@ describe('a battle round', () => {
     expect(fighters.every((f) => f.exp >= 100)).toBe(true);
     expect([...world.map.placedItems.values()].flat()).toContain(77);
     expect(battle.phase).toBe('over');
+  });
+});
+
+describe('play_weapon_anim', () => {
+  it('holds the hit until the weapon animation reaches hitpos', () => {
+    const { battle, world, fighters } = setup((n) => n - 1);
+    const sword = { druh: 1, umisteni: 8, zmeny: new Array<number>(24).fill(0), weaponAttack: 3, hitpos: 2, magie: 0, typZbrane: 0, flags: 0 } as unknown as ItemDef;
+    world.combat = { ...world.combat!, items: [sword] };
+    fighters[0]!.character = { ...fighters[0]!.character, wearing: [0, 0, 0, 0, 0, 0, 0, 0, 1] };
+    const anims: [number, boolean][] = [];
+    let running = true;
+    battle.weaponAnim = (anim, mirror) => {
+      anims.push([anim, mirror]);
+      return true;
+    };
+    battle.weaponRunning = () => running;
+    world.mobs[0]!.sector = 2;
+    world.mobMap.fill(0);
+    world.mobMap[2] = 1;
+    world.mobs[0]!.locx = 128;
+    world.mobs[0]!.locy = 128;
+    world.mobs[0]!.headx = 128;
+    world.mobs[0]!.heady = 128;
+    fighters[0]!.program = [{ action: AC.ATTACK, data1: 1, data2: 0 }];
+    fighters[0]!.programovano = 1;
+    fighters[1]!.programovano = 0;
+    battle.order = [-1, 0];
+    battle.orderPos = 0;
+    battle.phase = 'running';
+    const lives = world.mobs[0]!.lives;
+    for (let i = 0; i < 20 && !battle.pendingAttack; i++) battleTick(battle);
+    expect(anims).toEqual([[3, false]]);
+    expect(battle.pendingAttack).not.toBeNull();
+    battle.animFrames = 2;
+    battleTick(battle);
+    expect(battle.pendingAttack).not.toBeNull();
+    expect(world.mobs[0]!.lives).toBe(lives);
+    battle.animFrames = 3;
+    battleTick(battle);
+    expect(battle.pendingAttack).toBeNull();
+    running = false;
   });
 });
 
