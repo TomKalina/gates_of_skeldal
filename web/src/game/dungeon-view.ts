@@ -16,6 +16,7 @@ import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncou
 import { MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroHost, type MacroTable } from './macros';
 import type { Mob } from './mobs';
 import { Frame, renderScene, VIEW_HEIGHT, VIEW_WIDTH, type View3dTextures } from '../engine/view3d';
+import { transitionBlits, transitionPhase, type TransitionKind } from '../engine/view-transition';
 
 export interface DungeonTextureSet {
   main: ReadonlyMap<number, ImageData>;
@@ -745,11 +746,47 @@ export function runDungeonView(
 
   const frame = new Frame();
   const frameImage = new ImageData(VIEW_WIDTH, VIEW_HEIGHT);
+  function viewCanvas(): HTMLCanvasElement {
+    const c = document.createElement('canvas');
+    c.width = VIEW_WIDTH;
+    c.height = VIEW_HEIGHT;
+    return c;
+  }
+  let currentView = viewCanvas();
+  let previousView = viewCanvas();
+  let viewTransition: { kind: TransitionKind; sign: 1 | -1; start: number } | null = null;
+
+  function startViewTransition(kind: TransitionKind, sign: 1 | -1): void {
+    if (!textures.raster) return;
+    [previousView, currentView] = [currentView, previousView];
+    viewTransition = { kind, sign, start: performance.now() };
+  }
+
   function drawRasterView(raster: View3dTextures, grid: readonly ViewCell[]): void {
     renderScene(frame, { map: state.map, textures: raster, sector: state.sector, direction: state.direction });
     frameImage.data.set(frame.toRgba(VIEW_HEIGHT));
+    currentView.getContext('2d')?.putImageData(frameImage, 0, 0);
     ctx.putImageData(frameImage, VIEWPORT.x, VIEWPORT.y);
+    if (viewTransition) drawViewTransition(viewTransition);
     for (const cell of grid) drawMobs(cell);
+  }
+
+  function drawViewTransition(transition: { kind: TransitionKind; sign: 1 | -1; start: number }): void {
+    const phase = transitionPhase(performance.now() - transition.start);
+    if (phase >= 1) {
+      viewTransition = null;
+      return;
+    }
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(VIEWPORT.x, VIEWPORT.y, VIEWPORT.width, VIEWPORT.height);
+    ctx.clip();
+    for (const blit of transitionBlits(transition.kind, transition.sign * phase)) {
+      if (blit.from.w <= 0 || blit.from.h <= 0 || blit.to.w <= 0 || blit.to.h <= 0) continue;
+      ctx.globalAlpha = blit.alpha;
+      ctx.drawImage(blit.source === 'old' ? previousView : currentView, blit.from.x, blit.from.y, blit.from.w, blit.from.h, VIEWPORT.x + blit.to.x, VIEWPORT.y + blit.to.y, blit.to.w, blit.to.h);
+    }
+    ctx.restore();
   }
 
   function drawCanvasView(grid: readonly ViewCell[]): void {
@@ -1117,6 +1154,7 @@ export function runDungeonView(
 
   function turn(button: 'turnLeft' | 'turnRight'): void {
     state = { ...state, direction: button === 'turnLeft' ? turnLeft(state.direction) : turnRight(state.direction) };
+    startViewTransition('turn', button === 'turnRight' ? 1 : -1);
     startArrowAnim(button);
     statusText = '';
     draw();
@@ -1176,8 +1214,11 @@ export function runDungeonView(
     const blockedByMob = passable && encounter !== undefined && mobsInSector(encounter, state.map.sectors[state.sector]?.stepNext[dir] ?? 0).length > 0;
     if (blockedByMob) return;
     const passText = passageTextTrigger(state.map, state.sector, dir);
-    startArrowAnim(RELATIVE_STEP_ARROWS[(dir - state.direction + 4) % 4]!);
+    const relative = (dir - state.direction + 4) % 4;
+    startArrowAnim(RELATIVE_STEP_ARROWS[relative]!);
+    const before = state.sector;
     state = step(state);
+    if (state.sector !== before) startViewTransition(relative % 2 === 0 ? 'walk' : 'turn', relative === 0 || relative === 1 ? 1 : -1);
     statusText = passText !== undefined ? (levelTexts.get(passText) ?? '') : '';
     runSideMacros(side, passable ? MC.PASSSUC : MC.PASSFAIL);
     draw();
@@ -1241,6 +1282,7 @@ export function runDungeonView(
   let lastChromeTickAt = 0;
   function tickLoop(now: number): void {
     animationFrameId = requestAnimationFrame(tickLoop);
+    if (viewTransition) draw();
     if (now - lastChromeTickAt >= CHROME_TICK_MS && !inventoryOpen) {
       lastChromeTickAt = now;
       const compassMoved = stepCompass();
