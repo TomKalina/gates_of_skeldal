@@ -72,10 +72,10 @@ export function parseMob(data: Uint8Array, offset = 0): Mob {
     adjusting: s16arr(32, 96),
     sector: u16(224),
     dir: u16(226),
-    locx: s8(228),
-    locy: s8(229),
-    headx: s8(230),
-    heady: s8(231),
+    locx: u8(228),
+    locy: u8(229),
+    headx: u8(230),
+    heady: u8(231),
     animCounter: s16(232),
     vlastnosti: s16arr(234, 24),
     inv: s16arr(282, MOBS_INV),
@@ -84,32 +84,49 @@ export function parseMob(data: Uint8Array, offset = 0): Mob {
     speed: s16(318),
     dohled: s16(320),
     dosah: s16(322),
-    stayStrategy: s8(324),
-    walkData: s8(325),
+    stayStrategy: u8(324),
+    walkData: u8(325),
     bonus: u16(326),
-    fleeNum: s8(328),
-    animCounts: Array.from({ length: 6 }, (_, i) => s8(329 + i)),
+    fleeNum: u8(328),
+    animCounts: Array.from({ length: 6 }, (_, i) => u8(329 + i)),
     mobsName: cString(bytes, 335, 7),
-    vlajky2: s8(342),
+    vlajky2: u8(342),
     id: u8(343),
     experience: v.getInt32(344, true),
-    vlajky: s8(348),
-    animPhase: s8(349),
+    vlajky: u8(348),
+    animPhase: u8(349),
     csektor: s16(350),
     homePos: s16(352),
     next: s16(354),
-    actions: s8(356),
-    hitPos: s8(357),
+    actions: u8(356),
+    hitPos: u8(357),
     sounds: Array.from({ length: 4 }, (_, i) => u16(358 + i * 2)),
     palette: s8(366),
-    mode: s8(367),
+    mode: u8(367),
     dialog: s16(368),
-    dialogFlags: s8(370),
+    dialogFlags: u8(370),
     money: u16(372),
     specproc: u16(374),
     dostal: u16(376),
-    userData: s8(378),
+    userData: u8(378),
   };
+}
+
+export const LEGACY_TMOB_SIZE = 376;
+
+export function legacyMobToMemory(record: Uint8Array): Uint8Array {
+  const out = new Uint8Array(TMOB_SIZE);
+  out.set(record.subarray(0, 344), 0);
+  out.set(record.subarray(342, 368), 344);
+  out.set(record.subarray(367, 376), 370);
+  out[342] = 0;
+  return out;
+}
+
+export function parseLegacyMobTable(data: Uint8Array, header = 0): Mob[] {
+  const body = data.subarray(header);
+  const count = Math.floor(body.byteLength / LEGACY_TMOB_SIZE);
+  return Array.from({ length: count }, (_, i) => parseMob(legacyMobToMemory(body.subarray(i * LEGACY_TMOB_SIZE, (i + 1) * LEGACY_TMOB_SIZE))));
 }
 
 export function parseMobTable(data: Uint8Array): Mob[] {
