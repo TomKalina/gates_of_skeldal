@@ -1,3 +1,4 @@
+import { kamenickyToUnicode } from './enc-file';
 // Parser for the game's .MAP binary format (game/realgame.c: load_map /
 // load_section). A .MAP is a flat sequence of tag-prefixed blocks:
 //   char[8]  tag = "<BLOCK>\0"
@@ -312,6 +313,12 @@ function readCString(bytes: Uint8Array, start: number, end: number): string {
   return new TextDecoder('ascii').decode(bytes.subarray(start, i));
 }
 
+function readKamenickyString(bytes: Uint8Array, start: number, end: number): string {
+  let i = start;
+  while (i < end && bytes[i] !== 0) i++;
+  return kamenickyToUnicode(bytes.subarray(start, i));
+}
+
 function readNulSeparatedList(bytes: Uint8Array): string[] {
   const names: string[] = [];
   let start = 0;
@@ -492,7 +499,7 @@ function parseMapGlobal(bytes: Uint8Array): { mapName: string; startSector: numb
   return {
     startSector: paddedView.getInt32(64, true),
     startDirection: paddedView.getInt32(68, true),
-    mapName: readCString(padded, 72, 102),
+    mapName: readKamenickyString(padded, 72, 102),
     fadeColor: {
       r: paddedView.getInt32(52, true),
       g: paddedView.getInt32(56, true),
