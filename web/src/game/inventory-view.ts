@@ -96,7 +96,7 @@ export function wornSlotAt(character: Character, items: readonly ItemDef[], asse
   return null;
 }
 
-function drawBag(ctx: CanvasRenderingContext2D, scene: InventoryScene, assets: InventoryAssets): void {
+export function drawBag(ctx: CanvasRenderingContext2D, scene: InventoryScene, assets: InventoryAssets): void {
   const { character, items } = scene;
   if (assets.deskPanel) ctx.putImageData(assets.deskPanel, 266, TOP_OFS);
   if (assets.bagGrid) {
@@ -164,7 +164,7 @@ function drawFrame(ctx: CanvasRenderingContext2D, frame: ImageData, x: number, y
   ctx.fillRect(x, y, (xs - 1) * VEL_RAMEC, (ys - 1) * VEL_RAMEC);
 }
 
-function drawInfoBox(ctx: CanvasRenderingContext2D, info: InfoBox, assets: InventoryAssets): void {
+export function drawInfoBox(ctx: CanvasRenderingContext2D, info: InfoBox, assets: InventoryAssets): void {
   const height = INFO_YS + (info.requirements !== null ? INFO_XP : 0);
   if (assets.frame) drawFrame(ctx, assets.frame, INFO_X, INFO_Y, INFO_XS, height);
   const font = assets.boldFont;
