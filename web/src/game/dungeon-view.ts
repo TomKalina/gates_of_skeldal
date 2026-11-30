@@ -224,7 +224,7 @@ export function runDungeonView(
   let levelTexts = initialLevelTexts;
   let party = initialParty;
   let arrowAnim: { button: ArrowButton; phase: number } | null = null;
-  let compassPhase = 0;
+  let compassPhase = compassTarget();
   let statusText = '';
   let inventoryOpen = false;
   let selected = 0;
