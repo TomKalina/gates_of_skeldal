@@ -47,6 +47,7 @@ export class SoundDevice {
   private trackId = MUSIC_TRACK_ID_BASE;
   private musicRequest = 0;
   private endOfSong: (() => string | null) | null = null;
+  private videoSound = false;
 
   setMixFreq(freq: number): void {
     this.baseFreq = f32(freq);
@@ -206,7 +207,38 @@ export class SoundDevice {
     }
   }
 
+  prepareVideoSound(mixfreq: number, buffsize: number): void {
+    this.createNewMusicTrack(mixfreq, buffsize);
+    this.videoSound = true;
+  }
+
+  loadNextVideoFrame(data: Uint8Array, xlat: Int16Array, accnums: Int16Array, writepos: { v: number }): boolean {
+    const src = this.musicSource;
+    if (!src) return true;
+    const rdpos = src.getOutputPositionBytes();
+    const wrpos = writepos.v;
+    const l = src.lengthBytes();
+    const space = (rdpos < wrpos ? l : 0) + rdpos - wrpos;
+    if (space < data.length * 2) return false;
+    const wave = new Int16Array(this.musicBuffer.buffer, this.musicBuffer.byteOffset, this.musicBuffer.byteLength >> 1);
+    const w = wrpos >> 1;
+    const ls = l >> 1;
+    for (let i = 0; i < data.length; i++) {
+      const acc = i & 1;
+      const v = (xlat[data[i]!]! + accnums[acc]!) << 16 >> 16;
+      wave[(w + i) % ls] = v;
+      accnums[acc] = v;
+    }
+    this.musicWritePos = writepos.v = (wrpos + data.length * 2) % l;
+    return true;
+  }
+
+  doneVideoSound(): void {
+    this.videoSound = false;
+  }
+
   mixBackSound(): number {
+    if (this.videoSound) return 1;
     for (let guard = 0; guard < 64; guard++) {
       const music = this.currentMusic;
       if (!music) {

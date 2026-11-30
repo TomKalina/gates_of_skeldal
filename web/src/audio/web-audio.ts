@@ -3,6 +3,7 @@ import type { MusicLoader, SoundDevice } from './sound-device';
 
 export const MIX_FREQ = 44100;
 export const MIX_SAMPLES = 1024;
+export const IDLE_PUMP_MS = 20;
 
 export interface WebAudioHandle {
   context(): AudioContext | null;
@@ -38,6 +39,22 @@ export function attachWebAudio(device: SoundDevice, target: Window = window): We
     if (ctx.state === 'suspended') void ctx.resume();
   };
   for (const type of ['pointerdown', 'keydown', 'touchstart'] as const) target.addEventListener(type, start, { capture: true });
+  const idleLeft = new Float32Array(MIX_SAMPLES);
+  const idleRight = new Float32Array(MIX_SAMPLES);
+  const idleBuffer = new Float32Array(MIX_SAMPLES * 2);
+  let last = performance.now();
+  target.setInterval(() => {
+    const now = performance.now();
+    const elapsed = now - last;
+    last = now;
+    if (ctx?.state === 'running') return;
+    let samples = Math.min(Math.round((elapsed * device.baseFreq) / 1000), MIX_SAMPLES * 8);
+    while (samples > 0) {
+      const n = Math.min(samples, MIX_SAMPLES);
+      mixToOutputs(device, idleBuffer, idleLeft.subarray(0, n), idleRight.subarray(0, n));
+      samples -= n;
+    }
+  }, IDLE_PUMP_MS);
   return { context: () => ctx };
 }
 

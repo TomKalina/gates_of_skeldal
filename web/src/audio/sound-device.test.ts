@@ -153,3 +153,36 @@ describe('mixToOutputs', () => {
     expect(right[0]).toBe(0);
   });
 });
+
+describe('SoundDevice video sound', () => {
+  it('writes MGIF sound through the amplitude table with per-channel accumulators', () => {
+    const d = new SoundDevice();
+    d.prepareVideoSound(22050, 1024);
+    const xlat = new Int16Array(256);
+    xlat[1] = 100;
+    xlat[2] = -3;
+    const acc = new Int16Array(2);
+    const pos = { v: 512 };
+    expect(d.loadNextVideoFrame(Uint8Array.of(1, 2, 1, 2), xlat, acc, pos)).toBe(true);
+    expect(Array.from(acc)).toEqual([200, -6]);
+    expect(pos.v).toBe(520);
+  });
+
+  it('refuses a chunk that does not fit before the read position', () => {
+    const d = new SoundDevice();
+    d.prepareVideoSound(22050, 1024);
+    const pos = { v: 512 };
+    expect(d.loadNextVideoFrame(new Uint8Array(300), new Int16Array(256), new Int16Array(2), pos)).toBe(false);
+    expect(pos.v).toBe(512);
+  });
+
+  it('keeps mix_back_sound away from the video track until DoneVideoSound', () => {
+    const d = new SoundDevice();
+    d.prepareVideoSound(22050, 1024);
+    d.mixBackSound();
+    expect(d.mixer.trackIds()).toContain(MUSIC_TRACK_ID_BASE);
+    d.doneVideoSound();
+    d.mixBackSound();
+    expect(d.loadNextVideoFrame(Uint8Array.of(1), new Int16Array(256), new Int16Array(2), { v: 512 })).toBe(true);
+  });
+});

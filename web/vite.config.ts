@@ -8,7 +8,7 @@ import { defineConfig } from 'vitest/config';
 // from ../data so the app can auto-load it without a copyrighted asset ever
 // being bundled or committed. `apply: 'serve'` means this plugin never runs
 // for `vite build` — it has no effect on the production bundle.
-const ALLOWED_DEV_ASSETS = new Set(['SKELDAL.DDL', 'POPISY.ENC']);
+const ALLOWED_DEV_ASSETS = new Set(['SKELDAL.DDL', 'POPISY.ENC', 'video/INTRO.MGF', 'video/INTRO.TXT', 'video/OUTRO.MGF']);
 // .MAP files (and ITEMS.DAT, the same block-container format, same folder —
 // see formats/items-file.ts) live loose under data/maps/ (skeldal.ini's
 // separate `maps` path), not inside SKELDAL.DDL — allowlisted individually

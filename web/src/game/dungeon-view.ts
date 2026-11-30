@@ -133,6 +133,7 @@ export interface DungeonWorld {
   itemCountOrgn?: number;
   weaponAnims?: readonly string[];
   itemSounds?: readonly string[];
+  playVideo?: (name: string, posy: number) => Promise<void>;
 }
 
 export interface IndexedSprite {
@@ -271,7 +272,7 @@ interface RuneUi {
 
 export interface DungeonViewHandle {
   // Resolves once KONEC is clicked and the view should be torn down.
-  result: Promise<void>;
+  result: Promise<void | 'endgame'>;
   dispose(): void;
   snapshot?(screen: string): Promise<void>;
 }
@@ -681,10 +682,11 @@ export function runDungeonView(
   let loadGameTime = Math.trunc(performance.now() / 1000);
   let lastHoldAt = 0;
 
-  let resolveResult!: () => void;
-  const result = new Promise<void>((resolve) => {
+  let resolveResult!: (value?: 'endgame') => void;
+  const result = new Promise<void | 'endgame'>((resolve) => {
     resolveResult = resolve;
   });
+  let video: Promise<void> | null = null;
 
   // Phase B1: real per-cell floor/ceiling geometry (perspective.ts's
   // calcPoints/floorCeilBand, ported from engine1.c's calc_points +
@@ -1481,6 +1483,7 @@ export function runDungeonView(
   }
 
   function draw(): void {
+    if (video) return;
     if (saveLoad && !inventoryOpen && !setup && !bookOpen) {
       drawSaveLoadScreen();
       return;
@@ -1573,6 +1576,7 @@ export function runDungeonView(
   }
 
   function onMouseUp(e: MouseEvent): void {
+    if (video) return;
     if (e.button === 0 && fluteMouseActive()) {
       const p = canvasPoint(e);
       if (!ARROW_BUTTONS.some(([, area]) => rectContains(area, p.x, p.y)) && singSongClk(p.x, p.y, 'release')) {
@@ -3094,7 +3098,7 @@ export function runDungeonView(
   }
 
   function onMouseDown(e: MouseEvent): void {
-    if (teleEffect || virSpin) return;
+    if (video || teleEffect || virSpin) return;
     if (messageBox && (endGame || saveLoad)) {
       const pt = canvasPoint(e);
       onMessageMouseDown(e, pt.x, pt.y);
@@ -3745,7 +3749,7 @@ export function runDungeonView(
   }
 
   function onKeydown(e: KeyboardEvent): void {
-    if (teleEffect || virSpin) return;
+    if (video || teleEffect || virSpin) return;
     if (messageBox) {
       const id = messageKey(messageBox.box, e.key);
       if (id !== null) {
@@ -3928,6 +3932,7 @@ export function runDungeonView(
   const GAMESPEED_FASTBATTLE = 2;
   function tickLoop(now: number): void {
     animationFrameId = requestAnimationFrame(tickLoop);
+    if (video) return;
     if (saveLoad) {
       if (saveLoad.hold && now - lastHoldAt >= (25 * settings.timerspeed) / TIMERSPEED) {
         lastHoldAt = now;
@@ -4160,7 +4165,22 @@ export function runDungeonView(
       if (scriptWorld) scriptWorld.story = (scriptWorld.story ?? '') + text + '\n';
     },
     endGame: () => {
-      ending = 'victory';
+      const finish = (): void => {
+        dispose();
+        resolveResult('endgame');
+      };
+      if (video) void video.then(finish);
+      else finish();
+    },
+    playAnim: (name, cls) => {
+      if (!world.playVideo) return;
+      if (cls) bar32(ctx, 0, 0, 639, 479, 0);
+      sound?.muteAllTracks(true);
+      const done = world.playVideo(name, cls ? 60 : VIEWPORT.y).then(() => {
+        if (video === done) video = null;
+        draw();
+      });
+      video = done;
     },
     fireball: scriptFireball,
     dialog: (dialog, mob) => startDialog(dialog, mob),

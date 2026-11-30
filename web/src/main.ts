@@ -22,7 +22,7 @@ import { A_OPEN_CLOSE, parseMapFile, SD_HAS_NICHE, type DungeonMap } from './for
 import { parseItemsFile, type ItemsFile } from './formats/items-file';
 import { decodeIcon, iconLibName } from './game/item-icons';
 import { orientWallTextures } from './game/wall-textures';
-import { decodeRunningSumCipher, kamenickyToUnicode, parseEncFile } from './formats/enc-file';
+import { decodeRunningSumCipher, kamenickyToUnicode, parseEncFile, parseStringList } from './formats/enc-file';
 import { decodePcx, flipImageDataHorizontally, pcxToImageData } from './codecs/pcx';
 import { getAllSavegames, getCurrentCampaign, getSavegameName, loadGameFile, loadSettingsInto, memoryStorage, migrateLegacySave, readSaveFile, restoreGlobals, setSaveStorage, type DungeonSave } from './game/save';
 import { runLoadMenu } from './game/saveload-screen';
@@ -41,6 +41,9 @@ import { parseLegacyMobTable, parseMobPlacements, type Mob } from './game/mobs';
 import { loadDialogInfo, parseDialogData } from './game/dialogs';
 import { loadSavedShops, parseShops } from './game/shops';
 import { decodeHiPicture } from './game/dialog-screen';
+import { anySave } from './game/save';
+import { playAnimation } from './video/video-player';
+import { bar32 } from './gui/primitives';
 
 const soundDevice = new SoundDevice();
 const musicLoader = createMusicLoader(async (name) => {
@@ -623,6 +626,35 @@ function loadBackmap(archive: DDLArchive): BackmapTexture | undefined {
   return { width, height, pixels: indices, palette };
 }
 
+async function fetchDevData(name: string): Promise<Uint8Array | null> {
+  try {
+    const res = await fetch(`/dev-data/${name}`);
+    return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function loadVideoTitles(name: string): Promise<ReadonlyMap<number, string> | null> {
+  const base = name.toUpperCase().replace(/\.[^.]*$/, '');
+  const txt = await fetchDevData(`video/${base}.TXT`);
+  if (txt) return parseStringList(kamenickyToUnicode(txt));
+  const enc = await fetchDevData(`video/${base}.ENC`);
+  return enc ? parseStringList(kamenickyToUnicode(decodeRunningSumCipher(enc))) : null;
+}
+
+async function playMovieSeq(ctx: CanvasRenderingContext2D, name: string, posy: number, titles?: { list: ReadonlyMap<number, string> | null; font: Uint8Array | null }): Promise<void> {
+  const data = await fetchDevData(`video/${name.toUpperCase()}`);
+  await playAnimation(ctx, data, { posy, sound: soundDevice, ...(titles?.list && titles.font ? { titles: titles.list, titleFont: parseBitmapFont(titles.font) } : {}) });
+}
+
+async function playAnim(ctx: CanvasRenderingContext2D, archive: DDLArchive, texts: ReadonlyMap<number, string>, animNum: number): Promise<void> {
+  const name = texts.get(animNum) ?? '';
+  const list = await loadVideoTitles(name);
+  bar32(ctx, 0, 0, 639, 459, 0);
+  await playMovieSeq(ctx, name, 60, { list, font: archive.extract('TIMESE.FON') });
+}
+
 async function loadSystemTexts(): Promise<ReadonlyMap<number, string>> {
   try {
     const res = await fetch('/dev-data/POPISY.ENC');
@@ -866,11 +898,12 @@ async function enterDungeon(
     loadMap,
     levelTexts,
     inventoryAssets,
-    { items: itemsFile?.items ?? [], enemyTemplates, ...(sounds ? { sounds } : {}), ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), settings, saveSettings: writeSettings, humans: humanSprites(archive, itemsFile), itemCountOrgn, weaponAnims: itemsFile?.weaponAnims ?? [], itemSounds: itemsFile?.itemSounds ?? [], ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
+    { items: itemsFile?.items ?? [], enemyTemplates, ...(sounds ? { sounds } : {}), ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), settings, saveSettings: writeSettings, humans: humanSprites(archive, itemsFile), itemCountOrgn, weaponAnims: itemsFile?.weaponAnims ?? [], itemSounds: itemsFile?.itemSounds ?? [], ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}), playVideo: (name, posy) => playMovieSeq(ctx, name, posy) },
   );
   dungeonSessions++;
   onEnter?.(view);
   await view.result; // resolves when KONEC is clicked
+  soundSystem?.muteAllTracks(true);
   return true;
 }
 
@@ -957,6 +990,7 @@ async function boot(): Promise<void> {
     sys.createPlaylist(menuTexts.get(1) ?? null);
     sys.changeMusic(null);
   };
+  if (!anySave()) await playAnim(ctx, archive, menuTexts, 7);
   enterMenuMusic();
   let openning = false;
 
@@ -994,8 +1028,23 @@ async function boot(): Promise<void> {
       continue;
     }
 
-    showPlaceholder(ctx, `${MENU_ITEMS[selected]} — not implemented yet`);
-    await new Promise((resolve) => setTimeout(resolve, 1200));
+    if (selected === 2) {
+      bar32(ctx, 0, 0, 639, 479, 0);
+      await playAnim(ctx, archive, menuTexts, 7);
+      openning = false;
+      continue;
+    }
+
+    if (selected === 3) {
+      showPlaceholder(ctx, `${MENU_ITEMS[selected]} — not implemented yet`);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      continue;
+    }
+
+    sys.killAllSounds();
+    soundDevice.changeMusic(null);
+    bar32(ctx, 0, 0, 639, 479, 0);
+    return;
   }
 }
 

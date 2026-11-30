@@ -87,8 +87,10 @@ export function kamenickyToUnicode(bytes: Uint8Array): string {
 const ENTRY_LINE = /^(-?\d+)\s*(.*)$/;
 
 export function parseEncFile(buffer: ArrayBuffer): ReadonlyMap<number, string> {
-  const decoded = decodeRunningSumCipher(new Uint8Array(buffer));
-  const text = kamenickyToUnicode(decoded);
+  return parseStringList(kamenickyToUnicode(decodeRunningSumCipher(new Uint8Array(buffer))));
+}
+
+export function parseStringList(text: string): ReadonlyMap<number, string> {
   const entries = new Map<number, string>();
 
   for (const rawLine of text.split(/\r\n|\r|\n/)) {
