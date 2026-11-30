@@ -703,6 +703,14 @@ async function runSnapshot(ctx: CanvasRenderingContext2D, archive: DDLArchive, c
   const mobControl = { frozen: true };
   await enterDungeon(ctx, archive, party, chrome, start, snap.mapName, () => {
     if (snap.automap) window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM' }));
+    if (snap.runes) {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F7' }));
+      const rect = ctx.canvas.getBoundingClientRect();
+      const scale = Math.min(rect.width / ctx.canvas.width, rect.height / ctx.canvas.height);
+      const left = rect.left + (rect.width - ctx.canvas.width * scale) / 2;
+      const top = rect.top + (rect.height - ctx.canvas.height * scale) / 2;
+      ctx.canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: left + 90 * scale, clientY: top + 430 * scale }));
+    }
     void uploadSnapshot(ctx.canvas, snap.name).then(() => {
       mobControl.frozen = false;
     });

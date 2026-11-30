@@ -27,11 +27,12 @@ const DEFAULT_POSITIONS = [
   'pillar:SKRETI.MAP:36:3',
   'stryga:SKRETI.MAP:287:2',
   'mobside:SKRETI.MAP:290:3',
+  'runes:LESPRED.MAP:18:0:runes',
 ];
 
 function parsePosition(spec) {
   const [name, map, sector, dir, mode] = spec.split(':');
-  return { spec, name, map, sector, dir: dir ?? '0', automap: mode === 'map' };
+  return { spec, name, map, sector, dir: dir ?? '0', automap: mode === 'map', runes: mode === 'runes' };
 }
 
 function newestDump() {
@@ -48,6 +49,7 @@ function captureNative(pos) {
     env.SKELDAL_SNAP_DIR = pos.dir;
   }
   if (pos.automap) env.SKELDAL_SNAP_AUTOMAP = '1';
+  if (pos.runes) env.SKELDAL_SNAP_RUNES = '1';
   execFileSync(NATIVE_BIN, ['-f', NATIVE_INI], { env, stdio: 'ignore', timeout: 60000 });
   const dump = newestDump();
   if (!dump || dump === before) throw new Error(`native produced no dump for ${pos.name}`);

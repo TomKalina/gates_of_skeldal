@@ -59,7 +59,7 @@ Ordered by impact on playing the game from start to finish and on the 1:1 look. 
 Requirements:
 
 - Web dev server running (`npm run dev`, default `http://localhost:5173/`). In dev builds `?snap=<name>:<MAP>[:<sector>:<dir>]` skips the menu, enters the map with a fixed 3-member party and POSTs the canvas to the dev server, which stores it as `.snapshots/web-<name>.png`.
-- A native build with a local snapshot hook (not committed): `start()` in `game/skeldal.c` reads `SKELDAL_SNAP_MAP`, `SKELDAL_SNAP_SECTOR`, `SKELDAL_SNAP_DIR`, calls `new_game()` with the predefined POSTAVY.DAT party, waits `SKELDAL_SNAP_WAIT` ms on `E_TIMER` and calls `save_dump()`.
+- A native build with a local snapshot hook (not committed): `start()` in `game/skeldal.c` reads `SKELDAL_SNAP_MAP`, `SKELDAL_SNAP_SECTOR`, `SKELDAL_SNAP_DIR`, calls `new_game()` with the predefined POSTAVY.DAT party, waits `SKELDAL_SNAP_WAIT` ms on `E_TIMER` and calls `save_dump()`. `SKELDAL_SNAP_AUTOMAP` opens the automap and `SKELDAL_SNAP_RUNES` calls `wire_fly_casting(0)` first; the web side uses the `:map` and `:runes` suffixes.
 
 ```bash
 SKELDAL_NATIVE_BIN=<native build>/bin/skeldal SKELDAL_NATIVE_INI=<native ini> node web/scripts/compare.mjs
@@ -77,6 +77,7 @@ Results on 2026-11-30 after the software renderer port (`src/engine/view3d.ts`; 
 | `window` (sector 18 facing east) | 0.0% | 9.7% | Forest visible through the window's transparent pixels. |
 | `corridor` (sector 13 facing east) | 0.0% | 9.7% | Six cells deep through the open door. |
 | `forest` (sector 82 facing north) | 0.0% | 9.7% | Outdoor sector, no ceiling, sky from `back_color`. |
+| `runes` (sector 18 facing north, rune bar for the first member) | 0.0% | 0.0% | Added with the magic phase: R_OHEN bar, rune holes, disabled-rune darkening and element tab shading match. |
 
 Before the port the same first three positions differed by 21.1%, 25.9% and 17.9% in the viewport.
 

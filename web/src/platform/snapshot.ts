@@ -6,6 +6,7 @@ export interface SnapshotRequest {
   sector: number | null;
   direction: Direction;
   automap: boolean;
+  runes?: boolean;
 }
 
 export function parseSnapshotParam(value: string | null): SnapshotRequest | null {
@@ -16,8 +17,8 @@ export function parseSnapshotParam(value: string | null): SnapshotRequest | null
   if (sectorNumber !== null && !Number.isInteger(sectorNumber)) return null;
   const dir = direction ? Number(direction) : 0;
   if (![0, 1, 2, 3].includes(dir)) return null;
-  if (mode !== undefined && mode !== 'map') return null;
-  return { name, mapName: mapName.toUpperCase(), sector: sectorNumber, direction: dir as Direction, automap: mode === 'map' };
+  if (mode !== undefined && mode !== 'map' && mode !== 'runes') return null;
+  return { name, mapName: mapName.toUpperCase(), sector: sectorNumber, direction: dir as Direction, automap: mode === 'map', ...(mode === 'runes' ? { runes: true } : {}) };
 }
 
 function settle(): Promise<void> {

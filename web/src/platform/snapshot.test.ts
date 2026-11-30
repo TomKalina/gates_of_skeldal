@@ -9,6 +9,7 @@ describe('parseSnapshotParam', () => {
   it('falls back to the map start when no sector is given', () => {
     expect(parseSnapshotParam('start:LESPRED.MAP')).toEqual({ name: 'start', mapName: 'LESPRED.MAP', sector: null, direction: 0, automap: false });
     expect(parseSnapshotParam('m:LESPRED.MAP:18:3:map')?.automap).toBe(true);
+    expect(parseSnapshotParam('r:LESPRED.MAP:18:0:runes')?.runes).toBe(true);
   });
 
   it('rejects unsafe names, non-map files and bad numbers', () => {
