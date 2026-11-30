@@ -31,7 +31,8 @@ import { drawBitmapText, transBar } from '../gfx/bitmap-font';
 import { Frame, renderScene, VIEW_HEIGHT, VIEW_WIDTH, type View3dTextures } from '../engine/view3d';
 import { automapClock, automapLayerExists, drawAutomap, initialAutomapView, type AutomapFonts, type AutomapView, type BackmapTexture } from '../engine/automap';
 import type { HotspotMask } from '../gui/hotspot-mask';
-import type { SoundBank } from '../audio/sound-bank';
+import type { SoundMapView, SoundSystem } from '../audio/sndandmus';
+import { applySoundSettings } from '../audio/sound-device';
 import { transitionBlits, transitionPhase, type TransitionKind } from '../engine/view-transition';
 import type { SpellDef } from './spells';
 import { addMagicAction } from './battle';
@@ -119,7 +120,7 @@ export interface DungeonWorld {
   items?: readonly ItemDef[];
   enemyTemplates?: readonly Mob[];
   mobControl?: { frozen: boolean };
-  sounds?: { bank: SoundBank; table: readonly string[] };
+  sounds?: { system: SoundSystem; table: readonly string[] };
   script?: ScriptWorld;
   combinations?: readonly CombRule[];
   magic?: MagicData;
@@ -452,6 +453,69 @@ export function runDungeonView(
   // only depositItems' abs() flattens them.
   let heldItem: number[] | null = world.script?.picked ? [...world.script.picked] : null;
   let mobWorld: MobWorld | null = null;
+  const sound = world.sounds?.system ?? null;
+  const soundMapView: SoundMapView = {
+    sectorCount: () => state.map.sectors.length,
+    stepNext: (sector, dir) => state.map.sectors[sector]?.stepNext[dir] ?? 0,
+    sideFlags: (sector, dir) => state.map.sides[sector * 4 + dir]?.flags ?? 0,
+    coord: (sector) => {
+      const sec = state.map.sectors[sector];
+      return { x: sec?.x ?? 0, y: sec?.y ?? 0, layer: sec?.layer ?? 0 };
+    },
+  };
+  let soundView: { map: DungeonMap | null; sector: number; dir: number } = { map: null, sector: -1, dir: -1 };
+  if (sound) {
+    sound.map = soundMapView;
+    sound.view = () => ({ sector: state.sector, dir: state.direction });
+  }
+
+  function recalcVolumes(): void {
+    if (!sound) return;
+    soundView = { map: state.map, sector: state.sector, dir: state.direction };
+    sound.recalcVolumes(state.sector, state.direction);
+  }
+
+  function syncSoundView(): void {
+    if (soundView.map !== state.map || soundView.sector !== state.sector || soundView.dir !== state.direction) recalcVolumes();
+  }
+
+  function muteAllTracks(all = false): void {
+    sound?.muteAllTracks(all);
+  }
+
+  function playAtChannel(name: string, channel: number): void {
+    sound?.playSampleAtChannel(name, channel, 100);
+  }
+
+  function playAtSector(name: string, listener: number, source: number): void {
+    sound?.playSampleAtSector(name, listener, source, 0, false);
+  }
+
+  function soundLeaveMap(): void {
+    sound?.killAllSounds();
+    sound?.purgePlaylist();
+  }
+
+  let soundBeforeSleep: boolean | null = null;
+  function soundSleepStart(): void {
+    if (!sound) return;
+    soundBeforeSleep = sound.enableSound(false);
+    sound.muteAllTracks(false);
+  }
+
+  function soundSleepEnd(): void {
+    if (!sound || soundBeforeSleep === null) return;
+    sound.enableSound(soundBeforeSleep);
+    soundBeforeSleep = null;
+  }
+
+  function soundEnterMap(): void {
+    if (!sound) return;
+    if (levelTexts.size > 0) sound.createPlaylist(levelTexts.get(0) ?? null);
+    sound.initTracks();
+    sound.changeMusic(sound.getNextMusicFromPlaylist());
+  }
+
   function createMobWorld(): MobWorld | null {
     if (!world.enemyTemplates || world.encounter) return null;
     const map = state.map;
@@ -459,9 +523,8 @@ export function runDungeonView(
     const placements = map.mobPlacements ? parseMobPlacements(map.mobPlacements) : [];
     const created = loadEnemies(map, placements, templates, { sector: state.sector, direction: state.direction, members: party.length });
     if (world.sounds) {
-      const { bank, table } = world.sounds;
-      created.soundTable = table;
-      created.sound = (name, sector) => bank.play(name, soundVolume(created, sector));
+      created.soundTable = world.sounds.table;
+      created.sound = (name, sector, listener) => playAtSector(name, listener ?? state.sector, sector);
     }
     created.startDialog = (dialog, mob) => startDialog(dialog, mob);
     attachMobHooks(created);
@@ -493,10 +556,9 @@ export function runDungeonView(
     mw.pozdrz = () => {
       if (battle) pozdrzAkci(battle);
     };
-    if (world.sounds) {
-      const bank = world.sounds.bank;
-      mw.trackSound = (track, name, sector, loop) => bank.playTrack(track, name, soundVolume(mw, sector), loop);
-      mw.stopTrack = (track) => bank.stopTrack(track);
+    if (sound) {
+      mw.trackSound = (track, name, sector, loop) => sound.playSampleAtSector(name, state.sector, sector, track, loop);
+      mw.stopTrack = (track) => sound.stopTrackFree(track);
     }
     mw.recheckButton = (sector) => {
       if (script) recheckButton(script, sector, true);
@@ -531,26 +593,6 @@ export function runDungeonView(
     };
   }
 
-  function soundVolume(mw: MobWorld, sector: number): number {
-    const from = mw.party.sector;
-    if (sector === from) return 1;
-    const seen = new Map<number, number>([[from, 0]]);
-    const queue = [from];
-    for (let cur = 0; cur < queue.length; cur++) {
-      const s = queue[cur]!;
-      const d = seen.get(s)!;
-      if (d > 8) break;
-      for (let i = 0; i < 4; i++) {
-        if ((state.map.sides[s * 4 + i]?.flags ?? 0) & 0x10) continue;
-        const n = state.map.sectors[s]?.stepNext[i] ?? 0;
-        if (!n || seen.has(n)) continue;
-        if (n === sector) return 1 / ((d + 1) * (d + 1));
-        seen.set(n, d + 1);
-        queue.push(n);
-      }
-    }
-    return 0;
-  }
   mobWorld = createMobWorld();
   let cursorX = -1000;
   let cursorY = -1000;
@@ -1234,6 +1276,7 @@ export function runDungeonView(
     };
     startBattle(battle);
     battleView();
+    recalcVolumes();
     heldItem = null;
     statusText = '';
     syncFighters();
@@ -1295,6 +1338,7 @@ export function runDungeonView(
     if (result.ended) {
       battle = null;
       if (mobWorld) delete mobWorld.combat;
+      recalcVolumes();
       autosave();
     }
   }
@@ -1408,6 +1452,7 @@ export function runDungeonView(
       done(def);
       return;
     }
+    muteAllTracks();
     messageBox = { box: openMessageWin(chrome.bold, texts, keys, def, canc), done };
     draw();
   }
@@ -1416,6 +1461,7 @@ export function runDungeonView(
     const m = messageBox;
     if (!m) return;
     messageBox = null;
+    recalcVolumes();
     draw();
     m.done(id);
   }
@@ -1464,7 +1510,7 @@ export function runDungeonView(
   }
 
   function applySettings(): void {
-    if (world.sounds) world.sounds.bank.volumeScale = (settings.gfx / 256) * (settings.gvolume / 256);
+    if (sound) applySoundSettings(sound.device, settings);
     world.saveSettings?.(settings);
   }
 
@@ -1473,6 +1519,7 @@ export function runDungeonView(
     automapView = null;
     runeUi = null;
     spellCast = false;
+    muteAllTracks();
     setup = { screen: newSetup(settings, scriptWorld.systemTexts), drag: null, animTick: 0 };
     draw();
   }
@@ -1481,6 +1528,7 @@ export function runDungeonView(
     if (!setup) return;
     unwireSetup(setup.screen, settings);
     setup = null;
+    recalcVolumes();
     if (battle) battle.autoattack = settings.autoattack;
     applySettings();
     draw();
@@ -1593,6 +1641,7 @@ export function runDungeonView(
     if (battle) return;
     const st = startSleep(sleepHost(scriptWorld.globals));
     if (!st) return;
+    soundSleepStart();
     autosave();
     sleeping = { state: st, text: '', wait: 0, broken: false };
     draw();
@@ -1620,6 +1669,7 @@ export function runDungeonView(
     }
     const done = sleeping.done;
     sleeping = null;
+    soundSleepEnd();
     endSleep(host);
     afterScriptEvent();
     draw();
@@ -1660,6 +1710,7 @@ export function runDungeonView(
     if (page < 1) page = 1;
     if (page > xa) page = xa;
     scriptWorld.bookPage = page;
+    muteAllTracks();
     bookOpen = true;
     draw();
   }
@@ -1667,6 +1718,7 @@ export function runDungeonView(
   function exitBook(): void {
     if (!bookOpen) return;
     bookOpen = false;
+    recalcVolumes();
     if (script) globEvent(script, MAGLOB_AFTERBOOK, state.sector, state.direction);
     afterScriptEvent();
     draw();
@@ -1680,7 +1732,7 @@ export function runDungeonView(
     if (page < 1) page = 1;
     if (page > xa) page = xa;
     scriptWorld.bookPage = page;
-    if (page !== oldp) world.sounds?.bank.play('KNIHA.WAV', 1);
+    if (page !== oldp) playAtChannel('KNIHA.WAV', 1);
     draw();
   }
 
@@ -1730,6 +1782,7 @@ export function runDungeonView(
   }
 
   function showAutomap(): void {
+    muteAllTracks();
     automapView = initialAutomapView(state.map, state.sector);
     automapCtx = { map: state.map, sector: state.sector, direction: state.direction, another: false, notes: mapNotes, disables: !battle && enableGlmap() ? 6 : 7 };
     globalMap = null;
@@ -1743,6 +1796,7 @@ export function runDungeonView(
     automapCtx = null;
     noteEdit = null;
     globalMap = null;
+    recalcVolumes();
     if (!another && script) {
       globEvent(script, MAGLOB_AFTERMAPOPEN, state.sector, state.direction);
       afterScriptEvent();
@@ -2590,6 +2644,7 @@ export function runDungeonView(
 
   function wireSaveLoad(mode: number): void {
     const list = getAllSavegames(getCurrentCampaign(), (mode & 1) === 1).map((e) => ({ file: e.file, name: getSavegameName(e.file, texty(75)), autosave: e.autosave }));
+    muteAllTracks();
     saveLoad = openSaveLoad(mode, list, texty(75));
     askSave = null;
     draw();
@@ -2611,6 +2666,7 @@ export function runDungeonView(
   function closeSaveLoad(): void {
     saveLoad = null;
     askSave = null;
+    recalcVolumes();
     draw();
   }
 
@@ -2796,7 +2852,7 @@ export function runDungeonView(
       else putBackFloorItem(state.map, state.sector, state.direction, 0, group);
     }
     if (result.used) useItem(result.used);
-    else if (sound) world.sounds?.bank.play(sound, 1);
+    else if (sound) playAtChannel(sound, sound === 'PUT_INV.WAV' ? 0 : 1);
   }
 
   function neprezbrojit(): boolean {
@@ -2826,16 +2882,16 @@ export function runDungeonView(
     switch (used.kind) {
       case 'quaff':
         thingCast(it.spell, selected);
-        world.sounds?.bank.play('LEKTVAR.WAV', 1);
+        playAtChannel('LEKTVAR.WAV', 1);
         destroyItems(items, [used.item]);
         break;
       case 'eat':
-        world.sounds?.bank.play('JIDLO.WAV', 1);
+        playAtChannel('JIDLO.WAV', 1);
         if (it.magie > 0) thingCast(it.spell, selected);
         destroyItems(items, [used.item]);
         break;
       case 'drink':
-        world.sounds?.bank.play('LEKTVAR.WAV', 1);
+        playAtChannel('LEKTVAR.WAV', 1);
         if (it.magie > 0) thingCast(it.spell, selected);
         destroyItems(items, [used.item]);
         break;
@@ -2872,6 +2928,7 @@ export function runDungeonView(
   function openInventory(index: number): void {
     const member = party[index];
     if (!member) return;
+    muteAllTracks();
     selected = index;
     inventoryOpen = true;
     statsMode = member.bonusPoints !== 0 && !heldItem;
@@ -2880,6 +2937,7 @@ export function runDungeonView(
 
   function closeInventory(): void {
     inventoryOpen = false;
+    recalcVolumes();
     statsMode = false;
     info = null;
     const fighters = mobWorld?.combat?.fighters;
@@ -3430,11 +3488,14 @@ export function runDungeonView(
   async function performTransition(transition: { mapName: string; startSector: number; startDirection: number }): Promise<void> {
     const loaded = await loadMap(transition.mapName);
     if (!loaded) return;
+    soundLeaveMap();
     state = { map: loaded.map, sector: transition.startSector, direction: transition.startDirection as DungeonState['direction'] };
     mobWorld = createMobWorld();
     if (mobWorld) attachMagicHooks(mobWorld);
     textures = loaded.textures;
     levelTexts = loaded.levelTexts;
+    soundEnterMap();
+    recalcVolumes();
     statusText = '';
     draw();
   }
@@ -3753,6 +3814,7 @@ export function runDungeonView(
       }
       return;
     }
+    syncSoundView();
     if (viewTransition) draw();
     if (now - lastChromeTickAt >= CHROME_TICK_MS && !inventoryOpen) {
       lastChromeTickAt = now;
@@ -3877,11 +3939,6 @@ export function runDungeonView(
   }
   let pristine: Pristine | null = null;
 
-  function scriptVolume(sector: number | null): number {
-    if (sector === null) return 1;
-    return mobWorld ? soundVolume(mobWorld, sector) : sector === state.sector ? 1 : 0;
-  }
-
   function withParty<T>(fn: (fighters: Fighter[]) => T): T {
     const items = world.items ?? [];
     const combat = mobWorld?.combat?.fighters;
@@ -3939,10 +3996,21 @@ export function runDungeonView(
     text: (message) => {
       statusText = message;
     },
-    sound: (p: MacroSound, sector) => {
-      if (world.sounds && p.filename) world.sounds.bank.play(p.filename, (p.volume / 100) * scriptVolume(sector));
+    sound: (p: MacroSound, sector, side) => {
+      if (!sound) return;
+      if (sector === null) sound.playEffekt(0, 0, 0, 0, -1, -1, p);
+      else {
+        const at = soundMapView.coord(sector);
+        const here = soundMapView.coord(state.sector);
+        sound.playEffekt(here.x, here.y, at.x, at.y, sector, side, p);
+      }
     },
-    sample: (name, sector) => world.sounds?.bank.play(name, scriptVolume(sector)),
+    sample: (name, sector) => playAtSector(name, state.sector, sector),
+    music: (trackdef) => {
+      if (!sound) return;
+      sound.createPlaylist(trackdef);
+      sound.changeMusic(sound.getNextMusicFromPlaylist());
+    },
     picked: () => heldItem,
     setPicked: (items) => {
       heldItem = items;
@@ -4040,6 +4108,7 @@ export function runDungeonView(
     const loaded = await loadMap(fileName);
     if (!loaded) return;
     if (keepCurrent) leaveMap();
+    soundLeaveMap();
     scriptWorld.fileName = fileName;
     let sector = level.startPos;
     let direction = level.dir & 3;
@@ -4066,9 +4135,11 @@ export function runDungeonView(
     mobWorld = createMobWorld();
     if (mobWorld) attachMagicHooks(mobWorld);
     statusText = '';
+    soundEnterMap();
     setupScript();
     if (script) chodSPostavama(script);
     if (mobWorld) syncParty(mobWorld);
+    recalcVolumes();
     draw();
     if (autosaveOnEnter) {
       autosave();
@@ -4252,7 +4323,7 @@ export function runDungeonView(
         globEvents: (first, last, sector, dir, param) => (script ? globEvents(script, first, last, sector, dir, param) : true),
         playerHit: (f, dmg, manashield) => {
           const dead = playerHit(f, dmg, battle !== null, world.items ?? [], manashield);
-          if (dmg > 0) world.sounds?.bank.play(`JAUU${(mobWorld?.rnd(2) ?? 0) + 1}${f.character.female ? 'F' : 'M'}.WAV`, 1);
+          if (dmg > 0) playAtSector(`JAUU${(mobWorld?.rnd(2) ?? 0) + 1}${f.character.female ? 'F' : 'M'}.WAV`, f.sektor, state.sector);
           return dead;
         },
         playerCheckDeath: (f, afterRound) => {
@@ -4268,11 +4339,11 @@ export function runDungeonView(
         },
         checkNewLevel: (f) => checkNewLevel(f, world.items ?? [], mobWorld?.rnd ?? ((n) => Math.floor(Math.random() * n))),
         anim: (name) => startSpellAnim(name),
-        sound: (name) => world.sounds?.bank.play(name.toUpperCase(), 1),
+        sound: (name) => playAtChannel(name, 0),
         spectxtr: (sector, kind, count) => {
           if (mobWorld) addSpecTexture(mobWorld, sector, count, 1, 0, kind);
         },
-        sampleAt: (name, sector) => world.sounds?.bank.play(name, scriptVolume(sector)),
+        sampleAt: (name, sector) => playAtSector(name, state.sector, sector),
         pushItem: (sector, dir, items) => {
           if (script) pushItem(script, sector, dir, items);
           else pushFloorItemGroup(state.map, sector, dir, items);
@@ -4375,7 +4446,7 @@ export function runDungeonView(
     if (teleEffect) return false;
     if (!effect) return true;
     if (mobWorld) addSpecTexture(mobWorld, state.sector, 14, 1, 0, 'telep');
-    world.sounds?.bank.play('TELEPIN.WAV', 1);
+    playAtChannel('TELEPIN.WAV', 2);
     teleEffect = { sector: state.sector, direction: state.direction, counter: 0, started: false, moved: false, blank };
     if (script?.passZavora) script.cancelPass = true;
     startSpellAnim('TELEPORT.MGF');
@@ -4496,6 +4567,7 @@ export function runDungeonView(
 
   function openRunes(caster: number, battleMode: boolean): void {
     if (!magicData || !chrome.runes) return;
+    muteAllTracks();
     runeUi = { mode: 'runes', caster, battle: battleMode, data1: 0, data2: 0, powers: [0, 1, 2], powersInfo: [null, null, null], deathPlay: false, farPlay: false };
     runeName = null;
     runeInfo = null;
@@ -4510,6 +4582,7 @@ export function runDungeonView(
 
   function closeRunes(): void {
     runeUi = null;
+    recalcVolumes();
     runeName = null;
     runeInfo = null;
   }
@@ -4923,7 +4996,7 @@ export function runDungeonView(
     },
     viewSector: () => state.sector,
     castSpell: (spell, cil) => withMagic((g) => addSpell(g, spell, cil, cil, true)),
-    spellSound: (name) => world.sounds?.bank.play(name.toUpperCase(), 1),
+    spellSound: (name) => playAtChannel(name, 0),
     error: (text) => console.warn(text),
   };
 
@@ -4960,6 +5033,7 @@ export function runDungeonView(
     const vm = dialogVm;
     const backPic = createBackPic(ctx.getImageData(0, 0, canvas.width, canvas.height));
     unaffectDemons();
+    muteAllTracks();
     scriptHost.placePicked();
     dialogUi = { mode: 'text', p1: 0, until: 0, gtime: 0, backPic, anim: null };
     dialogStep(() => callDialog(vm, dialogHost, entr, mob, dialogMobFlags(mob)));
@@ -4989,6 +5063,7 @@ export function runDungeonView(
           dialogStep(() => doDialog(dialogVm!, dialogHost));
           return;
         }
+        soundSleepStart();
         sleeping = { state: st, text: '', wait: 0, broken: false, done: () => dialogStep(() => doDialog(dialogVm!, dialogHost)) };
         break;
       }
@@ -5004,6 +5079,7 @@ export function runDungeonView(
     if (!vm) return;
     const shopId = exitDialog(vm, dialogMobFlags(vm.mob));
     dialogUi = null;
+    recalcVolumes();
     if (shopId !== -1 && !battle) enterShop(shopId);
     draw();
   }
@@ -5157,6 +5233,7 @@ export function runDungeonView(
     if (battle) return;
     const shop = scriptWorld?.shops?.find((s) => s.shopId === shopid);
     if (!shop || !chrome.shop) return;
+    muteAllTracks();
     selected = 0;
     statsMode = false;
     curShop = shop;
@@ -5172,12 +5249,13 @@ export function runDungeonView(
     if (!su) return;
     if (su.curOwner === -1) heldItem = null;
     shopUi = null;
+    recalcVolumes();
     info = null;
     draw();
   }
 
   function playObchod(): void {
-    world.sounds?.bank.play('OBCHOD.WAV', 1);
+    playAtChannel('OBCHOD.WAV', 1);
   }
 
   function putToSelected(member: number): boolean {
@@ -5525,9 +5603,11 @@ export function runDungeonView(
   applySavedSpells(undefined);
   applySettings();
   if (scriptWorld) enterMapGroups(scriptWorld.fileName);
+  soundEnterMap();
   setupScript();
   if (script) chodSPostavama(script);
   if (mobWorld) syncParty(mobWorld);
+  recalcVolumes();
   canvas.addEventListener('mousedown', onMouseDown);
   window.addEventListener('mouseup', onMouseUp);
   canvas.addEventListener('mousemove', onMouseMove);

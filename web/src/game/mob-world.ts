@@ -84,7 +84,7 @@ export interface MobWorld {
   flies?: Fly[];
   shoot?: (m: Mob) => void;
   spectxtrs?: SpecTexture[];
-  sound?: (name: string, sector: number) => void;
+  sound?: (name: string, sector: number, listener?: number) => void;
   soundTable?: readonly string[];
   blood?: { block: number; amount: number; phase: number };
   spellTrack?: (spell: number) => boolean;
@@ -1056,7 +1056,7 @@ export function attackSector(world: MobWorld, f: Fighter, mm: Mob, chaos: number
     f.lives -= dostal;
     playerHit(f, 0, world.battle, combat.items);
   }
-  world.sound?.(dostal ? `SWD_HIT${world.rnd(2)}.WAV` : `SWD_MIS${world.rnd(2)}.WAV`, f.sektor);
+  world.sound?.(dostal ? `SWD_HIT${world.rnd(2)}.WAV` : `SWD_MIS${world.rnd(2)}.WAV`, world.party.sector);
   if (dostal) {
     mm.dir = (direction + 2) & 3;
     if (f.vlastnosti[VLS_KOUZLA]! & SPL_DRAIN) {
@@ -1188,7 +1188,7 @@ export function mobsHit(world: MobWorld, p: Mob, hit?: (att: readonly number[], 
     if (p.lives > p.vlastnosti[VLS_MAXHIT]!) p.lives = p.vlastnosti[VLS_MAXHIT]!;
   }
   const dead = playerHit(h, dostal, world.battle, combat.items, true);
-  if (dostal > 0) world.sound?.(`JAUU${world.rnd(2) + 1}${h.character.female ? 'F' : 'M'}.WAV`, h.sektor);
+  if (dostal > 0) world.sound?.(`JAUU${world.rnd(2) + 1}${h.character.female ? 'F' : 'M'}.WAV`, world.party.sector, h.sektor);
   if (h.lives > h.vlastnosti[VLS_MAXHIT]!) h.lives = h.vlastnosti[VLS_MAXHIT]!;
   if (spec & SPL_TVAR && spec & SPL_OKO) h.lives = 0;
   combat.log.push({ kind: 'partyHit', member: i, amount: dostal });

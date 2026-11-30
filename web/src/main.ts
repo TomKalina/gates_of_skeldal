@@ -11,7 +11,10 @@ import { createCharacter, type Character } from './game/party';
 import { parsePostavyDat, parsePostavyRunes, withFullStrength } from './game/postavy';
 import { countLegacySpells, parseLegacySpellTable, SPELL_RECORD_SIZE } from './game/spells';
 import type { RuneAssets } from './game/rune-bar';
-import { parseSoundTable, SoundBank } from './audio/sound-bank';
+import { parseSoundTable } from './audio/sound-bank';
+import { SoundSystem } from './audio/sndandmus';
+import { applySoundSettings, SoundDevice } from './audio/sound-device';
+import { attachWebAudio, createMusicLoader } from './audio/web-audio';
 import { MENU_ITEMS } from './gui/menu-nav';
 import type { HotspotMask } from './gui/hotspot-mask';
 import { openDDLArchive, type DDLArchive } from './formats/ddl-archive';
@@ -38,6 +41,14 @@ import { parseLegacyMobTable, parseMobPlacements, type Mob } from './game/mobs';
 import { loadDialogInfo, parseDialogData } from './game/dialogs';
 import { loadSavedShops, parseShops } from './game/shops';
 import { decodeHiPicture } from './game/dialog-screen';
+
+const soundDevice = new SoundDevice();
+const musicLoader = createMusicLoader(async (name) => {
+  const res = await fetch(`/dev-data/music/${name}`);
+  return res.ok ? new Uint8Array(await res.arrayBuffer()) : null;
+});
+let soundSystem: SoundSystem | null = null;
+let dungeonSessions = 0;
 
 const START_MAP = 'LESPRED.MAP'; // skeldal.c: default_map, the real new-game starting map
 
@@ -765,7 +776,7 @@ async function enterDungeon(
   const enemyBuffer = await tryAutoLoadMap('ENEMY.DAT');
   const enemyTemplates = enemyBuffer ? parseLegacyMobTable(new Uint8Array(enemyBuffer), 8) : [];
   const soundDat = await tryAutoLoadMap('SOUND.DAT');
-  const sounds = { bank: new SoundBank((name) => archive.extract(name)), table: soundDat ? parseSoundTable(new Uint8Array(soundDat)) : [] };
+  const sounds = soundSystem ? { system: soundSystem, table: soundDat ? parseSoundTable(new Uint8Array(soundDat)) : [] } : undefined;
 
   // MA_LOADL/MC_PASSFAIL map transitions (dungeon.ts's pendingTransition):
   // ITEMS.DAT is a single global catalog shared by every map (loaded once
@@ -833,8 +844,9 @@ async function enterDungeon(
     loadMap,
     levelTexts,
     inventoryAssets,
-    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), settings, saveSettings: writeSettings, humans: humanSprites(archive, itemsFile), itemCountOrgn, weaponAnims: itemsFile?.weaponAnims ?? [], ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
+    { items: itemsFile?.items ?? [], enemyTemplates, ...(sounds ? { sounds } : {}), ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), settings, saveSettings: writeSettings, humans: humanSprites(archive, itemsFile), itemCountOrgn, weaponAnims: itemsFile?.weaponAnims ?? [], ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
   );
+  dungeonSessions++;
   onEnter?.(view);
   await view.result; // resolves when KONEC is clicked
   return true;
@@ -903,6 +915,9 @@ async function boot(): Promise<void> {
     if (dungeonChrome.battle) dungeonChrome.battle.labels = Array.from({ length: 64 }, (_, i) => texts.get(i) ?? '');
   }
   const ctx = createScreenCanvas(app);
+  const sys = new SoundSystem(soundDevice, (name) => archive.extract(name));
+  soundSystem = sys;
+  applySoundSettings(soundDevice, readSettings());
 
   const snap = import.meta.env.DEV ? parseSnapshotParam(new URLSearchParams(location.search).get('snap')) : null;
   if (snap) {
@@ -910,7 +925,22 @@ async function boot(): Promise<void> {
     return;
   }
 
+  soundDevice.musicLoader = musicLoader;
+  sys.musicExists = (name) => !musicLoader.missing.has(name.toUpperCase());
+  const audio = attachWebAudio(soundDevice);
+  if (import.meta.env.DEV) Object.assign(window, { skeldalAudio: { device: soundDevice, system: sys, context: () => audio.context() } });
+  const menuTexts = await loadSystemTexts();
+  const enterMenuMusic = (): void => {
+    sys.killAllSounds();
+    sys.createPlaylist(menuTexts.get(1) ?? null);
+    sys.changeMusic(null);
+  };
+  enterMenuMusic();
+  let openning = false;
+
   for (;;) {
+    if (!openning) sys.changeMusic(sys.getNextMusicFromPlaylist());
+    openning = true;
     const { choice } = runMainMenu(ctx, menuAssets);
     const selected = await choice;
 
@@ -922,15 +952,22 @@ async function boot(): Promise<void> {
           const names = party.map((member) => member.name).join(', ');
           showPlaceholder(ctx, `Party created: ${names} — dungeon map unavailable`);
           await new Promise((resolve) => setTimeout(resolve, 2000));
+        } else {
+          enterMenuMusic();
+          openning = false;
         }
       }
       continue;
     }
 
     if (selected === 1) {
+      const sessions = dungeonSessions;
       if (!(await loadSavedGame(ctx, archive, dungeonChrome))) {
         showPlaceholder(ctx, 'Nic k obnovení.');
         await new Promise((resolve) => setTimeout(resolve, 1200));
+      } else if (sessions !== dungeonSessions) {
+        enterMenuMusic();
+        openning = false;
       }
       continue;
     }

@@ -282,3 +282,17 @@ export class SoundDevice {
     }
   }
 }
+
+export interface SoundSettings {
+  gvolume: number;
+  music: number;
+  gfx: number;
+  trebl: number;
+  bass: number;
+  swap: boolean;
+}
+
+export function applySoundSettings(device: SoundDevice, s: SoundSettings): void {
+  const values: [number, number][] = [[SND_GVOLUME, s.gvolume], [SND_MUSIC, s.music], [SND_GFX, s.gfx], [SND_TREBL, s.trebl], [SND_BASS, s.bass], [SND_SWAP, s.swap ? 1 : 0]];
+  for (const [funct, value] of values) if (device.getSndEffect(funct) !== value) device.setSndEffect(funct, value);
+}

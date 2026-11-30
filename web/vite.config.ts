@@ -75,6 +75,8 @@ const ALLOWED_DEV_MAPS = new Set([
   'SHOPS.DAT',
 ]);
 
+const ALLOWED_DEV_MUSIC = new Set(Array.from({ length: 13 }, (_, i) => `TRACK${String(i + 1).padStart(2, '0')}.MUS`));
+
 function serveLocalGameData(): Plugin {
   return {
     name: 'serve-local-game-data',
@@ -83,12 +85,15 @@ function serveLocalGameData(): Plugin {
       server.middlewares.use('/dev-data', (req, res, next) => {
         const reqPath = decodeURIComponent((req.url ?? '').replace(/^\//, ''));
         const mapsMatch = /^maps\/([^/]+)$/.exec(reqPath);
+        const musicMatch = /^music\/([^/]+)$/.exec(reqPath);
 
         let filePath: string;
         if (ALLOWED_DEV_ASSETS.has(reqPath)) {
           filePath = path.resolve(import.meta.dirname, '..', 'data', reqPath);
         } else if (mapsMatch && ALLOWED_DEV_MAPS.has(mapsMatch[1]!)) {
           filePath = path.resolve(import.meta.dirname, '..', 'data', 'maps', mapsMatch[1]!);
+        } else if (musicMatch && ALLOWED_DEV_MUSIC.has(musicMatch[1]!)) {
+          filePath = path.resolve(import.meta.dirname, '..', 'data', 'music', musicMatch[1]!);
         } else {
           next();
           return;
