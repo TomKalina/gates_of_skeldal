@@ -15,7 +15,6 @@ import { parseSoundTable } from './audio/sound-bank';
 import { SoundSystem } from './audio/sndandmus';
 import { applySoundSettings, SoundDevice } from './audio/sound-device';
 import { attachWebAudio, createMusicLoader } from './audio/web-audio';
-import { MENU_ITEMS } from './gui/menu-nav';
 import type { HotspotMask } from './gui/hotspot-mask';
 import { openDDLArchive, type DDLArchive } from './formats/ddl-archive';
 import { A_OPEN_CLOSE, parseMapFile, SD_HAS_NICHE, type DungeonMap } from './formats/map-file';
@@ -42,7 +41,8 @@ import { loadDialogInfo, parseDialogData } from './game/dialogs';
 import { loadSavedShops, parseShops } from './game/shops';
 import { decodeHiPicture } from './game/dialog-screen';
 import { anySave } from './game/save';
-import { playAnimation } from './video/video-player';
+import { imageToScreen, playAnimation } from './video/video-player';
+import { konecHry, runTitles, type TitlesEnv } from './game/titles';
 import { bar32 } from './gui/primitives';
 
 const soundDevice = new SoundDevice();
@@ -655,6 +655,21 @@ async function playAnim(ctx: CanvasRenderingContext2D, archive: DDLArchive, text
   await playMovieSeq(ctx, name, 60, { list, font: archive.extract('TIMESE.FON') });
 }
 
+function titlesEnv(ctx: CanvasRenderingContext2D, archive: DDLArchive): TitlesEnv | null {
+  const big = archive.extract('TIMESE.FON');
+  const bold = archive.extract('SADA16.FON');
+  const pic = decodeIfPresent(archive, 'TITULKY.PCX');
+  if (!big || !bold || !pic) return null;
+  const picture = new Uint16Array(640 * 480);
+  imageToScreen(pic, picture, 0);
+  return { ctx, fonts: { big: parseBitmapFont(big), bold: parseBitmapFont(bold) }, picture, timerspeed: readSettings().timerspeed };
+}
+
+async function loadTitleText(name: string): Promise<Uint8Array | null> {
+  const enc = await fetchDevData(name.toUpperCase().replace(/\.[^.]*$/, '.ENC'));
+  return enc ? decodeRunningSumCipher(enc) : null;
+}
+
 async function loadSystemTexts(): Promise<ReadonlyMap<number, string>> {
   try {
     const res = await fetch('/dev-data/POPISY.ENC');
@@ -902,8 +917,12 @@ async function enterDungeon(
   );
   dungeonSessions++;
   onEnter?.(view);
-  await view.result; // resolves when KONEC is clicked
+  const end = await view.result; // resolves when KONEC is clicked
   soundSystem?.muteAllTracks(true);
+  if (end === 'endgame') {
+    const env = titlesEnv(ctx, archive);
+    if (env && soundSystem) await konecHry(env, soundSystem, scriptWorld.systemTexts.get(205) ?? null, await loadTitleText('ENDTEXT.TXT'), await loadTitleText('TITULKY.TXT'));
+  }
   return true;
 }
 
@@ -1036,8 +1055,8 @@ async function boot(): Promise<void> {
     }
 
     if (selected === 3) {
-      showPlaceholder(ctx, `${MENU_ITEMS[selected]} — not implemented yet`);
-      await new Promise((resolve) => setTimeout(resolve, 1200));
+      const env = titlesEnv(ctx, archive);
+      if (env) await runTitles(env, await loadTitleText('TITULKY.TXT'));
       continue;
     }
 

@@ -109,6 +109,46 @@ export function drawGlyphs(image: ImageData, font: BitmapFont, codes: Uint8Array
   return penX - x;
 }
 
+export function drawGlyphs16(target: Uint16Array, pitch: number, font: BitmapFont, codes: Uint8Array, x: number, y: number, colors: FontColors): number {
+  const data = font.data;
+  let penX = x;
+  for (const code of codes) {
+    const offset = glyphOffset(font, code);
+    if (offset === 0) continue;
+    const columns = data[offset]!;
+    const rows = data[offset + 1]!;
+    let p = offset + 2;
+    let skip = 0;
+    let done = false;
+    for (let cx = 0; cx < columns && !done; cx++) {
+      for (let cy = 0; cy < rows; cy++) {
+        if (skip > 0) {
+          skip--;
+          continue;
+        }
+        const value = data[p++]!;
+        if (value === 0) continue;
+        if (value === 255) {
+          done = true;
+          break;
+        }
+        if (value >= 8) {
+          skip = value - 7;
+          continue;
+        }
+        let color = colors[value - 1] ?? 0;
+        if (color === COLOR_SKIP) continue;
+        const at = (y + cy) * pitch + penX + cx;
+        if (at < 0 || at >= target.length) continue;
+        if (color & BG_BLEND) color = (((target[at]! & 0x7bde) + (color & 0x7bde)) >> 1) & ~BG_BLEND;
+        target[at] = color;
+      }
+    }
+    penX += columns;
+  }
+  return penX - x;
+}
+
 export function drawBitmapText(ctx: CanvasRenderingContext2D, font: BitmapFont, text: string, x: number, y: number, colors: FontColors): number {
   const codes = unicodeToKamenicky(text);
   let width = 0;
