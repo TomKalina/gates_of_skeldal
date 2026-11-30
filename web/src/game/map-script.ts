@@ -78,6 +78,7 @@ export const ITF_FREE = 0x4000;
 export const MAGLOB_LEAVEMAP = 0;
 export const MAGLOB_STARTSLEEP = 1;
 export const MAGLOB_ENDSLEEP = 2;
+export const MAGLOB_CLICKSAVE = 3;
 export const MAGLOB_BEFOREMAPOPEN = 7;
 export const MAGLOB_AFTERMAPOPEN = 8;
 export const MAGLOB_BEFOREBOOK = 11;

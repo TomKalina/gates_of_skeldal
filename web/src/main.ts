@@ -21,7 +21,8 @@ import { decodeIcon, iconLibName } from './game/item-icons';
 import { orientWallTextures } from './game/wall-textures';
 import { decodeRunningSumCipher, kamenickyToUnicode, parseEncFile } from './formats/enc-file';
 import { decodePcx, flipImageDataHorizontally, pcxToImageData } from './codecs/pcx';
-import { readSave, restoreGlobals, type DungeonSave } from './game/save';
+import { getAllSavegames, getCurrentCampaign, getSavegameName, loadGameFile, loadSettingsInto, memoryStorage, migrateLegacySave, readSaveFile, restoreGlobals, setSaveStorage, type DungeonSave } from './game/save';
+import { runLoadMenu } from './game/saveload-screen';
 import { parseCombItems } from './game/inventory';
 import { createScriptGlobals } from './game/map-script';
 import { createMapStore, deserializeStore } from './game/map-state';
@@ -369,7 +370,7 @@ function loadMobSpriteSet(archive: DDLArchive, map: DungeonMap, enemyTemplates: 
   return sprites;
 }
 
-function loadRasterTextures(archive: DDLArchive, map: DungeonMap, itemAppearance: readonly (string | null)[], enemyTemplates: readonly Mob[] = [], flightTextures: readonly string[] = []): View3dTextures {
+function loadRasterTextures(archive: DDLArchive, map: DungeonMap, itemAppearance: readonly (string | null)[], enemyTemplates: readonly Mob[] = [], flightTextures: readonly string[] = [], itemShiftups: readonly number[] = []): View3dTextures {
   const fade: Rgb = map.fadeColor;
   const shaded = (names: readonly (string | null)[]): ReadonlyMap<number, ShadedTexture> =>
     loadRasterSet(archive, names, (width, height, indices, palette) => shadedTexture(width, height, indices, palette, fade));
@@ -381,6 +382,7 @@ function loadRasterTextures(archive: DDLArchive, map: DungeonMap, itemAppearance
     archLeft: shaded(map.archLeftTextures),
     archRight: shaded(map.archRightTextures),
     item: shaded(itemAppearance),
+    itemShiftup: (j) => itemShiftups[j - 1],
     floor: hiColor(map.floorTextures),
     ceil: hiColor(map.ceilTextures),
     mobs: loadMobSpriteSet(archive, map, enemyTemplates),
@@ -391,10 +393,10 @@ function loadRasterTextures(archive: DDLArchive, map: DungeonMap, itemAppearance
   };
 }
 
-function loadDungeonTextures(archive: DDLArchive, map: DungeonMap, itemAppearance: readonly (string | null)[], enemyTemplates: readonly Mob[] = [], flightTextures: readonly string[] = []): DungeonTextureSet {
+function loadDungeonTextures(archive: DDLArchive, map: DungeonMap, itemAppearance: readonly (string | null)[], enemyTemplates: readonly Mob[] = [], flightTextures: readonly string[] = [], itemShiftups: readonly number[] = []): DungeonTextureSet {
   const doubleKey = doubleColorkeyMainTextureIndices(map);
   return orientWallTextures({
-    raster: loadRasterTextures(archive, map, itemAppearance, enemyTemplates, flightTextures),
+    raster: loadRasterTextures(archive, map, itemAppearance, enemyTemplates, flightTextures, itemShiftups),
     main: loadTextureSet(archive, map.mainTextures, WALL_TRANSPARENT_INDEX, doubleKey),
     left: loadTextureSet(archive, map.leftTextures, SIDE_WALL_TRANSPARENT_INDICES),
     right: loadTextureSet(archive, map.rightTextures, SIDE_WALL_TRANSPARENT_INDICES),
@@ -460,6 +462,10 @@ function loadDungeonChromeAssets(archive: DDLArchive, deskPanel: ImageData | und
   const svitek = decodeIfPresent(archive, 'SVITEK.PCX');
   if (svitek) assets.svitek = svitek;
   const backmap = loadBackmap(archive);
+  const font6Data = archive.extract('FONT6X9.FON');
+  if (font6Data) assets.font6 = parseBitmapFont(font6Data);
+  const litt5Data = archive.extract('FONT5X8.FON');
+  if (litt5Data) assets.litt5 = parseBitmapFont(litt5Data);
   const symbols = archive.extract('IKONES.FON');
   const font6 = archive.extract('FONT6X9.FON');
   const tiny = archive.extract('TINY.FON');
@@ -755,6 +761,7 @@ async function enterDungeon(
   const itemsBuffer = await tryAutoLoadMap('ITEMS.DAT');
   const itemsFile = itemsBuffer ? parseItemsFile(itemsBuffer) : null;
   const itemAppearance = itemsFile?.itemAppearance ?? [];
+  const itemShiftups = (itemsFile?.items ?? []).map((it) => it.shiftup);
   const enemyBuffer = await tryAutoLoadMap('ENEMY.DAT');
   const enemyTemplates = enemyBuffer ? parseLegacyMobTable(new Uint8Array(enemyBuffer), 8) : [];
   const soundDat = await tryAutoLoadMap('SOUND.DAT');
@@ -771,13 +778,13 @@ async function enterDungeon(
     const nextMap = parseMapFile(buffer);
     return {
       map: nextMap,
-      textures: loadDungeonTextures(archive, nextMap, itemAppearance, enemyTemplates, itemsFile?.flightTextures ?? []),
+      textures: loadDungeonTextures(archive, nextMap, itemAppearance, enemyTemplates, itemsFile?.flightTextures ?? [], itemShiftups),
       levelTexts: await loadLevelTexts(mapName),
     };
   };
 
   const map = parseMapFile(mapBuffer);
-  const textures = loadDungeonTextures(archive, map, itemAppearance, enemyTemplates, itemsFile?.flightTextures ?? []);
+  const textures = loadDungeonTextures(archive, map, itemAppearance, enemyTemplates, itemsFile?.flightTextures ?? [], itemShiftups);
   const levelTexts = await loadLevelTexts(mapName);
   const inventoryAssets = loadInventoryAssets(archive, itemsFile);
   const globals = createScriptGlobals();
@@ -788,6 +795,14 @@ async function enterDungeon(
   if (save) {
     restoreGlobals(scriptWorld, save.script);
     scriptWorld.curGroup = save.curGroup ?? 1;
+    scriptWorld.story = save.script?.story ?? '';
+    scriptWorld.playTime = save.script?.playTime ?? 0;
+    scriptWorld.picked = save.script?.picked ?? null;
+  }
+  const settings = readSettings();
+  if (save?.settings) {
+    loadSettingsInto(settings, save.settings);
+    writeSettings(settings);
   }
   const globmapBuffer = await tryAutoLoadMap('GLOBMAP.DAT');
   const combBuffer = await tryAutoLoadMap('COMBITEM.DAT');
@@ -818,7 +833,7 @@ async function enterDungeon(
     loadMap,
     levelTexts,
     inventoryAssets,
-    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), settings: readSettings(), saveSettings: writeSettings, humans: humanSprites(archive, itemsFile), itemCountOrgn, weaponAnims: itemsFile?.weaponAnims ?? [], ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
+    { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), settings, saveSettings: writeSettings, humans: humanSprites(archive, itemsFile), itemCountOrgn, weaponAnims: itemsFile?.weaponAnims ?? [], ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
   );
   onEnter?.(view);
   await view.result; // resolves when KONEC is clicked
@@ -832,9 +847,18 @@ async function enterDungeon(
 // to worry about) becomes the new active one, skipping character creation
 // entirely.
 async function loadSavedGame(ctx: CanvasRenderingContext2D, archive: DDLArchive, chrome: DungeonChromeAssets): Promise<boolean> {
-  const save = readSave();
-  if (!save || save.party.length === 0) return false;
-  return enterDungeon(ctx, archive, save.party, chrome, { sector: save.sector, direction: save.direction as Direction }, save.fileName ?? START_MAP, undefined, undefined, save);
+  const texts = await loadSystemTexts();
+  const texty = (n: number) => texts.get(n) ?? '';
+  const topbarE = decodeIfPresent(archive, 'TOPBAR_E.PCX');
+  let error = false;
+  for (;;) {
+    const slots = getAllSavegames(getCurrentCampaign(), false).map((e) => ({ file: e.file, name: getSavegameName(e.file, texty(75)), autosave: e.autosave }));
+    const file = await runLoadMenu(ctx, { ...chrome, ...(topbarE ? { topbarE } : {}) }, slots, texty, (f) => (f ? readSaveFile(f)?.save.script?.story || null : null), error);
+    if (file === null) return true;
+    const save = loadGameFile(file);
+    if (save && save.party.length > 0) return enterDungeon(ctx, archive, save.party, chrome, { sector: save.sector, direction: save.direction as Direction }, save.fileName ?? START_MAP, undefined, undefined, save);
+    error = true;
+  }
 }
 
 async function loadPredefinedParty(): Promise<Character[]> {
@@ -844,6 +868,7 @@ async function loadPredefinedParty(): Promise<Character[]> {
 }
 
 async function runSnapshot(ctx: CanvasRenderingContext2D, archive: DDLArchive, chrome: DungeonChromeAssets, snap: SnapshotRequest): Promise<void> {
+  setSaveStorage(memoryStorage());
   const ranges = computeAttributeRanges(0, 0);
   const predefined = await loadPredefinedParty();
   const party = predefined.length > 0 ? predefined : [0, 1, 2].map((portrait) => createCharacter(`P${portrait + 1}`, portrait, ranges, () => 0.5));
@@ -867,6 +892,7 @@ async function runSnapshot(ctx: CanvasRenderingContext2D, archive: DDLArchive, c
 }
 
 async function boot(): Promise<void> {
+  migrateLegacySave();
   const archive = await getArchive();
   const menuAssets = loadMenuAssets(archive);
   const chargenAssets = loadCharacterCreationAssets(archive);

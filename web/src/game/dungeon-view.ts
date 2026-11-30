@@ -4,7 +4,8 @@ import { BAG_RECT, drawInventoryScreen, HUMAN_RECT, INV_X, INV_Y, QUIVER_RECT, R
 import { bagClick, bagSlotAt, canWear, computeVlastnosti, humanClick, itemRequirements, ringClick, ulozSipAction, VLS, type CombRule, type InventoryResult, type ItemUse } from './inventory';
 import type { ItemDef } from './items';
 import { primaryWallRect, secondaryWallRect, type WallRect } from './wall-textures';
-import { readSave, restoreGlobals, writeSave } from './save';
+import { defaultGameName, doAutosaveCleanup, getAllSavegames, getCurrentCampaign, getSaveGameSlotId, getSavegameName, loadGameFile, loadSettingsInto, readSaveFile, removeSaveFile, restoreGlobals, saveGameFile, saveSettingsOf, type DungeonSave } from './save';
+import { askSaveButtonAt, askSaveKey, askSaveResult, drawAskSave, drawSaveLoad, openAskSave, openSaveLoad, saveLoadHoldTick, saveLoadKey, saveLoadMouseDown, saveLoadMouseMove, saveLoadMouseUp, SAVELOAD_ERROR, SAVELOAD_LOAD, SAVELOAD_SAVE, type AskSaveDialog, type SaveLoadAction, type SaveLoadScreen } from './saveload-screen';
 import { depositItems, spendBonusPoint, type Character } from './party';
 import { faceThumbnail, imageDataToCanvas } from './portraits';
 import { drawPartyBar, faceFrameForLives, partySlotRect, type PartyBarMember } from './party-bar';
@@ -41,7 +42,7 @@ import { checkNewLevel, demonDeath, playerCheckDeath, playerHit } from './fighte
 import { addSpecTexture, checkNext, labyrinthFindPath, mobHit, refreshMobMap } from './mob-world';
 import { tracePath } from './fly';
 import { globEvents, postavyTeleportEffect } from './map-script';
-import { automappedOf } from '../engine/view3d';
+import { automappedOf, nicheTouchOffset } from '../engine/view3d';
 import { klicovaniAnm, mgifPlay, openMgif, type MgifPlayer } from '../video/mgif-play';
 import { pushFloorItemGroup } from '../formats/map-file';
 import { putIndexed, type IndexedImage } from '../gui/primitives';
@@ -54,7 +55,7 @@ import { FONT_TSHADOW, textHeight, textWidth } from '../gfx/bitmap-font';
 import { SPL_INVIS } from './fighters';
 import { MOB_START } from './mobs';
 import { MOB_PASSABLE } from './mob-world';
-import { MAGLOB_AFTERBOOK, MAGLOB_BEFOREBOOK } from './map-script';
+import { MAGLOB_AFTERBOOK, MAGLOB_BEFOREBOOK, MAGLOB_CLICKSAVE } from './map-script';
 const MAGLOB_ONDEADALL = 16;
 const MOB_LIVE_FLAG = 0x80;
 import { animateCheckbox, changeSlider, clickCheckbox, defaultSettings, drawSetup, newSetup, setupObjectAt, sliderValue, TIMERSPEED, unwireSetup, type GameSettings, type SetupAssets, type SetupObject, type SetupScreen } from './setup-screen';
@@ -170,6 +171,9 @@ export interface ScriptWorld {
   shops?: Shop[];
   templates?: readonly Character[];
   curGroup?: number;
+  story?: string;
+  playTime?: number;
+  picked?: number[] | null;
 }
 
 // The real dungeon screen's chrome (TOPBAR.PCX, SIPKY.PCX) — all optional
@@ -202,6 +206,8 @@ export interface DungeonChromeAssets {
   shop?: ShopAssets;
   saveload?: ImageData;
   svitek?: ImageData;
+  font6?: BitmapFont;
+  litt5?: BitmapFont;
 }
 
 export interface GlobMapAssets {
@@ -444,7 +450,7 @@ export function runDungeonView(
   // their portrait, see put_item_to_inv/depositItems). Signed values
   // (container contents still negative), same as the floor pile itself —
   // only depositItems' abs() flattens them.
-  let heldItem: number[] | null = null;
+  let heldItem: number[] | null = world.script?.picked ? [...world.script.picked] : null;
   let mobWorld: MobWorld | null = null;
   function createMobWorld(): MobWorld | null {
     if (!world.enemyTemplates || world.encounter) return null;
@@ -551,6 +557,10 @@ export function runDungeonView(
   const encounter = world.encounter;
   let ending: 'victory' | 'defeat' | null = null;
   let endGame: { phase: 'dead' | 'load'; wait: number; hover: number } | null = null;
+  let saveLoad: SaveLoadScreen | null = null;
+  let askSave: { dlg: AskSaveDialog; todel: string | null } | null = null;
+  let loadGameTime = Math.trunc(performance.now() / 1000);
+  let lastHoldAt = 0;
 
   let resolveResult!: () => void;
   const result = new Promise<void>((resolve) => {
@@ -1285,6 +1295,7 @@ export function runDungeonView(
     if (result.ended) {
       battle = null;
       if (mobWorld) delete mobWorld.combat;
+      autosave();
     }
   }
 
@@ -1335,6 +1346,10 @@ export function runDungeonView(
   }
 
   function draw(): void {
+    if (saveLoad && !inventoryOpen && !setup && !bookOpen) {
+      drawSaveLoadScreen();
+      return;
+    }
     if (!inventoryOpen && shopUi) {
       drawShop();
       if (automapView) drawAutomapScreen(automapView);
@@ -1363,16 +1378,6 @@ export function runDungeonView(
       ctx.fillRect(0, TOPBAR_HEIGHT, canvas.width, 1);
       ctx.fillRect(0, BOTTOM_BAR.y - 1, canvas.width, 1);
       drawHeldItemCursor();
-      return;
-    }
-    if (endGame?.phase === 'load') {
-      drawTopBar();
-      transBar(ctx, 0, 0, 640, TOPBAR_HEIGHT, 0);
-      ctx.fillStyle = '#000';
-      ctx.fillRect(0, TOPBAR_HEIGHT, canvas.width, 1);
-      drawEndGame();
-      drawBottomBar();
-      ctx.fillRect(0, BOTTOM_BAR.y - 1, canvas.width, 1);
       return;
     }
     const grid = computeVisibleGrid(state.map, state.sector, state.direction);
@@ -1427,6 +1432,11 @@ export function runDungeonView(
   }
 
   function onMouseUp(e: MouseEvent): void {
+    if (saveLoad && !messageBox) {
+      const p = canvasPoint(e);
+      onSaveLoadMouseUp(e, p.x, p.y);
+      return;
+    }
     if (setup && e.button === 0) {
       const p = canvasPoint(e);
       onSetupMouseUp(p.x, p.y);
@@ -1540,12 +1550,12 @@ export function runDungeonView(
       case 'F2':
         e.preventDefault();
         exitSetup();
-        saveGame();
+        clkSaveload(1);
         return;
       case 'F3':
         e.preventDefault();
         exitSetup();
-        loadGame();
+        clkSaveload(0);
         return;
       case 'F6':
         e.preventDefault();
@@ -1583,6 +1593,7 @@ export function runDungeonView(
     if (battle) return;
     const st = startSleep(sleepHost(scriptWorld.globals));
     if (!st) return;
+    autosave();
     sleeping = { state: st, text: '', wait: 0, broken: false };
     draw();
   }
@@ -2337,15 +2348,6 @@ export function runDungeonView(
     battleRoundEnd();
   }
 
-  const LOAD_SLOT_S = 372 + 34;
-  const LOAD_SLOT_E = 372 + 34 + 203;
-  const SLOT_SPACE = 33;
-
-  function endGameSlots(): string[] {
-    const save = readSave();
-    return save?.fileName ? [save.mapName] : [];
-  }
-
   function drawEndGame(): void {
     if (!endGame) return;
     if (endGame.phase === 'dead') {
@@ -2357,23 +2359,7 @@ export function runDungeonView(
         drawAlignedText(ctx, font, line, 320, y, 1, 1, fontColors(rgb555(31, 31, 31) | BG_BLEND));
         y += 2 * textHeight(font, line);
       }
-      return;
     }
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, VIEWPORT.y, 640, 361);
-    if (chrome.svitek) ctx.putImageData(chrome.svitek, 0, VIEWPORT.y);
-    if (chrome.saveload) ctx.putImageData(chrome.saveload, 372, VIEWPORT.y);
-    const font = chrome.bold;
-    if (!font) return;
-    endGameSlots().forEach((name, i) => {
-      if (i >= 10) return;
-      drawBitmapText(ctx, font, name, LOAD_SLOT_S, i * SLOT_SPACE + 21 + VIEWPORT.y, fontColors(endGame?.hover === i ? rgb555(31, 31, 31) : rgb555(16, 31, 16)));
-    });
-  }
-
-  function endGameSlotAt(x: number, y: number): number {
-    if (x < LOAD_SLOT_S || x > LOAD_SLOT_E || y < VIEWPORT.y || y > 350) return -1;
-    return Math.trunc((y - VIEWPORT.y - 18) / SLOT_SPACE);
   }
 
   function onEndGameMouseDown(e: MouseEvent, x: number, y: number): void {
@@ -2382,31 +2368,10 @@ export function runDungeonView(
     if (eg.phase === 'dead') {
       if (eg.wait < 3) return;
       eg.phase = 'load';
-      draw();
+      wireSaveLoad(SAVELOAD_ERROR);
       return;
     }
-    if (e.button !== 0) return;
-    if (x >= 30 && x <= 85 && y >= 0 && y <= 14) {
-      dispose();
-      resolveResult();
-      return;
-    }
-    const id = endGameSlotAt(x, y);
-    eg.hover = id;
-    if (id >= 0 && id < endGameSlots().length) {
-      endGame = null;
-      loadGame();
-    }
-    draw();
-  }
-
-  function onEndGameMouseMove(x: number, y: number): void {
-    const eg = endGame;
-    if (!eg || eg.phase !== 'load') return;
-    const id = endGameSlotAt(x, y);
-    if (id < 0 || id === eg.hover) return;
-    eg.hover = id;
-    draw();
+    onSaveLoadMouseDown(e, x, y);
   }
 
   function drawEnding(): void {
@@ -2524,84 +2489,273 @@ export function runDungeonView(
     ctx.drawImage(toDrawable(image), cursorX - image.width / 2, cursorY - image.height / 2);
   }
 
-  function saveGame(): void {
-    if (scriptWorld) {
-      snapshotMap();
-      writeSave({
-        mapName: state.map.mapName,
-        fileName: scriptWorld.fileName,
-        sector: state.sector,
-        direction: state.direction,
-        party,
-        curGroup,
-        script: {
-          flags: [...scriptWorld.globals.flags],
-          store: serializeStore(scriptWorld.store),
-          gameTime: scriptWorld.globals.gameTime,
-          sleepTicks: scriptWorld.globals.sleepTicks,
-          money: scriptWorld.globals.money,
-          runes: [...scriptWorld.globals.runes],
-          events: scriptWorld.globals.events.map((e) => ({ ...e })),
-          spells: saveSpells(magicState),
-          showLives: magicState.showLives,
-          book: scriptWorld.book?.save() ?? null,
-          enableGlmap: scriptWorld.globals.enableGlmap ?? false,
-          ...(scriptWorld.dialogs ? { dialog: saveDialogInfo(scriptWorld.dialogs) } : {}),
-          ...(scriptWorld.shops ? { shops: saveShops(scriptWorld.shops) } : {}),
-          items: (world.items ?? []).slice(itCountOrgn).map((it) => structuredClone(it)),
-          destroyed: [...(scriptWorld.globals.destroyed ?? [])],
-        },
-      });
-      statusText = 'Uloženo.';
+  function playTimeNow(): number {
+    return (scriptWorld?.playTime ?? 0) + Math.trunc(performance.now() / 1000) - loadGameTime;
+  }
+
+  function buildSave(): DungeonSave {
+    const base = { mapName: state.map.mapName, sector: state.sector, direction: state.direction, party, settings: saveSettingsOf(settings) };
+    if (!scriptWorld) return base;
+    return {
+      ...base,
+      fileName: scriptWorld.fileName,
+      curGroup,
+      script: {
+        flags: [...scriptWorld.globals.flags],
+        store: serializeStore(scriptWorld.store),
+        gameTime: scriptWorld.globals.gameTime,
+        sleepTicks: scriptWorld.globals.sleepTicks,
+        money: scriptWorld.globals.money,
+        runes: [...scriptWorld.globals.runes],
+        events: scriptWorld.globals.events.map((e) => ({ ...e })),
+        spells: saveSpells(magicState),
+        showLives: magicState.showLives,
+        book: scriptWorld.book?.save() ?? null,
+        enableGlmap: scriptWorld.globals.enableGlmap ?? false,
+        ...(scriptWorld.dialogs ? { dialog: saveDialogInfo(scriptWorld.dialogs) } : {}),
+        ...(scriptWorld.shops ? { shops: saveShops(scriptWorld.shops) } : {}),
+        items: (world.items ?? []).slice(itCountOrgn).map((it) => structuredClone(it)),
+        destroyed: [...(scriptWorld.globals.destroyed ?? [])],
+        picked: heldItem ? [...heldItem] : null,
+        story: scriptWorld.story ?? '',
+        playTime: playTimeNow(),
+      },
+    };
+  }
+
+  function saveGameNow(slotId: number, name: string, isAutosave: boolean): void {
+    snapshotMap();
+    const { ok } = saveGameFile(slotId, name, isAutosave, buildSave());
+    if (!ok && !isAutosave) message(['Failed to create savegame', texty(80)], '', 0, 0, () => undefined);
+  }
+
+  function doAutosave(): void {
+    if (!scriptWorld) return;
+    const name = defaultGameName(state.map.mapName, playTimeNow());
+    const fileName = scriptWorld.fileName;
+    doAutosaveCleanup(party.some((p) => p.lives === 0 && (p.inmap ?? fileName) === fileName));
+    saveGameNow(getSaveGameSlotId(), name, true);
+  }
+
+  function autosave(): void {
+    if (settings.autosave) doAutosave();
+  }
+
+  function loadSave(save: DungeonSave): boolean {
+    if (!scriptWorld || !save.fileName || levelLoading) return false;
+    if (battle) konecKola(battle);
+    battle = null;
+    const restored = deserializeStore(save.script?.store);
+    scriptWorld.store.maps = restored.maps;
+    scriptWorld.store.leaving = restored.leaving;
+    scriptWorld.globals.flags.fill(0);
+    scriptWorld.globals.flags.set((save.script?.flags ?? []).slice(0, scriptWorld.globals.flags.length));
+    restoreGlobals(scriptWorld, save.script);
+    scriptWorld.book?.load(save.script?.book);
+    if (scriptWorld.dialogs) loadDialogInfo(scriptWorld.dialogs, save.script?.dialog);
+    if (scriptWorld.shops) loadSavedShops(scriptWorld.shops, save.script?.shops);
+    scriptWorld.story = save.script?.story ?? '';
+    scriptWorld.playTime = save.script?.playTime ?? 0;
+    loadGameTime = Math.trunc(performance.now() / 1000);
+    loadSettingsInto(settings, save.settings);
+    applySettings();
+    party = save.party;
+    curGroup = save.curGroup ?? 1;
+    const items = (world.items ?? []) as ItemDef[];
+    items.length = itCountOrgn;
+    items.push(...(save.script?.items ?? []));
+    heldItem = save.script?.picked ? [...save.script.picked] : null;
+    applySavedSpells(save.script?.showLives);
+    saveLoad = null;
+    askSave = null;
+    endGame = null;
+    dialogUi = null;
+    dialogVm = null;
+    shopUi = null;
+    inventoryOpen = false;
+    automapView = null;
+    globalMap = null;
+    levelLoading = true;
+    void enterLevel({ name: save.fileName, startPos: save.sector, dir: save.direction }, false).finally(() => {
+      levelLoading = false;
       draw();
-      return;
-    }
-    writeSave({ mapName: state.map.mapName, sector: state.sector, direction: state.direction, party });
-    statusText = 'Uloženo.';
+    });
+    return true;
+  }
+
+  function readStoryFor(file: string | null): string | null {
+    if (file === null) return scriptWorld?.story || null;
+    return readSaveFile(file)?.save.script?.story || null;
+  }
+
+  function wireSaveLoad(mode: number): void {
+    const list = getAllSavegames(getCurrentCampaign(), (mode & 1) === 1).map((e) => ({ file: e.file, name: getSavegameName(e.file, texty(75)), autosave: e.autosave }));
+    saveLoad = openSaveLoad(mode, list, texty(75));
+    askSave = null;
     draw();
   }
 
-  function loadGame(): void {
-    if (scriptWorld) {
-      const save = readSave();
-      if (!save?.fileName || levelLoading) {
-        statusText = 'Nic k obnovení.';
-        draw();
-        return;
-      }
-      const restored = deserializeStore(save.script?.store);
-      scriptWorld.store.maps = restored.maps;
-      scriptWorld.store.leaving = restored.leaving;
-      scriptWorld.globals.flags.fill(0);
-      scriptWorld.globals.flags.set((save.script?.flags ?? []).slice(0, scriptWorld.globals.flags.length));
-      restoreGlobals(scriptWorld, save.script);
-      scriptWorld.book?.load(save.script?.book);
-      if (scriptWorld.dialogs) loadDialogInfo(scriptWorld.dialogs, save.script?.dialog);
-      if (scriptWorld.shops) loadSavedShops(scriptWorld.shops, save.script?.shops);
-      party = save.party;
-      curGroup = save.curGroup ?? 1;
-      const items = (world.items ?? []) as ItemDef[];
-      items.length = itCountOrgn;
-      items.push(...(save.script?.items ?? []));
-      heldItem = null;
-      applySavedSpells(save.script?.showLives);
-      levelLoading = true;
-      void enterLevel({ name: save.fileName, startPos: save.sector, dir: save.direction }, false).finally(() => {
-        levelLoading = false;
-        statusText = 'Obnoveno.';
-        draw();
-      });
-      return;
-    }
-    const save = readSave();
-    if (!save || save.mapName !== state.map.mapName) {
-      statusText = 'Nic k obnovení.';
+  function clkSaveload(id: number): void {
+    if (id && battle) {
+      statusText = texty(81);
       draw();
       return;
     }
-    state = { ...state, sector: save.sector, direction: save.direction as DungeonState['direction'] };
-    statusText = 'Obnoveno.';
+    if (id && script && !globEvent(script, MAGLOB_CLICKSAVE, state.sector, state.direction)) return;
+    if (inventoryOpen) closeInventory();
+    automapView = null;
+    globalMap = null;
+    wireSaveLoad(id ? SAVELOAD_SAVE : SAVELOAD_LOAD);
+  }
+
+  function closeSaveLoad(): void {
+    saveLoad = null;
+    askSave = null;
     draw();
+  }
+
+  function saveAsDialog(pos: number): void {
+    if (!saveLoad) return;
+    const slot = saveLoad.slots[pos];
+    const todel = slot?.file ?? null;
+    const name = todel && slot ? slot.name : defaultGameName(state.map.mapName, playTimeNow());
+    askSave = { dlg: openAskSave(name, 100, todel !== null), todel };
+    draw();
+  }
+
+  function finishAskSave(r: number): void {
+    const a = askSave;
+    if (!a) return;
+    askSave = null;
+    if (r === 1) {
+      saveGameNow(getSaveGameSlotId(), a.dlg.text, false);
+      if (a.todel) removeSaveFile(a.todel);
+      closeSaveLoad();
+      return;
+    }
+    if (r === 2 && a.todel) removeSaveFile(a.todel);
+    wireSaveLoad(SAVELOAD_SAVE);
+  }
+
+  function loadSavePosIngame(pos: number): void {
+    const file = saveLoad?.slots[pos]?.file;
+    const save = file ? loadGameFile(file) : null;
+    if (save && loadSave(save)) return;
+    message([texty(79), texty(80)], '', 0, 0, () => {
+      if (saveLoad) saveLoad.clickMode = SAVELOAD_ERROR;
+      draw();
+    });
+  }
+
+  function onSaveLoadAction(a: SaveLoadAction): void {
+    switch (a.kind) {
+      case 'none':
+        return;
+      case 'redraw':
+        draw();
+        return;
+      case 'save':
+        saveAsDialog(a.pos);
+        return;
+      case 'load':
+        loadSavePosIngame(a.pos);
+        return;
+      case 'close':
+        closeSaveLoad();
+        return;
+      case 'switch':
+        clkSaveload(a.save ? 1 : 0);
+        return;
+      case 'back':
+        dispose();
+        resolveResult();
+        return;
+      case 'konec':
+        konec();
+        return;
+      case 'setup':
+        closeSaveLoad();
+        gameSetup();
+        return;
+      case 'book':
+        closeSaveLoad();
+        goBook();
+        return;
+      case 'map':
+        closeSaveLoad();
+        openAutomap();
+        return;
+      case 'sleep':
+        closeSaveLoad();
+        clkSleep();
+        return;
+      case 'inventory': {
+        closeSaveLoad();
+        const slot = partySlotAt(a.x, a.y);
+        if (slot !== null) openInventory(slot);
+        draw();
+        return;
+      }
+    }
+  }
+
+  function onSaveLoadMouseDown(e: MouseEvent, x: number, y: number): void {
+    const sl = saveLoad;
+    if (!sl) return;
+    if (askSave) {
+      if (e.button === 0) {
+        askSave.dlg.pressed = askSaveButtonAt(askSave.dlg, x, y);
+        draw();
+      }
+      return;
+    }
+    onSaveLoadAction(saveLoadMouseDown(sl, x, y, e.button, chrome.font6, readStoryFor));
+  }
+
+  function onSaveLoadMouseUp(e: MouseEvent, x: number, y: number): void {
+    const sl = saveLoad;
+    if (!sl) return;
+    saveLoadMouseUp(sl);
+    const a = askSave;
+    if (!a) return;
+    if (e.button === 2) {
+      finishAskSave(0);
+      return;
+    }
+    if (e.button !== 0) return;
+    const pressed = a.dlg.pressed;
+    a.dlg.pressed = null;
+    if (pressed !== null && askSaveButtonAt(a.dlg, x, y) === pressed) finishAskSave(askSaveResult(pressed));
+    else draw();
+  }
+
+  function onSaveLoadKeydown(e: KeyboardEvent): void {
+    const sl = saveLoad;
+    if (!sl) return;
+    if (askSave) {
+      if (!chrome.bold) return;
+      if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Enter' || e.key === 'Escape') e.preventDefault();
+      const r = askSaveKey(askSave.dlg, e, chrome.bold);
+      if (r === 'ok') finishAskSave(1);
+      else if (r === 'cancel') finishAskSave(0);
+      else draw();
+      return;
+    }
+    if (/^F\d+$/.test(e.code) || e.code === 'Enter') e.preventDefault();
+    onSaveLoadAction(saveLoadKey(sl, e.code, chrome.font6, readStoryFor));
+  }
+
+  function drawSaveLoadScreen(): void {
+    if (!saveLoad) return;
+    drawTopBar();
+    if (endGame) transBar(ctx, 0, 0, 640, TOPBAR_HEIGHT, 0);
+    drawSaveLoad(ctx, saveLoad, { ...(chrome.saveload ? { saveload: chrome.saveload } : {}), ...(chrome.svitek ? { svitek: chrome.svitek } : {}), ...(chrome.bold ? { bold: chrome.bold } : {}), ...(chrome.litt5 ? { litt5: chrome.litt5 } : {}), ...(chrome.font6 ? { font6: chrome.font6 } : {}) });
+    drawBottomBar();
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, TOPBAR_HEIGHT, canvas.width, 1);
+    if (askSave && chrome.bold) drawAskSave(ctx, askSave.dlg, chrome.bold, chrome.wintxtr, texty);
+    if (messageBox && chrome.bold) drawMessageBox(ctx, messageBox.box, { font: chrome.bold, ...(chrome.wintxtr ? { texture: chrome.wintxtr } : {}) });
+    drawHeldItemCursor();
   }
 
   function itemInfo(id: number): InfoBox | null {
@@ -2780,9 +2934,19 @@ export function runDungeonView(
 
   function onMouseDown(e: MouseEvent): void {
     if (teleEffect || virSpin) return;
+    if (messageBox && (endGame || saveLoad)) {
+      const pt = canvasPoint(e);
+      onMessageMouseDown(e, pt.x, pt.y);
+      return;
+    }
     if (endGame) {
       const pt = canvasPoint(e);
       onEndGameMouseDown(e, pt.x, pt.y);
+      return;
+    }
+    if (saveLoad) {
+      const pt = canvasPoint(e);
+      onSaveLoadMouseDown(e, pt.x, pt.y);
       return;
     }
     const rect = canvas.getBoundingClientRect();
@@ -2872,6 +3036,10 @@ export function runDungeonView(
           draw();
           return;
         }
+        if (rectContains(TOPBAR_BUTTONS.obnov, x, y)) {
+          clkSaveload(0);
+          return;
+        }
       }
       const slot = partySlotAt(x, y);
       if (slot !== null && e.button === 0) {
@@ -2929,11 +3097,11 @@ export function runDungeonView(
       return;
     }
     if (rectContains(TOPBAR_BUTTONS.uloz, x, y)) {
-      saveGame();
+      clkSaveload(1);
       return;
     }
     if (rectContains(TOPBAR_BUTTONS.obnov, x, y)) {
-      loadGame();
+      clkSaveload(0);
       return;
     }
     // Nastavení and the icon cells have no system to open yet.
@@ -3033,6 +3201,10 @@ export function runDungeonView(
     // itself draws into (depth 0, lateral 0) — an over-approximation for the
     // sprite-bbox case (a door's own art is usually smaller than the full
     // wall), but far closer than accepting anywhere in the viewport.
+    if (script && e.button === 0 && rectContains(VIEWPORT, x, y) && (state.map.sides[state.sector * 4 + state.direction]?.oblouk ?? 0) & 0x10 && clkTouchVyk(x, y - VIEWPORT.y)) {
+      draw();
+      return;
+    }
     let touched = false;
     if (rectContains(rectAtDepthLateral(1, 0), x, y)) {
       if (script) {
@@ -3075,6 +3247,40 @@ export function runDungeonView(
     }
     if (!heldItem && e.button === 0 && y >= 17 && y <= 250 && clkMobAlter()) return;
     if (touched) draw();
+  }
+
+  function clkTouchVyk(xr: number, yr: number): boolean {
+    if (heldItem && heldItem.length > 1) return false;
+    const v = state.map.niches?.find((n) => n.sector === state.sector && n.dir === state.direction);
+    if (!v || !script) return false;
+    const off = nicheTouchOffset();
+    const x1 = v.xpos - Math.trunc(v.xs / 2) + off.x;
+    const x2 = v.xpos + Math.trunc(v.xs / 2) + off.x;
+    const y1 = 320 - (v.ypos + v.ys) + off.y;
+    const y2 = 320 - v.ypos + off.y;
+    if (!(x1 <= xr && xr <= x2 && y1 <= yr && yr <= y2)) return false;
+    if (!heldItem) {
+      if (!v.items.length) return false;
+      heldItem = [v.items.pop()!];
+      doItemsSpecs(script);
+      callMacro(script, state.sector * 4 + state.direction, MC.VYKEVENT);
+      afterScriptEvent();
+      return true;
+    }
+    if (v.items.length === 8) {
+      statusText = texty(36);
+      return true;
+    }
+    const w = textures.raster?.item.get(heldItem[0]!)?.width ?? 0;
+    if (v.xs < w || v.ys < w) {
+      statusText = texty(35);
+      return true;
+    }
+    v.items.push(heldItem[0]!);
+    callMacro(script, state.sector * 4 + state.direction, MC.VYKEVENT);
+    heldItem = null;
+    afterScriptEvent();
+    return true;
   }
 
   function touchExt(): boolean {
@@ -3165,10 +3371,11 @@ export function runDungeonView(
     const x = (e.clientX - offX) / scale;
     const y = (e.clientY - offY) / scale;
 
-    if (endGame) {
-      onEndGameMouseMove(x, y);
+    if (saveLoad) {
+      if (!askSave && !messageBox && saveLoadMouseMove(saveLoad, x, y, chrome.font6, readStoryFor)) draw();
       return;
     }
+    if (endGame) return;
     if (setup) {
       onSetupMouseMove(x, y, e.buttons);
       return;
@@ -3363,19 +3570,23 @@ export function runDungeonView(
 
   function onKeydown(e: KeyboardEvent): void {
     if (teleEffect || virSpin) return;
-    if (endGame) {
-      if (endGame.phase === 'dead' && endGame.wait >= 3) {
-        endGame.phase = 'load';
-        draw();
-      }
-      return;
-    }
     if (messageBox) {
       const id = messageKey(messageBox.box, e.key);
       if (id !== null) {
         e.preventDefault();
         closeMessage(id);
       }
+      return;
+    }
+    if (endGame && !saveLoad) {
+      if (endGame.phase === 'dead' && endGame.wait >= 3) {
+        endGame.phase = 'load';
+        wireSaveLoad(SAVELOAD_ERROR);
+      }
+      return;
+    }
+    if (saveLoad && !setup && !bookOpen) {
+      onSaveLoadKeydown(e);
       return;
     }
     if (bookOpen) {
@@ -3448,18 +3659,19 @@ export function runDungeonView(
         return;
       case 'F2':
         e.preventDefault();
-        if (battle) {
-          statusText = scriptWorld?.systemTexts.get(81) ?? '';
-          draw();
-        } else saveGame();
+        clkSaveload(1);
         return;
       case 'F3':
         e.preventDefault();
-        loadGame();
+        clkSaveload(0);
         return;
       case 'F4':
         e.preventDefault();
         clkSleep();
+        return;
+      case 'F5':
+        e.preventDefault();
+        if (!battle) doAutosave();
         return;
       case 'F6':
         e.preventDefault();
@@ -3534,6 +3746,13 @@ export function runDungeonView(
   const GAMESPEED_FASTBATTLE = 2;
   function tickLoop(now: number): void {
     animationFrameId = requestAnimationFrame(tickLoop);
+    if (saveLoad) {
+      if (saveLoad.hold && now - lastHoldAt >= (25 * settings.timerspeed) / TIMERSPEED) {
+        lastHoldAt = now;
+        if (saveLoadHoldTick(saveLoad)) draw();
+      }
+      return;
+    }
     if (viewTransition) draw();
     if (now - lastChromeTickAt >= CHROME_TICK_MS && !inventoryOpen) {
       lastChromeTickAt = now;
@@ -3741,7 +3960,12 @@ export function runDungeonView(
       if (heldItem && script) pushItem(script, state.sector, state.direction, heldItem);
       heldItem = null;
     },
-    loadLevel: () => undefined,
+    loadLevel: () => {
+      autosaveOnEnter = true;
+    },
+    story: (text) => {
+      if (scriptWorld) scriptWorld.story = (scriptWorld.story ?? '') + text + '\n';
+    },
     endGame: () => {
       ending = 'victory';
     },
@@ -3846,8 +4070,13 @@ export function runDungeonView(
     if (script) chodSPostavama(script);
     if (mobWorld) syncParty(mobWorld);
     draw();
+    if (autosaveOnEnter) {
+      autosave();
+      autosaveOnEnter = false;
+    }
   }
 
+  let autosaveOnEnter = false;
   let levelLoading = false;
   function afterScriptEvent(): void {
     if (script?.pendingLevel && !levelLoading && !teleEffect) {
@@ -4849,8 +5078,7 @@ export function runDungeonView(
       return;
     }
     if (rectContains(TOPBAR_BUTTONS.obnov, x, y)) {
-      dialogUi = null;
-      loadGame();
+      clkSaveload(0);
       return;
     }
     const yr = dialogTextAt(x, y);
@@ -4894,8 +5122,7 @@ export function runDungeonView(
         return;
       case 'F3':
         e.preventDefault();
-        dialogUi = null;
-        loadGame();
+        clkSaveload(0);
         return;
       case 'F1':
         e.preventDefault();
@@ -5379,6 +5606,17 @@ export function runDungeonView(
       case 'setup':
         gameSetup();
         if (setup) while (animateCheckbox(setup.screen, 10, 130, 10));
+        break;
+      case 'save':
+      case 'load':
+        scriptHost.story?.('Druhy zapis: druzina si odpocinula u ohne a vydala se dal po stezce k jeskyni.');
+        if (screen === 'load') {
+          saveGameNow(100, 'Prvni pozice', false);
+          saveGameNow(200, 'M'.repeat(31), false);
+          doAutosave();
+        }
+        clkSaveload(screen === 'save' ? 1 : 0);
+        if (saveLoad) onSaveLoadAction(saveLoadKey(saveLoad, 'ArrowDown', chrome.font6, readStoryFor));
         break;
     }
     draw();

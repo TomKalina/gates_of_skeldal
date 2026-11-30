@@ -245,7 +245,7 @@ export function haggleKey(h: HaggleWindow, e: { key: string }): 'ok' | 'cancel' 
   return null;
 }
 
-function texturedWindow(ctx: CanvasRenderingContext2D, tex: IndexedImage | undefined, x: number, y: number, xs: number, ys: number, bsize: number, txtx: number, txty: number): void {
+export function texturedWindow(ctx: CanvasRenderingContext2D, tex: IndexedImage | undefined, x: number, y: number, xs: number, ys: number, bsize: number, txtx: number, txty: number): void {
   if (tex) texturedBar(ctx, tex, x, y, xs, ys, txtx, txty);
   for (let i = bsize - 1; i >= 0; i--) {
     transBar32(ctx, x + i, y + i, xs - (i << 1), 1, WHITE);
@@ -255,7 +255,7 @@ function texturedWindow(ctx: CanvasRenderingContext2D, tex: IndexedImage | undef
   }
 }
 
-function guiButton(ctx: CanvasRenderingContext2D, b: { x: number; y: number; xs: number; ys: number }, text: string, pressed: boolean, font: BitmapFont, colors: FontColors): void {
+export function guiButton(ctx: CanvasRenderingContext2D, b: { x: number; y: number; xs: number; ys: number }, text: string, pressed: boolean, font: BitmapFont, colors: FontColors): void {
   const hl = highlight(BAR_COLOR);
   drawBorder(ctx, b.x, b.y, b.xs, b.ys, { ...hl, bsize: 1, ctldef: 1 });
   const x2 = b.x + b.xs;

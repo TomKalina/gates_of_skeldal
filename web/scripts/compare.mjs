@@ -44,6 +44,8 @@ const DEFAULT_POSITIONS = [
   'splitc:LESPRED.MAP:13:3:split',
   'stoned:SKRETI.MAP:3:3:stoned',
   'dead:LESPRED.MAP:18:0:dead',
+  'save:LESPRED.MAP:18:0:save',
+  'load:LESPRED.MAP:18:0:load',
 ];
 
 function parsePosition(spec) {
