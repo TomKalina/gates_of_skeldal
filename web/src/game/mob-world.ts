@@ -1,4 +1,6 @@
-import type { DungeonMap } from '../formats/map-file';
+import { pushFloorItemGroup, type DungeonMap } from '../formats/map-file';
+import { checkNewLevel, playerHit, sendWeaponSkill, SPL_DRAIN, SPL_KNOCK, SPL_OKO, SPL_TVAR, TPW_OST, type Fighter } from './fighters';
+import type { ItemDef } from './items';
 import { findPath, mobCheckNextSector, mobExitCount, mobPickExit, type MobMap } from './mob-ai';
 import { MOB_START, type Mob, type MobPlacement } from './mobs';
 
@@ -52,7 +54,21 @@ export interface MobWorld {
   party: Party;
   battle: boolean;
   rnd: Rnd;
+  combat?: Combat;
+  motion?: boolean;
+  hitFormula?: (att: readonly number[], def: readonly number[], chaos: number) => number;
+  surprise?: boolean;
 }
+
+export interface Combat {
+  fighters: Fighter[];
+  items: readonly ItemDef[];
+  selectPlayer: number;
+  vybranaZbran: number;
+  log: CombatEvent[];
+}
+
+export type CombatEvent = { kind: 'mobHit'; mob: number; amount: number } | { kind: 'mobDied'; mob: number } | { kind: 'partyHit'; member: number; amount: number } | { kind: 'memberDied'; member: number };
 
 function u8(v: number): number {
   return v & 0xff;
@@ -242,6 +258,7 @@ function shouldStartBattle(world: MobWorld, p: Mob, d: number, sector: number): 
     if (!(ss === world.party.sector && world.party.members > 0)) return false;
   }
   if (d !== 1 && surprised) return false;
+  world.surprise = surprised;
   return true;
 }
 
@@ -301,7 +318,7 @@ export function stopMob(world: MobWorld, p: Mob): void {
   }
 }
 
-function testBattle(world: MobWorld, p: Mob): boolean {
+export function testBattle(world: MobWorld, p: Mob): boolean {
   if (!(p.stayStrategy & MOB_WATCH)) return false;
   const sight = seesParty(world, p.sector, p.dir, p);
   if (!sight) return false;
@@ -499,8 +516,14 @@ export function mobLive(world: MobWorld, num: number): void {
   if (p.headx === p.locx && p.heady === p.locy && !p.animPhase) {
     p.animCounter = -1;
     if (world.battle) {
+      if (p.mode !== MBA_NONE && p.mode !== MBA_FLEE) {
+        world.motion = true;
+        p.animPhase = MOB_ATTACK;
+        p.animCounter = 0;
+        mobLive(world, num);
+        return;
+      }
       if (p.mode === MBA_NONE) return;
-      if (p.mode !== MBA_FLEE) return;
       decideDirection(world, p);
       return;
     }
@@ -532,9 +555,287 @@ export function mobLive(world: MobWorld, num: number): void {
     ys = Math.max(-spd, Math.min(spd, ys));
     p.locx += xs;
     p.locy += ys;
+    if (xs !== 0 || ys !== 0) world.motion = true;
     if (p.locx > 192 || p.locx < 64 || p.locy > 192 || p.locy < 64) mobCheck(world, num, p);
   }
   p.animCounter++;
+  if (p.animPhase === MOB_ATTACK) {
+    world.motion = true;
+    if (p.animCounter === p.hitPos) mobsHit(world, p);
+    if (p.animCounter >= p.animCounts[4]!) {
+      p.animPhase = p.lives < 1 ? MOB_TO_HIT : 0;
+      p.animCounter = -1;
+      p.mode = MBA_NONE;
+    }
+  } else if (p.animPhase === MOB_TO_HIT && p.animCounter >= p.animCounts[5]!) {
+    world.motion = true;
+    p.animPhase = 0;
+    p.animCounter = -1;
+    mobCheckDeath(world, num, p);
+  } else if (p.animPhase === MOB_DEATH) {
+    world.motion = true;
+    if (p.animCounter === 2) mobCheckDeath(world, num, p);
+    else if (p.animCounter > 12) {
+      p.animPhase = 0;
+      p.animCounter = -1;
+    }
+  }
+}
+
+const MBA_ATTACK = 3;
+const MBA_SPELL = 1;
+const MOB_CASTING = 0x20;
+const SD_PLAY_IMPS_FLAG = 0x2;
+const SPL_INVIS_FLAG = 0x1;
+const VLS_MAXHIT = 4;
+const VLS_SMAGIE = 1;
+const VLS_POHYB = 2;
+const VLS_UTOK_L = 9;
+const VLS_UTOK_H = 10;
+const VLS_DAMAGE = 22;
+const PO_RUKA_L = 7;
+const PO_RUKA_R = 8;
+
+function aliveFighters(world: MobWorld, sector: number): Fighter[] {
+  return sector === world.party.sector ? (world.combat?.fighters ?? []).filter((f) => f.lives > 0 && f.groupnum) : [];
+}
+
+export function mobsOn(world: MobWorld, sector: number): number {
+  return mobsOnSector(world, sector);
+}
+
+export function chooseTarget(world: MobWorld, sect: number, dir: number): { mob: number; chaos: number } | null {
+  if ((world.map.sides[sect * 4 + dir]?.flags ?? 0) & SD_PLAY_IMPS_FLAG) return null;
+  const next = world.map.sectors[sect]?.stepNext[dir] ?? 0;
+  if (!next || !world.mobMap[next]) return null;
+  const m = world.mobMap[next] - MOB_START;
+  const second = world.mobs[m]!.next;
+  const chaos = (second !== 0 ? 1 : 0) + 1;
+  if (!second) return { mob: m, chaos };
+  const ch = second - MOB_START;
+  const m1 = world.mobs[m]!;
+  const m2 = world.mobs[ch]!;
+  if (dir === 2) {
+    if (m1.locy < m2.locy) return { mob: m, chaos };
+    if (m1.locy > m2.locy) return { mob: ch, chaos };
+  } else if (dir === 1) {
+    if (m1.locx < m2.locx) return { mob: m, chaos };
+    if (m1.locx > m2.locx) return { mob: ch, chaos };
+  } else if (dir === 0) {
+    if (m1.locy > m2.locy) return { mob: m, chaos };
+    if (m1.locy < m2.locy) return { mob: ch, chaos };
+  } else {
+    if (m1.locx > m2.locx) return { mob: m, chaos };
+    if (m1.locx < m2.locx) return { mob: ch, chaos };
+  }
+  return world.rnd(2) ? { mob: ch, chaos } : { mob: m, chaos };
+}
+
+export function sendExperience(world: MobWorld, p: Mob, dostal: number): void {
+  const combat = world.combat;
+  if (!combat || combat.selectPlayer < 0) return;
+  const attacker = combat.fighters[combat.selectPlayer];
+  if (!attacker) return;
+  if (p.lives <= 0) {
+    for (const f of combat.fighters) {
+      if (f.lives) {
+        f.exp += p.bonus;
+        checkNewLevel(f, combat.items, world.rnd);
+      }
+    }
+  }
+  if (dostal > 0) attacker.exp += Math.trunc((p.experience * dostal) / (p.vlastnosti[VLS_MAXHIT] || 1));
+  checkNewLevel(attacker, combat.items, world.rnd);
+}
+
+export function mobHit(world: MobWorld, mm: Mob, dostal: number): void {
+  if (mm.vlajky & MOB_PASSABLE) return;
+  if (dostal > mm.vlastnosti[VLS_MAXHIT]!) dostal = mm.vlastnosti[VLS_MAXHIT]!;
+  mm.headx = mm.locx;
+  mm.heady = mm.locy;
+  mm.lives -= dostal;
+  mm.dostal += dostal;
+  if (dostal > 0) mm.vlajky |= MOB_IN_BATTLE;
+  mm.dialogFlags |= 0x2;
+  if (mm.lives > mm.vlastnosti[VLS_MAXHIT]!) mm.lives = mm.vlastnosti[VLS_MAXHIT]!;
+  if (dostal <= 0) return;
+  sendExperience(world, mm, dostal);
+  world.combat?.log.push({ kind: 'mobHit', mob: world.mobs.indexOf(mm), amount: dostal });
+  mm.animPhase = mm.lives < 1 ? MOB_DEATH : MOB_TO_HIT;
+  mm.animCounter = 0;
+  mm.mode = MBA_NONE;
+  world.battle = true;
+  const combat = world.combat;
+  if (combat && combat.vybranaZbran > -1) {
+    const druh = combat.vybranaZbran !== 0 ? (combat.items[combat.vybranaZbran - 1]?.typZbrane ?? TPW_OST) : TPW_OST;
+    const attacker = combat.fighters[combat.selectPlayer];
+    if (attacker) sendWeaponSkill(attacker, druh);
+    combat.vybranaZbran = -1;
+  }
+}
+
+function dropPlace(world: MobWorld, p: Mob): number {
+  const x = p.locx > 128 ? 1 : p.locx < 128 ? -1 : world.rnd(2) * 2 - 1;
+  const y = p.locy > 128 ? 1 : p.locy < 128 ? -1 : world.rnd(2) * 2 - 1;
+  let pl = x > 0 ? 1 : 0;
+  if (y > 0) pl = 3 - pl;
+  return pl;
+}
+
+export function mobCheckDeath(world: MobWorld, num: number, p: Mob): void {
+  if (p.lives > 0) return;
+  const sect = p.sector;
+  p.vlajky &= ~MOB_IN_BATTLE & ~MOB_LIVE;
+  world.paths[num] = null;
+  p.inv.forEach((item, i) => {
+    if (!item) return;
+    pushFloorItemGroup(world.map, p.sector, dropPlace(world, p), [item]);
+    p.inv[i] = 0;
+  });
+  if (world.mobMap[sect] === num + MOB_START) world.mobMap[sect] = p.next;
+  else if (world.mobMap[sect]) world.mobs[world.mobMap[sect] - MOB_START]!.next = 0;
+  world.combat?.log.push({ kind: 'mobDied', mob: num });
+}
+
+function knockMobBack(world: MobWorld, mm: Mob, dir: number): void {
+  const mms = mm.sector;
+  const mnum = world.mobs.indexOf(mm) + MOB_START;
+  if (checkNext(world, mms, dir, mm.stayStrategy, mm.vlajky)) return;
+  const sek = world.map.sectors[mms]?.stepNext[dir] ?? 0;
+  const i = world.mobMap[sek] ?? 0;
+  if (world.mobMap[mms] !== mnum) {
+    if (world.mobMap[mms]) world.mobs[world.mobMap[mms] - MOB_START]!.next = 0;
+  } else world.mobMap[mms] = mm.next;
+  if (i) {
+    mm.next = i;
+    uhniMobe(world, true, i - 1, 0);
+  } else mm.next = 0;
+  world.mobMap[sek] = mnum;
+  mm.sector = sek;
+}
+
+export function attackSector(world: MobWorld, f: Fighter, mm: Mob, chaos: number, bonus: number, ruka: number, direction: number, hit: (att: readonly number[], def: readonly number[], chaos: number, bonus: number, finesse: boolean) => number): number {
+  const combat = world.combat!;
+  let vls = f.vlastnosti;
+  if (ruka === PO_RUKA_L || ruka === PO_RUKA_R) {
+    vls = [...f.vlastnosti];
+    const other = f.character.wearing[ruka === PO_RUKA_L ? PO_RUKA_R : PO_RUKA_L] ?? 0;
+    const it = other ? combat.items[other - 1] : undefined;
+    if (it && it.druh === 1) for (const k of [VLS_UTOK_H, VLS_UTOK_L, VLS_DAMAGE]) vls[k] = vls[k]! - (it.zmeny[k] ?? 0);
+  }
+  let dostal = hit(vls, mm.vlastnosti, chaos, bonus, ruka !== 9);
+  mobHit(world, mm, dostal);
+  if (dostal && f.vlastnosti[VLS_KOUZLA]! & SPL_KNOCK) knockMobBack(world, mm, direction);
+  if (mm.vlastnosti[VLS_KOUZLA]! & SPL_OKO) {
+    f.lives -= dostal;
+    playerHit(f, 0, world.battle, combat.items);
+  }
+  if (dostal) {
+    mm.dir = (direction + 2) & 3;
+    if (f.vlastnosti[VLS_KOUZLA]! & SPL_DRAIN) {
+      const roll = world.rnd(16) + 16;
+      f.lives += Math.trunc((dostal * 8) / roll);
+      if (f.lives > f.vlastnosti[VLS_MAXHIT]!) f.lives = f.vlastnosti[VLS_MAXHIT]!;
+    }
+  } else dostal = 0;
+  mm.vlajky |= MOB_IN_BATTLE;
+  world.motion = true;
+  return dostal;
+}
+
+export function mobBattleAction(world: MobWorld, m: Mob): boolean {
+  if (~m.vlajky & MOB_LIVE) return true;
+  const maxhit = m.vlastnosti[VLS_MAXHIT]!;
+  let dper = Math.trunc((m.dostal * 100) / (m.lives + m.dostal || 1));
+  const corlives = maxhit - Math.trunc((m.fleeNum * (maxhit - m.lives)) / 100);
+  let perlives = Math.trunc(((100 - m.fleeNum) * corlives * mobsOnSector(world, m.sector)) / (maxhit || 1));
+  perlives += world.rnd(m.fleeNum);
+  dper += world.rnd(m.fleeNum);
+  if (dper > perlives || (m.vlastnosti[VLS_KOUZLA] ?? 0) & SPL_FEAR) m.dostal = 0;
+  let sect = world.map.sectors[m.sector]?.stepNext[m.dir] ?? 0;
+  let flg = world.map.sides[m.sector * 4 + m.dir]?.flags ?? 0;
+  if (!(flg & SD_PLAY_IMPS_FLAG) && aliveFighters(world, sect).length > 0) {
+    stopMob(world, m);
+    m.csektor = sect;
+    m.mode = m.vlajky & MOB_CASTING && world.rnd(100) <= m.vlastnosti[VLS_SMAGIE]! ? MBA_SPELL : MBA_ATTACK;
+    return false;
+  }
+  for (let i = 0; i < 4; i++) {
+    sect = world.map.sectors[m.sector]?.stepNext[i] ?? 0;
+    flg = world.map.sides[m.sector * 4 + i]?.flags ?? 0;
+    if (!(flg & SD_MONST_IMPS) && aliveFighters(world, sect).some((f) => !(f.vlastnosti[VLS_KOUZLA]! & SPL_INVIS_FLAG))) {
+      m.dir = i;
+      stopMob(world, m);
+      return true;
+    }
+  }
+  const sight = seesParty(world, m.sector, m.dir, m);
+  if (sight) {
+    const path = findPath(mobMapView(world), m.sector, world.party.sector, SD_MONST_IMPS, m.stayStrategy & MOB_BIG ? 1 : 2);
+    if (path && path.length) {
+      let j = 0;
+      while (j < 4 && world.map.sectors[m.sector]?.stepNext[j] !== path[0]) j++;
+      m.dir = j & 3;
+      if (m.dir & 1) m.headx = MOB_GO_X[m.dir]!;
+      else m.heady = MOB_GO_Y[m.dir]!;
+    }
+    return true;
+  }
+  decideDirection(world, m);
+  if (m.dir & 1) m.headx = MOB_GO_X[m.dir & 3]!;
+  else m.heady = MOB_GO_Y[m.dir & 3]!;
+  m.vlajky &= ~MOB_IN_BATTLE;
+  return true;
+}
+
+function adjustByStamina(f: Fighter): number | null {
+  if (f.kondice < Math.trunc(f.vlastnosti[VLS_POHYB]! / 2) || f.vlastnosti[VLS_POHYB]! < 4) return 999;
+  f.kondice--;
+  return null;
+}
+
+export function mobsHit(world: MobWorld, p: Mob, hit?: (att: readonly number[], def: readonly number[], chaos: number) => number): void {
+  const combat = world.combat;
+  if (!combat || p.mode === MBA_SPELL) {
+    p.dostal = 0;
+    return;
+  }
+  const targets = aliveFighters(world, p.csektor);
+  let pocet = targets.length;
+  if (!pocet) return;
+  let obet = 1 + world.rnd(pocet);
+  let i = 0;
+  for (; obet > 0; ) {
+    i++;
+    if (i >= combat.fighters.length) i = 0;
+    const f = combat.fighters[i]!;
+    if (targets.includes(f)) obet--;
+  }
+  const h = combat.fighters[i]!;
+  if (h.utek) {
+    pocet = 10;
+    h.utek--;
+  }
+  const vls = [...h.vlastnosti];
+  const spec = vls[VLS_KOUZLA]!;
+  pocet = adjustByStamina(h) ?? pocet;
+  const dostal = (hit ?? world.hitFormula ?? (() => 0))(p.vlastnosti, vls, pocet);
+  h.dostal = dostal;
+  if (dostal) p.dostal = 0;
+  if (spec & SPL_OKO) {
+    combat.vybranaZbran = -1;
+    mobHit(world, p, dostal);
+    mobCheckDeath(world, world.mobs.indexOf(p), p);
+  }
+  if ((p.vlastnosti[VLS_KOUZLA] ?? 0) & SPL_DRAIN) {
+    p.lives += dostal;
+    if (p.lives > p.vlastnosti[VLS_MAXHIT]!) p.lives = p.vlastnosti[VLS_MAXHIT]!;
+  }
+  const dead = playerHit(h, dostal, world.battle, combat.items);
+  if (h.lives > h.vlastnosti[VLS_MAXHIT]!) h.lives = h.vlastnosti[VLS_MAXHIT]!;
+  if (spec & SPL_TVAR && spec & SPL_OKO) h.lives = 0;
+  combat.log.push({ kind: 'partyHit', member: i, amount: dostal });
+  if (dead) combat.log.push({ kind: 'memberDied', member: i });
 }
 
 export function calcMobs(world: MobWorld): void {
@@ -604,4 +905,11 @@ export function mobAlter(world: MobWorld, sector: number): boolean {
     return (mob.vlajky & MOB_PASSABLE) & visit(mob.next);
   };
   return visit(world.mobMap[sector] ?? 0) !== 0;
+}
+
+export function krokMoba(world: MobWorld, p: Mob): void {
+  if (!checkNext(world, p.sector, p.dir, p.stayStrategy, p.vlajky)) {
+    p.headx = MOB_GO_X[p.dir & 3]!;
+    p.heady = MOB_GO_Y[p.dir & 3]!;
+  }
 }

@@ -444,6 +444,23 @@ function loadDungeonChromeAssets(archive: DDLArchive, deskPanel: ImageData | und
   const buttonPanel = decodeIfPresent(archive, 'CHARGEN.PCX', 0);
   const buttonPanelDisabled = decodeIfPresent(archive, 'CHARGENB.PCX', 0);
   const buttonMask = loadHotspotMaskIfPresent(archive, 'CHARGENM.PCX');
+  const battleBar = decodeIfPresent(archive, 'SOUBOJE.PCX');
+  const battleMask = loadHotspotMaskIfPresent(archive, 'M_SOUBOJ.PCX');
+  const battlePress = decodeIfPresent(archive, 'SOUBOJE2.PCX', 0);
+  const battleHitBadge = decodeIfPresent(archive, 'PZASAH.PCX', 0);
+  const fontBold = archive.extract('SADA16.FON');
+  const fontLitt5 = archive.extract('FONT5X8.FON');
+  if (battleBar && battleMask && fontBold && fontLitt5) {
+    assets.battle = {
+      bar: battleBar,
+      mask: battleMask,
+      bold: parseBitmapFont(fontBold),
+      litt5: parseBitmapFont(fontLitt5),
+      labels: [],
+      ...(battlePress ? { press: battlePress } : {}),
+      ...(battleHitBadge ? { hitBadge: battleHitBadge } : {}),
+    };
+  }
   if (symbols && font6 && tiny) {
     assets.automap = {
       fonts: { symbols: parseBitmapFont(symbols), font6: parseBitmapFont(font6) },
@@ -649,6 +666,7 @@ async function boot(): Promise<void> {
   if (dungeonChrome.automap) {
     const texts = await loadSystemTexts();
     dungeonChrome.automap.labels = [210, 211, 212, 213].map((i) => texts.get(i) ?? '');
+    if (dungeonChrome.battle) dungeonChrome.battle.labels = Array.from({ length: 64 }, (_, i) => texts.get(i) ?? '');
   }
   const ctx = createScreenCanvas(app);
 

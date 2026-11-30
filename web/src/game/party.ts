@@ -48,6 +48,8 @@ export interface Character {
   kondice?: number;
   groupnum?: number;
   dostal?: number;
+  bonusZbrani?: readonly number[];
+  weaponExpy?: readonly number[];
 }
 
 // chargen.c displays the 8 portraits in this file-index order (poradi[]),

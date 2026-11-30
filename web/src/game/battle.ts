@@ -1,0 +1,462 @@
+import { vypocetZasahu } from './combat';
+import { getAp, playerCheckDeath, selectWeapon, slowRegeneration, weaponBonus, weightDefect, type Fighter, type HumAction } from './fighters';
+import { PO, VLS } from './inventory';
+import { ItemType, ItemPlace } from './items';
+import { MOB_START } from './mobs';
+import { attackSector, chooseTarget, decideDirection, krokMoba, mobBattleAction, mobLive, MOB_IN_BATTLE, MOB_LIVE, MOB_WALK, testBattle, type MobWorld } from './mob-world';
+
+export const AC = { ATTACK: 1, MOVE: 2, CANCEL: 3, RUN: 4, ARMOR: 5, STAND: 6, MAGIC: 7, START: 8, THROW: 9 } as const;
+const AP_MULTIPLIER = 15;
+const SPL_REGEN = 0x100;
+const SD_PLAY_IMPS = 0x2;
+const ORDER_END_ROUND = -255;
+
+export type BattlePhase = 'programming' | 'running' | 'moving' | 'armor' | 'over';
+
+export interface Battle {
+  world: MobWorld;
+  phase: BattlePhase;
+  order: number[];
+  orderPos: number;
+  selectPlayer: number;
+  plrSwitcher: boolean[];
+  pohyblivost: number[];
+  round: number;
+  counter: number;
+  minwait: number;
+  maxwait: number;
+  nowait: boolean;
+  pgmHelp: number;
+  movingPlayer: number;
+  autoattack: boolean;
+}
+
+function fighters(b: Battle): Fighter[] {
+  return b.world.combat!.fighters;
+}
+
+function hit(b: Battle) {
+  return (att: readonly number[], def: readonly number[], chaos: number, bonus = 0, finesse = true) => vypocetZasahu(att, def, chaos, bonus, 0, finesse, b.world.rnd);
+}
+
+export function createBattle(world: MobWorld): Battle {
+  world.hitFormula = (att, def, chaos) => vypocetZasahu(att, def, chaos, 0, 0, true, world.rnd);
+  return {
+    world,
+    phase: 'programming',
+    order: [],
+    orderPos: 0,
+    selectPlayer: 0,
+    plrSwitcher: world.combat!.fighters.map(() => false),
+    pohyblivost: world.combat!.fighters.map(() => 0),
+    round: 0,
+    counter: 0,
+    minwait: 0,
+    maxwait: -1,
+    nowait: false,
+    pgmHelp: 0,
+    movingPlayer: -1,
+    autoattack: false,
+  };
+}
+
+function autoGroup(b: Battle): void {
+  for (const f of fighters(b)) f.groupnum = f.lives ? 1 : 0;
+}
+
+function chooseFighter(b: Battle): number {
+  let candidate0 = -1;
+  let candidate1 = -1;
+  let candidate2 = -1;
+  const list = fighters(b);
+  for (let i = list.length; i > 0; ) {
+    --i;
+    const h = list[i]!;
+    if (h.lives) {
+      candidate0 = i;
+      if (h.groupnum === 1) {
+        candidate1 = i;
+        if (h.actions) candidate2 = i;
+      }
+    }
+  }
+  if (candidate2 >= 0) return candidate2;
+  if (candidate1 >= 0) return candidate1;
+  return Math.max(0, candidate0);
+}
+
+export function startRound(b: Battle): void {
+  b.round++;
+  for (const m of b.world.mobs) {
+    if (m.vlajky & MOB_LIVE) {
+      m.actions = getAp(m.vlastnosti);
+      m.walkData = 0;
+    }
+  }
+  b.plrSwitcher = b.plrSwitcher.map(() => false);
+  fighters(b).forEach((p, i) => {
+    p.programovano = 0;
+    if (p.kondice && p.lives) {
+      b.pohyblivost[i] = (b.pohyblivost[i] ?? 0) + p.vlastnosti[VLS.POHYB]!;
+      p.actions = Math.max(1, Math.trunc(p.vlastnosti[VLS.POHYB]! / 15));
+    } else p.actions = 0;
+    p.program = [];
+    p.cursor = 0;
+  });
+  autoGroup(b);
+  b.selectPlayer = chooseFighter(b);
+  b.world.combat!.selectPlayer = b.selectPlayer;
+  b.phase = 'programming';
+}
+
+export function startBattle(b: Battle): void {
+  b.pohyblivost = b.pohyblivost.map(() => 0);
+  b.round = 0;
+  startRound(b);
+  if (b.world.surprise) beginRound(b, true);
+}
+
+function nextFighter(b: Battle): void {
+  const list = fighters(b);
+  let i = b.selectPlayer;
+  let j = 12;
+  do {
+    i++;
+    if (i >= list.length) i = 0;
+    j--;
+  } while ((!list[i]!.actions || (list[i]!.groupnum !== 1 && j > 6)) && j);
+  b.selectPlayer = i;
+  b.world.combat!.selectPlayer = i;
+}
+
+export function nextFighterUser(b: Battle): void {
+  const list = fighters(b);
+  let i = b.selectPlayer;
+  let j = 6;
+  do {
+    i++;
+    if (i >= list.length) i = 0;
+    j--;
+  } while (!list[i]!.lives && j);
+  b.selectPlayer = i;
+  b.world.combat!.selectPlayer = i;
+}
+
+function actionChosen(b: Battle, d: number): void {
+  const p = fighters(b)[b.selectPlayer]!;
+  if (d === AC.STAND || d === AC.RUN) p.actions = 0;
+  else p.actions--;
+  p.programovano++;
+  if (!p.actions) nextFighter(b);
+}
+
+function cancelActions(b: Battle): void {
+  const p = fighters(b)[b.selectPlayer]!;
+  p.program = [];
+  p.actions = getAp(p.vlastnosti);
+  p.programovano = 0;
+  p.utek = 0;
+}
+
+export function addPcAction(b: Battle, d: number): void {
+  if (b.phase !== 'programming') return;
+  const p = fighters(b)[b.selectPlayer];
+  if (!p) return;
+  const items = b.world.combat!.items;
+  if (d === AC.CANCEL) {
+    cancelActions(b);
+    return;
+  }
+  if (d === AC.START) {
+    beginRound(b, false);
+    return;
+  }
+  if (d === AC.MAGIC || d === AC.THROW) return;
+  if (d === AC.RUN) p.utek = 5 + p.actions;
+  if (!p.actions) return;
+  const action: HumAction = { action: d, data1: d === AC.ATTACK ? selectWeapon(p, items, b.world.rnd) : 0, data2: 0 };
+  p.program.push(action);
+  actionChosen(b, d);
+}
+
+function usePohyblivost(b: Battle, index: number): void {
+  const counter = b.pohyblivost[index] ?? 0;
+  const use = Math.trunc(counter / AP_MULTIPLIER) * AP_MULTIPLIER;
+  b.pohyblivost[index] = counter - Math.min(use, counter);
+}
+
+export function beginRound(b: Battle, prekvapeni: boolean): void {
+  const { world } = b;
+  const items = world.combat!.items;
+  fighters(b).forEach((p, index) => {
+    let sect = world.party.sector;
+    const dir = world.party.direction;
+    let monster = false;
+    let monsterFar = false;
+    let near = true;
+    let counter = 5;
+    usePohyblivost(b, index);
+    while (~(world.map.sides[sect * 4 + dir]?.flags ?? 0) & SD_PLAY_IMPS) {
+      sect = world.map.sectors[sect]?.stepNext[dir] ?? 0;
+      const m1 = (world.mobMap[sect] ?? 0) - MOB_START;
+      const m2 = m1 >= 0 ? world.mobs[m1]!.next - MOB_START : -1;
+      if ((m1 >= 0 && world.mobs[m1]!.vlajky & MOB_IN_BATTLE) || (m2 >= 0 && world.mobs[m2]!.vlajky & MOB_IN_BATTLE)) {
+        if (near) monster = true;
+        else monsterFar = true;
+      }
+      near = false;
+      counter--;
+      if (!counter) break;
+    }
+    const w1 = p.character.wearing[PO.RUKA_L] ?? 0;
+    const w2 = p.character.wearing[PO.RUKA_R] ?? 0;
+    const dw1 = w1 ? (items[w1 - 1]?.druh ?? -1) : -1;
+    const dw2 = w2 ? (items[w2 - 1]?.druh ?? -1) : -1;
+    let w = 0;
+    if ((dw1 === ItemType.STRELNA && p.character.arrows) || dw1 === ItemType.VRHACI) w |= 1;
+    if ((dw2 === ItemType.STRELNA && p.character.arrows) || dw2 === ItemType.VRHACI) w |= 2;
+    if (w === 0) w = selectWeapon(p, items, world.rnd);
+    else if (w === 3) {
+      w = selectWeapon(p, items, world.rnd);
+      monster ||= monsterFar;
+    } else {
+      w--;
+      monster ||= monsterFar;
+    }
+    if (!p.programovano && p.lives) {
+      if (prekvapeni || !p.actions || !b.autoattack || !monster) {
+        p.programovano++;
+        p.program = [{ action: AC.STAND, data1: 0, data2: 0 }];
+      } else {
+        p.program = Array.from({ length: p.actions }, () => ({ action: AC.ATTACK, data1: w, data2: 0 }));
+        p.programovano = p.actions;
+      }
+    } else if (!p.lives) p.kondice = Math.max(0, p.kondice - Math.trunc(p.vlastnosti[VLS.KONDIC]! / 4));
+    p.cursor = 0;
+  });
+  const order: number[] = [];
+  world.mobs.forEach((m, i) => {
+    if (m.vlajky & MOB_LIVE && m.vlajky & MOB_IN_BATTLE) for (let j = 0; j < m.actions; j++) order.push(i + 1);
+  });
+  fighters(b).forEach((p, i) => {
+    for (let j = 0; j < p.programovano; j++) order.push(-i - 1);
+  });
+  for (let i = 0; i < order.length; i++) {
+    const j = world.rnd(order.length);
+    const t = order[j]!;
+    order[j] = order[i]!;
+    order[i] = t;
+  }
+  order.push(ORDER_END_ROUND, 0);
+  b.order = order;
+  b.orderPos = 0;
+  b.phase = 'running';
+}
+
+function useWeapon(b: Battle, p: Fighter, ruka: number): void {
+  const { world } = b;
+  const combat = world.combat!;
+  const items = combat.items;
+  p.kondice -= weightDefect(p, items) + 1;
+  if (ruka === 2) ruka = b.plrSwitcher[p.index] ? 1 : 0;
+  const where = PO.RUKA_L + ruka;
+  const itm = p.character.wearing[where] ?? 0;
+  combat.vybranaZbran = itm;
+  const bonus = weaponBonus(p, items, itm);
+  const it = itm ? items[itm - 1] : undefined;
+  for (let k = 0; k < 3; k++) p.vlastnosti[VLS.MGSIL_L + k] = it ? (it.zmeny[VLS.MGSIL_L + k] ?? 0) : 0;
+  if (!it || it.druh === ItemType.UTOC) {
+    const target = chooseTarget(world, world.party.sector, world.party.direction);
+    if (target) attackSector(world, p, world.mobs[target.mob]!, target.chaos, bonus, !it || it.umisteni === ItemPlace.OBOUR ? 0 : where, world.party.direction, hit(b));
+  }
+}
+
+function endRound(b: Battle): void {
+  const items = b.world.combat!.items;
+  for (const h of fighters(b)) {
+    h.program = [];
+    h.programovano = 0;
+    if (h.vlastnosti[VLS.KOUZLA]! & SPL_REGEN && h.lives) h.lives += 3;
+    playerCheckDeath(h, b.world.battle, true, items);
+    if (h.lives > h.vlastnosti[VLS.MAXHIT]!) h.lives = h.vlastnosti[VLS.MAXHIT]!;
+  }
+  for (const m of b.world.mobs) {
+    if (m.vlajky & MOB_LIVE && m.vlastnosti[VLS.KOUZLA]! & SPL_REGEN) m.lives = Math.min(m.vlastnosti[VLS.MAXHIT]!, m.lives + 3);
+  }
+  autoGroup(b);
+}
+
+export function battleOver(b: Battle): 0 | 1 | 2 {
+  let end: 0 | 1 | 2 = 1;
+  for (const p of fighters(b)) {
+    if (p.lives) {
+      end = 2;
+      if (p.groupnum === 1) return 0;
+    }
+  }
+  return end;
+}
+
+function checkMobsBattle(b: Battle): void {
+  b.world.battle = b.world.mobs.some((m) => m.vlajky & MOB_LIVE && m.vlajky & MOB_IN_BATTLE);
+}
+
+function runPlayerAction(b: Battle, index: number): 'repeat' | 'done' {
+  const p = fighters(b)[index]!;
+  b.selectPlayer = index;
+  b.world.combat!.selectPlayer = index;
+  if (!p.programovano || !p.lives) return 'done';
+  b.plrSwitcher[index] = !b.plrSwitcher[index];
+  const action = p.program[p.cursor];
+  if (action && (p.kondice || action.action === AC.STAND)) {
+    const items = b.world.combat!.items;
+    switch (action.action) {
+      case AC.MOVE: {
+        const wf = weightDefect(p, items) + 1;
+        p.actions++;
+        p.kondice -= p.actions * wf;
+        if (p.kondice < 0) {
+          p.actions += p.kondice * wf;
+          p.kondice = 0;
+          if (p.actions < 0) {
+            p.actions = 0;
+            break;
+          }
+        }
+        b.movingPlayer = index;
+        b.phase = 'moving';
+        break;
+      }
+      case AC.ATTACK:
+        useWeapon(b, p, action.data1);
+        if (action.data1 === 2 && b.plrSwitcher[index]) {
+          b.world.motion = true;
+          return 'repeat';
+        }
+        break;
+      case AC.ARMOR:
+        b.movingPlayer = index;
+        b.phase = 'armor';
+        break;
+      case AC.STAND:
+        slowRegeneration(p);
+        break;
+      case AC.RUN:
+        flee(b, p);
+        break;
+    }
+  }
+  b.world.motion = true;
+  p.cursor++;
+  p.programovano--;
+  return 'done';
+}
+
+function flee(b: Battle, p: Fighter): void {
+  const items = b.world.combat!.items;
+  const wf = weightDefect(p, items) + 2;
+  p.actions = p.utek;
+  if (p.actions) {
+    p.kondice -= p.actions * wf;
+    if (p.kondice < 0) {
+      p.actions += Math.trunc(p.kondice / wf);
+      p.kondice = 0;
+    }
+  }
+  b.movingPlayer = p.index;
+  b.phase = 'moving';
+}
+
+export interface StepResult {
+  ended?: boolean;
+  defeated?: boolean;
+}
+
+function core(b: Battle): StepResult {
+  const { world } = b;
+  if (battleOver(b) === 1) {
+    b.phase = 'over';
+    return { defeated: true };
+  }
+  world.combat!.vybranaZbran = -1;
+  const nxt = b.order[b.orderPos++] ?? 0;
+  if (nxt > 0) {
+    const m = world.mobs[nxt - 1]!;
+    b.nowait = mobBattleAction(world, m) && (b.order[b.orderPos] ?? 0) > 0;
+    world.motion = true;
+    return {};
+  }
+  if (nxt === ORDER_END_ROUND) {
+    for (const m of world.mobs) {
+      if (m.vlajky & MOB_IN_BATTLE) continue;
+      testBattle(world, m);
+      if (m.vlajky & MOB_LIVE && m.stayStrategy & MOB_WALK) {
+        decideDirection(world, m);
+        krokMoba(world, m);
+      }
+    }
+    checkMobsBattle(b);
+    b.minwait = 16;
+    b.maxwait = 32;
+    world.motion = true;
+    b.nowait = true;
+    return {};
+  }
+  if (nxt < 0) {
+    b.nowait = false;
+    if (runPlayerAction(b, -nxt - 1) === 'repeat') b.orderPos--;
+    return {};
+  }
+  b.nowait = false;
+  endRound(b);
+  checkMobsBattle(b);
+  if (world.battle) {
+    startRound(b);
+    return {};
+  }
+  b.phase = 'over';
+  return { ended: true };
+}
+
+export function battleTick(b: Battle): StepResult {
+  const { world } = b;
+  if (b.phase === 'programming') {
+    if (world.motion) {
+      world.motion = false;
+      world.mobs.forEach((m, i) => {
+        if (m.vlajky & MOB_LIVE) mobLive(world, i);
+      });
+    }
+    return {};
+  }
+  if (b.phase !== 'running') return {};
+  world.motion = false;
+  world.mobs.forEach((m, i) => {
+    if (m.vlajky & MOB_LIVE) mobLive(world, i);
+  });
+  let busy = world.motion;
+  if (busy) {
+    if (++b.counter >= b.maxwait && b.maxwait > 0) busy = false;
+  } else if (++b.counter < b.minwait) busy = true;
+  if (!busy) {
+    b.counter = 0;
+    b.maxwait = -1;
+    b.minwait = 0;
+  }
+  if (busy && !b.nowait) return {};
+  return core(b);
+}
+
+export function endMoving(b: Battle): void {
+  if (b.phase === 'moving' || b.phase === 'armor') b.phase = 'running';
+}
+
+export function moverCanStep(b: Battle): boolean {
+  const p = fighters(b)[b.movingPlayer];
+  return Boolean(p && p.actions > 0);
+}
+
+export function moverStepped(b: Battle): void {
+  const p = fighters(b)[b.movingPlayer];
+  if (p) p.actions--;
+}

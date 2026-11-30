@@ -16,6 +16,9 @@ import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncou
 import { MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroHost, type MacroTable } from './macros';
 import { parseLegacyMobTable, parseMobPlacements, type Mob } from './mobs';
 import { calcMobs, checkAllMobs, loadEnemies, mobAlter, type MobWorld } from './mob-world';
+import { AC, addPcAction, battleTick, createBattle, endMoving, moverCanStep, moverStepped, nextFighterUser, startBattle, type Battle } from './battle';
+import { createFighter, fighterToCharacter, recalcFighter } from './fighters';
+import { drawBitmapText, transBar } from '../gfx/bitmap-font';
 import { Frame, renderScene, VIEW_HEIGHT, VIEW_WIDTH, type View3dTextures } from '../engine/view3d';
 import { automapLayerExists, drawAutomap, initialAutomapView, type AutomapFonts, type AutomapView, type BackmapTexture } from '../engine/automap';
 import type { HotspotMask } from '../gui/hotspot-mask';
@@ -73,6 +76,17 @@ export interface DungeonChromeAssets {
   // portraits.ts), same as the chargen roster box.
   deskPanel?: ImageData;
   automap?: AutomapChrome;
+  battle?: BattleChrome;
+}
+
+export interface BattleChrome {
+  bar: ImageData;
+  mask: HotspotMask;
+  bold: BitmapFont;
+  litt5: BitmapFont;
+  labels: string[];
+  press?: ImageData;
+  hitBadge?: ImageData;
 }
 
 export interface AutomapChrome {
@@ -749,6 +763,10 @@ export function runDungeonView(
   }
 
   function drawBottomBar(): void {
+    if (battle && chrome.battle && chrome.okno) {
+      drawBattleBar(battle, chrome.battle, chrome.okno);
+      return;
+    }
     if (chrome.desk && chrome.okno) {
       drawPartyBar(ctx, { desk: chrome.desk, okno: chrome.okno, faces: chrome.faces, nameFont: chrome.nameFont, death: chrome.death }, partyBarMembers());
     } else {
@@ -765,6 +783,173 @@ export function runDungeonView(
       ctx.textBaseline = 'top';
       ctx.fillText(statusText, PARTY_ROW_X, BOTTOM_BAR.y - 14);
     }
+  }
+
+  let battle: Battle | null = null;
+  let battlePress: { d: number; until: number } | null = null;
+  const dostalExpiry: number[] = [];
+  const BATTLE_YELLOW = fontColors(rgb555(31, 31, 0));
+  const PRG_COLORS = fontColors(rgb555(0, 31, 31));
+  const MOVE_COLORS = fontColors(rgb555(31, 31, 16));
+  const BATTLE_PANEL = { x: 528, y: 378, width: 103, height: 102 };
+
+  function cislovka(n: number): number {
+    if (n === 1) return 0;
+    if (n > 1 && n < 5) return 1;
+    return 2;
+  }
+
+  function drawBattleBar(b: Battle, assets: BattleChrome, okno: ImageData): void {
+    const moving = b.phase === 'moving';
+    const members = partyBarMembers();
+    const shown = moving ? members.map((m, i) => (i === b.movingPlayer ? m : null)) : members;
+    const visible = shown.filter((m): m is PartyBarMember => m !== null);
+    drawPartyBar(ctx, { desk: assets.bar, okno, faces: chrome.faces, nameFont: chrome.nameFont, death: chrome.death }, visible);
+    const fighters = mobWorld?.combat?.fighters ?? [];
+    let slot = 0;
+    shown.forEach((member, i) => {
+      if (!member) return;
+      const x = 54 + okno.width * slot++;
+      const f = fighters[i];
+      if (!f) return;
+      if (!moving) drawAlignedText(ctx, assets.bold, (assets.labels[40] || '%d').replace('%d', String(f.actions)), x + 56, BOTTOM_BAR.y + 86, 2, 2, BATTLE_YELLOW);
+      if (i === b.selectPlayer && !moving) {
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x + 3 + 0.5, BOTTOM_BAR.y + 12 + 0.5, 54, 75);
+      }
+      if (f.dostal) {
+        if (assets.hitBadge) ctx.drawImage(imageDataToCanvas(assets.hitBadge), x + 8, BOTTOM_BAR.y + 20);
+        drawAlignedText(ctx, assets.bold, String(f.dostal), x + 30, BOTTOM_BAR.y + 38, 1, 1, BATTLE_YELLOW);
+      }
+    });
+    if (moving) {
+      const mover = fighters[b.movingPlayer];
+      const actions = mover?.actions ?? 0;
+      drawBitmapText(ctx, assets.bold, assets.labels[mover && mover.program[mover.cursor]?.action === AC.RUN ? 44 : 42] ?? '', 150, BOTTOM_BAR.y + 20, MOVE_COLORS);
+      drawBitmapText(ctx, assets.bold, (assets.labels[60 + cislovka(actions)] ?? '').replace('%d', String(actions)), 150, BOTTOM_BAR.y + 35, MOVE_COLORS);
+      drawBitmapText(ctx, assets.bold, assets.labels[63] ?? '', 150, BOTTOM_BAR.y + 50, MOVE_COLORS);
+      return;
+    }
+    drawProgram(b, assets, okno);
+    if (battlePress && assets.press && performance.now() < battlePress.until) {
+      ctx.drawImage(imageDataToCanvas(assets.press), 0, (battlePress.d - 1) * 105, 120, 102, 520, BOTTOM_BAR.y, 120, 102);
+    }
+  }
+
+  function drawProgram(b: Battle, assets: BattleChrome, okno: ImageData): void {
+    const fighters = mobWorld?.combat?.fighters ?? [];
+    let maxy = 0;
+    for (const f of fighters) maxy = Math.max(maxy, f.programovano * 10);
+    if (b.pgmHelp) maxy = Math.max(maxy, 10);
+    if (maxy) {
+      maxy += 5;
+      transBar(ctx, 0, 377 - maxy, 640, maxy, 0);
+    }
+    let x = 54 + Math.trunc(okno.width / 2);
+    for (const f of fighters) {
+      let y = 386 - 10 * f.programovano;
+      for (let j = 0; j < f.programovano; j++) {
+        const action = f.program[f.cursor + j]?.action ?? 0;
+        drawAlignedText(ctx, assets.litt5, assets.labels[action + 40] ?? '', x, y, 1, 2, PRG_COLORS);
+        y += 10;
+      }
+      x += okno.width;
+    }
+    if (b.pgmHelp) drawAlignedText(ctx, assets.litt5, assets.labels[40 + b.pgmHelp] ?? '', 580, 376, 1, 2, BATTLE_YELLOW);
+  }
+
+  function battleMaskAt(x: number, y: number): number {
+    const mask = chrome.battle?.mask;
+    if (!mask || !rectContains(BATTLE_PANEL, x, y)) return 0;
+    return mask.indices[Math.trunc(y - BATTLE_PANEL.y) * mask.width + Math.trunc(x - BATTLE_PANEL.x)] ?? 0;
+  }
+
+  function startBattleNow(): void {
+    if (!mobWorld || battle || !chrome.battle) return;
+    const items = world.items ?? [];
+    mobWorld.combat = { fighters: party.map((m, i) => createFighter(m, i, items)), items, selectPlayer: 0, vybranaZbran: -1, log: [] };
+    battle = createBattle(mobWorld);
+    startBattle(battle);
+    heldItem = null;
+    statusText = '';
+    syncFighters();
+  }
+
+  function syncFighters(): void {
+    const fighters = mobWorld?.combat?.fighters;
+    if (!fighters) return;
+    const now = performance.now();
+    fighters.forEach((f, i) => {
+      if (f.dostal && !dostalExpiry[i]) dostalExpiry[i] = now + 2500 + Math.random() * 2500;
+      if (dostalExpiry[i] && now >= dostalExpiry[i]) {
+        f.dostal = 0;
+        dostalExpiry[i] = 0;
+      }
+    });
+    party = fighters.map(fighterToCharacter);
+  }
+
+  function pressBattleButton(d: number): void {
+    if (!battle) return;
+    battlePress = { d, until: performance.now() + 150 };
+    addPcAction(battle, d);
+    syncFighters();
+    draw();
+  }
+
+  function battleStep(): void {
+    if (!battle || !mobWorld) return;
+    const result = battleTick(battle);
+    syncFighters();
+    if (battle.phase === 'armor' && !inventoryOpen) openInventory(battle.movingPlayer);
+    if (result.defeated) {
+      ending = 'defeat';
+      battle = null;
+      return;
+    }
+    if (result.ended) {
+      battle = null;
+      if (mobWorld) delete mobWorld.combat;
+    }
+  }
+
+  function onBattleKeydown(e: KeyboardEvent, b: Battle): boolean {
+    if (b.phase === 'moving') {
+      if (e.code === 'Enter') {
+        endMoving(b);
+        draw();
+        return true;
+      }
+      if ((e.code === 'ArrowUp' || e.code === 'ArrowDown') && !moverCanStep(b)) return true;
+      return false;
+    }
+    if (b.phase !== 'programming') return true;
+    const keys: Record<string, number> = { F7: AC.MAGIC, F8: AC.ATTACK, F9: AC.MOVE, F10: AC.ARMOR, F11: AC.RUN, F12: AC.STAND, Backspace: AC.CANCEL, Enter: AC.START };
+    const d = keys[e.code];
+    if (d) {
+      e.preventDefault();
+      pressBattleButton(d);
+      return true;
+    }
+    if (e.code === 'Space') {
+      nextFighterUser(b);
+      draw();
+      return true;
+    }
+    if (/^Digit[1-6]$/.test(e.code)) {
+      const i = Number(e.code.slice(5)) - 1;
+      if (party[i]) {
+        b.selectPlayer = i;
+        draw();
+      }
+      return true;
+    }
+    if (e.code === 'ArrowLeft' || e.code === 'KeyQ' || e.code === 'ArrowRight' || e.code === 'KeyE') {
+      turn(e.code === 'ArrowLeft' || e.code === 'KeyQ' ? 'turnLeft' : 'turnRight');
+      return true;
+    }
+    return e.code !== 'KeyM' && e.code !== 'Tab' && e.code !== 'KeyI';
   }
 
   function draw(): void {
@@ -1150,6 +1335,14 @@ export function runDungeonView(
     inventoryOpen = false;
     statsMode = false;
     info = null;
+    const fighters = mobWorld?.combat?.fighters;
+    if (fighters) {
+      fighters.forEach((f, i) => {
+        if (party[i]) f.character = party[i]!;
+        recalcFighter(f, world.items ?? []);
+      });
+      if (battle) endMoving(battle);
+    }
   }
 
   function onInventoryMouseDown(e: MouseEvent, x: number, y: number): void {
@@ -1197,6 +1390,21 @@ export function runDungeonView(
     }
     if (automapView) {
       onAutomapMouseDown(e, x, y);
+      return;
+    }
+    if (battle && battle.phase !== 'moving') {
+      if (battle.phase === 'programming' && e.button === 0) {
+        const d = battleMaskAt(x, y);
+        if (d) {
+          pressBattleButton(d);
+          return;
+        }
+      }
+      const slot = partySlotAt(x, y);
+      if (slot !== null && e.button === 0) {
+        openInventory(slot);
+        draw();
+      }
       return;
     }
     if (rectContains(TOPBAR_BUTTONS.map, x, y)) {
@@ -1331,6 +1539,13 @@ export function runDungeonView(
     const x = (e.clientX - offX) / scale;
     const y = (e.clientY - offY) / scale;
 
+    if (battle?.phase === 'programming') {
+      const help = battleMaskAt(x, y);
+      if (help !== battle.pgmHelp && (help || !rectContains(BATTLE_PANEL, x, y))) {
+        battle.pgmHelp = help;
+        draw();
+      }
+    }
     if (inventoryOpen) {
       const before = info;
       updateInventoryInfo(x, y);
@@ -1389,7 +1604,8 @@ export function runDungeonView(
     if (state.sector !== before) startViewTransition(relative % 2 === 0 ? 'walk' : 'turn', relative === 0 || relative === 1 ? 1 : -1);
     statusText = passText !== undefined ? (levelTexts.get(passText) ?? '') : '';
     runSideMacros(side, passable ? MC.PASSSUC : MC.PASSFAIL);
-    if (mobWorld && state.sector !== before) {
+    if (battle && state.sector !== before) moverStepped(battle);
+    if (mobWorld && state.sector !== before && !battle) {
       syncParty(mobWorld);
       checkAllMobs(mobWorld);
       calcMobs(mobWorld);
@@ -1421,6 +1637,7 @@ export function runDungeonView(
       onAutomapKeydown(e, automapView);
       return;
     }
+    if (battle && onBattleKeydown(e, battle)) return;
     switch (e.code) {
       case 'Tab':
       case 'KeyM':
@@ -1481,9 +1698,13 @@ export function runDungeonView(
     lastTickAt = now;
     pumpTick();
     let changed = stepAllAnimations(state.map);
-    if (mobWorld && !world.mobControl?.frozen) {
+    if (battle) {
+      battleStep();
+      changed = true;
+    } else if (mobWorld && !world.mobControl?.frozen) {
       syncParty(mobWorld);
       calcMobs(mobWorld);
+      if (mobWorld.battle) startBattleNow();
       changed = true;
     }
     if (encounter && !ending) {

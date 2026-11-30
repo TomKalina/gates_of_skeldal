@@ -1,0 +1,143 @@
+import { describe, expect, it } from 'vitest';
+import { SD_PLAY_IMPS, SD_PRIM_VIS, SD_TRANSPARENT, type DungeonMap, type MapSector, type MapSide } from '../formats/map-file';
+import { AC, addPcAction, battleTick, beginRound, createBattle, startBattle, type Battle } from './battle';
+import { checkNewLevel, createFighter, playerCheckDeath, type Fighter } from './fighters';
+import { loadEnemies, MOB_IN_BATTLE, MOB_LIVE, type MobWorld } from './mob-world';
+import { createMob, type Mob } from './mobs';
+import type { Character } from './party';
+
+const WALL = SD_PLAY_IMPS | 0x4 | SD_PRIM_VIS;
+
+function side(flags: number): MapSide {
+  return { prim: 0, sec: 0, oblouk: 0, sectorTag: 0, sideTag: 0, flags, primAnim: 0, secAnim: 0, action: 0, lclip: 0 };
+}
+
+function corridor(): DungeonMap {
+  const sectors: MapSector[] = [{ floor: 0, ceil: 0, sectorType: 0, stepNext: [0, 0, 0, 0], shaded: false }];
+  const sides: MapSide[] = [side(0), side(0), side(0), side(0)];
+  for (let i = 1; i <= 3; i++) {
+    sectors.push({ floor: 0, ceil: 0, sectorType: 1, stepNext: [i < 3 ? i + 1 : 0, 0, i > 1 ? i - 1 : 0, 0], shaded: false, x: 5, y: 20 - i, layer: 0 });
+    sides.push(side(i < 3 ? SD_TRANSPARENT : WALL), side(WALL), side(i > 1 ? SD_TRANSPARENT : WALL), side(WALL));
+  }
+  return { mapName: 'T', startSector: 1, startDirection: 0, sectors, sides, mainTextures: [], leftTextures: [], rightTextures: [], ceilTextures: [], floorTextures: [], archLeftTextures: [], archRightTextures: [], fadeColor: { r: 0, g: 0, b: 0 }, placedItems: new Map(), mapTransitions: new Map(), textTriggers: new Map(), touchTextTriggers: new Map() };
+}
+
+function hero(name: string, vls: Partial<Record<number, number>>): Character {
+  const stareVls = new Array<number>(24).fill(0);
+  Object.assign(stareVls, { 0: 20, 2: 30, 3: 20, 4: 40, 5: 40, 7: 1, 8: 2, 9: 5, 10: 10 }, vls);
+  return { name, portraitIndex: 0, female: false, stats: { strength: 20, magic: 0, speed: 30, dexterity: 20, maxHp: 40, maxMana: 0, stamina: 40, hpRegen: 0, mpRegen: 0, staminaRegen: 0 }, level: 1, exp: 0, bonusPoints: 0, wearing: new Array<number>(9).fill(0), rings: [0, 0, 0, 0], arrows: 0, invSize: 6, inv: new Array<number>(30).fill(0), stareVls };
+}
+
+function skret(fields: Partial<Mob> = {}): Mob {
+  const vlastnosti = new Array<number>(24).fill(0);
+  Object.assign(vlastnosti, { 0: 10, 2: 15, 4: 10, 7: 1, 8: 2, 9: 3, 10: 6 });
+  return createMob({ name: 'Skret', sector: 0, cisloVzoru: 0, locx: 128, locy: 128, headx: 128, heady: 128, speed: 8, lives: 10, vlastnosti, animCounts: [6, 6, 6, 6, 4, 3], hitPos: 2, dohled: 5, dosah: 1, stayStrategy: 0x3, experience: 50, bonus: 100, inv: [77, ...new Array<number>(15).fill(0)], ...fields });
+}
+
+function setup(rnd: (n: number) => number = () => 0, mob: Partial<Mob> = {}): { battle: Battle; world: MobWorld; fighters: Fighter[] } {
+  const map = corridor();
+  const world = loadEnemies(map, [{ sector: 2, templateNumber: 0, dir: 2 }], [skret(mob)], { sector: 1, direction: 0, members: 2 }, rnd);
+  const fighters = [hero('A', {}), hero('B', {})].map((c, i) => createFighter(c, i, []));
+  world.combat = { fighters, items: [], selectPlayer: 0, vybranaZbran: -1, log: [] };
+  world.battle = true;
+  world.mobs[0]!.vlajky |= MOB_IN_BATTLE;
+  const battle = createBattle(world);
+  startBattle(battle);
+  return { battle, world, fighters };
+}
+
+function runRound(battle: Battle, limit = 2000): void {
+  const round = battle.round;
+  for (let i = 0; i < limit && battle.phase !== 'over' && (battle.round === round || battle.phase !== 'programming'); i++) battleTick(battle);
+}
+
+describe('zacatek_kola', () => {
+  it('gives every living fighter max(1, speed/15) actions and opens programming', () => {
+    const { battle, fighters } = setup();
+    expect(battle.phase).toBe('programming');
+    expect(battle.round).toBe(1);
+    expect(fighters.map((f) => f.actions)).toEqual([2, 2]);
+  });
+});
+
+describe('add_pc_action', () => {
+  it('programs actions and moves to the next fighter when out of actions', () => {
+    const { battle, fighters } = setup();
+    addPcAction(battle, AC.ATTACK);
+    addPcAction(battle, AC.ATTACK);
+    expect(fighters[0]!.programovano).toBe(2);
+    expect(battle.selectPlayer).toBe(1);
+    addPcAction(battle, AC.STAND);
+    expect(fighters[1]!.actions).toBe(0);
+  });
+
+  it('cancels the current fighter back to its action points', () => {
+    const { battle, fighters } = setup();
+    addPcAction(battle, AC.ATTACK);
+    addPcAction(battle, AC.CANCEL);
+    expect(fighters[0]!.programovano).toBe(0);
+    expect(fighters[0]!.actions).toBe(2);
+  });
+});
+
+describe('zahajit_kolo', () => {
+  it('lets idle fighters stand and builds the shuffled turn order', () => {
+    const { battle, fighters } = setup();
+    addPcAction(battle, AC.ATTACK);
+    beginRound(battle, false);
+    expect(battle.phase).toBe('running');
+    expect(fighters[1]!.program[0]!.action).toBe(AC.STAND);
+    expect(battle.order.slice(-2)).toEqual([-255, 0]);
+    expect(battle.order.filter((n) => n > 0)).toHaveLength(1);
+    expect(battle.order.filter((n) => n < 0 && n !== -255)).toHaveLength(2);
+  });
+});
+
+describe('a battle round', () => {
+  it('brings the monster to the party and lets it hit someone', () => {
+    const { battle, fighters } = setup(() => 0, { vlastnosti: Object.assign(new Array<number>(24).fill(0), { 2: 30, 4: 10, 9: 30, 10: 30 }) });
+    for (let r = 0; r < 4 && fighters.every((f) => f.lives === 40); r++) {
+      beginRound(battle, false);
+      runRound(battle);
+    }
+    expect(fighters.some((f) => f.lives < 40)).toBe(true);
+  });
+
+  it('kills the monster, shares experience and drops its inventory', () => {
+    const { battle, world, fighters } = setup((n) => n - 1);
+    world.mobs[0]!.sector = 2;
+    for (let r = 0; r < 6 && world.mobs[0]!.vlajky & MOB_LIVE; r++) {
+      if (world.map.sectors[1]!.stepNext[0] === world.mobs[0]!.sector) {
+        addPcAction(battle, AC.ATTACK);
+        addPcAction(battle, AC.ATTACK);
+      }
+      beginRound(battle, false);
+      runRound(battle);
+      if (battle.phase === 'over') break;
+    }
+    expect(world.mobs[0]!.vlajky & MOB_LIVE).toBe(0);
+    expect(world.mobMap[world.mobs[0]!.sector]).toBe(0);
+    expect(fighters.every((f) => f.exp >= 100)).toBe(true);
+    expect([...world.map.placedItems.values()].flat()).toContain(77);
+    expect(battle.phase).toBe('over');
+  });
+});
+
+describe('levels and death', () => {
+  it('raises levels from the level map and adds bonus points', () => {
+    const f = createFighter(hero('A', {}), 0, []);
+    f.exp = 1000;
+    checkNewLevel(f, [], () => 0);
+    expect(f.level).toBe(3);
+    expect(f.bonus).toBe(10);
+  });
+
+  it('keeps a fighter dying until the round ends', () => {
+    const f = createFighter(hero('A', {}), 0, []);
+    f.lives = 0;
+    expect(playerCheckDeath(f, true, false, [])).toBe(false);
+    expect(f.dying).toBe(true);
+    expect(playerCheckDeath(f, true, true, [])).toBe(true);
+    expect(f.groupnum).toBe(0);
+  });
+});
