@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Plugin } from 'vite';
@@ -141,8 +142,19 @@ function receiveSnapshots(): Plugin {
   };
 }
 
+function gitVersion(): string {
+  try {
+    return execFileSync('git', ['describe', '--tags', '--always'], { cwd: import.meta.dirname, encoding: 'utf8' }).trim() || 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
 export default defineConfig({
   plugins: [serveLocalGameData(), receiveSnapshots()],
+  define: {
+    'import.meta.env.SKELDAL_VERSION': JSON.stringify(gitVersion()),
+  },
   build: {
     target: 'es2022',
     rollupOptions: {

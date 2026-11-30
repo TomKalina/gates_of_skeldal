@@ -1,6 +1,6 @@
 import { createScreenCanvas } from './platform/canvas-context';
 import { pickDDLFile } from './platform/asset-source';
-import { runMainMenu, type MainMenuAssets } from './game/main-menu';
+import { LOGO_FRAMES, rozdily, runMainMenu, type MainMenuAssets } from './game/main-menu';
 import { runCharacterCreation, type CharacterCreationAssets, type ChargenFonts } from './game/character-creation';
 import { parseBitmapFont } from './gfx/bitmap-font';
 import { runDungeonView, type ArrowButton, type DungeonChromeAssets, type DungeonTextureSet, type DungeonViewHandle, type BookFiles, type HumanSprites, type IndexedSprite, type MagicData, type MapLoader, type ScriptWorld } from './game/dungeon-view';
@@ -138,7 +138,25 @@ function loadMenuAssets(archive: DDLArchive): MainMenuAssets {
   if (hotspotMask) assets.hotspotMask = hotspotMask;
   const buttonFrames = [0, 1, 2, 3, 4].map((i) => decodeIfPresent(archive, `MENUVOL${i}.PCX`));
   if (buttonFrames.every((f) => f)) assets.buttonFrames = buttonFrames as ImageData[];
+  const logoFrames = loadLogoFrames(archive);
+  if (logoFrames) assets.logoFrames = logoFrames;
+  const versionFont = archive.extract('FONT5X8.FON');
+  if (versionFont) assets.version = { font: parseBitmapFont(versionFont), text: `Version: ${import.meta.env.SKELDAL_VERSION}` };
   return assets;
+}
+
+function loadLogoFrames(archive: DDLArchive): ImageData[] | undefined {
+  const raw0 = archive.extract('LOGO00.PCX');
+  if (!raw0) return undefined;
+  const origin = decodePcx(raw0);
+  const frames = [pcxToImageData(origin)];
+  for (let i = 1; i < LOGO_FRAMES; i++) {
+    const raw = archive.extract(`LOGO${String(i).padStart(2, '0')}.PCX`);
+    if (!raw) return undefined;
+    const image = decodePcx(raw);
+    frames.push(rozdily(origin.indices, image.indices, raw.subarray(raw.length - 768), image.width, image.height));
+  }
+  return frames;
 }
 
 function loadChargenFonts(archive: DDLArchive): ChargenFonts | undefined {
