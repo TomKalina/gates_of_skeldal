@@ -205,17 +205,31 @@ function reverseDoorDirection(side: MapSide): void {
 // for two independent reasons (SD_AUTOANIM's direct call and a side whose
 // own `action` field happens to equal A_OPEN_CLOSE), so the redundant
 // internal gate would incorrectly block the first of those.
-export function toggleDoor(map: DungeonMap, sector: number, direction: number): void {
+export function flagMapOf(map: DungeonMap): Uint8Array {
+  if (!map.flagMap || map.flagMap.length !== map.sides.length) map.flagMap = Uint8Array.from(map.sides, (side) => side.flags & 0xff);
+  return map.flagMap;
+}
+
+export function actnFlags(side: MapSide, flags: number): number {
+  return side.flags ^ ((flags >> 24) & 0x1f);
+}
+
+export function toggleDoor(map: DungeonMap, sector: number, direction: number, flags = 0): void {
   const side = sideAt(map, sector, direction);
   if (!side) return;
 
   reverseDoorDirection(side);
+  flagMapOf(map)[sector * 4 + direction] = actnFlags(side, flags) & 0xff;
 
   if (side.flags & SD_APPLY_2ND) {
     const mirrorSector = map.sectors[sector]?.stepNext[direction];
     if (mirrorSector !== undefined) {
-      const mirrorSide = sideAt(map, mirrorSector, (direction + 2) & 3);
-      if (mirrorSide) reverseDoorDirection(mirrorSide);
+      const mirrorDirection = (direction + 2) & 3;
+      const mirrorSide = sideAt(map, mirrorSector, mirrorDirection);
+      if (mirrorSide) {
+        reverseDoorDirection(mirrorSide);
+        flagMapOf(map)[mirrorSector * 4 + mirrorDirection] = actnFlags(mirrorSide, flags) & 0xff;
+      }
     }
   }
 }
@@ -266,6 +280,7 @@ export interface DungeonMap {
   // state; game/inv.c's pop_item/push_item (floor pickup, see
   // popFloorItemGroup/pushFloorItemGroup) really do rewrite this at runtime.
   placedItems: Map<number, number[]>;
+  flagMap?: Uint8Array;
   // A_MAPMACR's MA_LOADL/MC_PASSFAIL instructions only (this port doesn't
   // interpret the general ~40-opcode macro VM — see mapTransitionAt() and
   // dungeon.ts's pendingTransition()), keyed by sector*4+direction.
@@ -595,6 +610,7 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
     archLeftTextures,
     archRightTextures,
     placedItems,
+    flagMap: Uint8Array.from(sides, (side) => side.flags & 0xff),
     mapTransitions,
     textTriggers,
     touchTextTriggers,

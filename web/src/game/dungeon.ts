@@ -1,4 +1,4 @@
-import { A_OPEN_CLOSE, mapTransitionAt, placedItemsAt, popFloorItemGroup, pushFloorItemGroup, SD_AUTOANIM, SD_LEFT_ARC, SD_PASS_ACTION, SD_PLAY_IMPS, SD_POSITION, SD_PRIM_VIS, SD_RIGHT_ARC, SD_SEC_VIS, SD_TRANSPARENT, sideAt, textTriggerAt, toggleDoor, touchTextTriggerAt, type DungeonMap, type MapTransition } from '../formats/map-file';
+import { A_OPEN_CLOSE, SD_APPLY_2ND, mapTransitionAt, placedItemsAt, popFloorItemGroup, pushFloorItemGroup, SD_AUTOANIM, SD_LEFT_ARC, SD_PASS_ACTION, SD_PLAY_IMPS, SD_POSITION, SD_PRIM_VIS, SD_RIGHT_ARC, SD_SEC_VIS, SD_TRANSPARENT, sideAt, textTriggerAt, toggleDoor, touchTextTriggerAt, type DungeonMap, type MapTransition } from '../formats/map-file';
 import { applyAction } from './actions';
 
 // Direction indices match TSECTOR.step_next order: 0=N, 1=E, 2=S, 3=W.
@@ -61,12 +61,16 @@ export function passageTextTrigger(map: DungeonMap, sector: number, dir: Directi
 // A_RUN_SEC/A_DISPLAY_TEXT/A_CODELOCK_LOG*/A_OPEN_TELEPORT/
 // A_CLOSE_TELEPORT/0) silently no-ops, matching actions.ts's own
 // documented pending scope.
-export function runConfiguredAction(map: DungeonMap, sector: number, dir: number, action: number): boolean {
+export function runConfiguredAction(map: DungeonMap, sector: number, dir: number, action: number, flags = 0): boolean {
+  if (!sector && !dir) return false;
   if (action === A_OPEN_CLOSE) {
-    toggleDoor(map, sector, dir);
+    toggleDoor(map, sector, dir, flags);
     return true;
   }
-  return applyAction(map, sector, dir, action);
+  const ok = applyAction(map, sector, dir, action, flags);
+  const next = map.sectors[sector]?.stepNext[dir];
+  if ((sideAt(map, sector, dir)?.flags ?? 0) & SD_APPLY_2ND && next) applyAction(map, next, (dir + 2) & 3, action, flags);
+  return ok;
 }
 
 export interface TouchResult {
@@ -115,7 +119,7 @@ export function touchFrontWall(map: DungeonMap, sector: number, dir: Direction):
   // fires on the side named by sectorTag/sideTag, not necessarily the
   // touched side — see MapSide.sectorTag's own comment for real examples
   // (a lever touched here can open a door elsewhere).
-  if (runConfiguredAction(map, side.sectorTag, side.sideTag, side.action)) changed = true;
+  if (runConfiguredAction(map, side.sectorTag, side.sideTag, side.action, side.flags)) changed = true;
 
   return { changed, textIndex: touchTextTriggerAt(map, sector, dir) };
 }

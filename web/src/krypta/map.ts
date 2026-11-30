@@ -102,7 +102,7 @@ function doorSide(sector: number, direction: number, texture: number): MapSide {
   return {
     prim: 0,
     sec: texture,
-    flags: SD_PLAY_IMPS | SD_SEC_VIS | SD_TRANSPARENT | SD_APPLY_2ND,
+    flags: SD_PLAY_IMPS | SD_SEC_VIS | SD_TRANSPARENT | SD_APPLY_2ND | (SD_PLAY_IMPS << 24),
     primAnim: 0,
     secAnim: DOOR_FRAMES - 1,
     oblouk: 0,
