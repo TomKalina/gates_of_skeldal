@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MA, MC, loadMacros, runMacros, textIndex, twoParms, type MacroHost } from './macros';
+import { decodeLock, loadLevelParams, MA, MC, loadMacros, runMacros, sendActionParams, soundParams, textIndex, twoParms, type MacroHost } from './macros';
 
 function gen(action: number, flags: number, cancel = false, once = false): number[] {
   const b0 = action | (cancel ? 0x40 : 0) | (once ? 0x80 : 0);
@@ -103,5 +103,52 @@ describe('runMacros', () => {
     runMacros(t, new Uint8Array(t.count), 4, 1, h);
     expect(h.log).toEqual([2]);
     expect(calls).toBe(1);
+  });
+});
+
+describe('macro payload readers', () => {
+  it('decodes SENDA, SOUND and LOADL payloads', () => {
+    const name = [...'x.map'].map((c) => c.charCodeAt(0));
+    const wav = [...'A.WAV'].map((c) => c.charCodeAt(0));
+    const t = loadMacros(
+      file([
+        [
+          4,
+          [
+            [...gen(MA.SENDA, 1), 0x1e, ...i16(233), ...i16(1), ...i16(1), 3],
+            [...gen(MA.SOUND, 1), 5, 100, 17, ...i16(11025), ...u32(1), ...u32(2), ...u32(3), ...wav, 0, 0, 0, 0, 0, 0, 0],
+            [...gen(MA.LOADL, 2), ...i16(53), 1, ...name, 0],
+          ],
+        ],
+      ]),
+    );
+    const [s, snd, l] = t.records.get(4)!;
+    expect(sendActionParams(s!)).toEqual({ changeBits: 0x1e, sector: 233, side: 1, action: 1, delay: 3 });
+    expect(soundParams(snd!)).toEqual({ bit16: 5, volume: 100, soundid: 17, freq: 11025, startLoop: 1, endLoop: 2, offset: 3, filename: 'A.WAV' });
+    expect(loadLevelParams(l!)).toEqual({ startPos: 53, dir: 1, name: 'x.map' });
+  });
+});
+
+describe('decodeLock', () => {
+  it('matches the code against the tail of the typed keys', () => {
+    const mem = new Uint8Array(8);
+    const code = [0x31, 0x32, 0x33, 0, 0, 0, 0, 0];
+    expect(decodeLock(mem, 0x31, code)).toBe(true);
+    expect(decodeLock(mem, 0x32, code)).toBe(true);
+    expect(decodeLock(mem, 0x33, code)).toBe(false);
+    expect(decodeLock(mem, 0x33, code)).toBe(true);
+  });
+
+  it('an empty code always cancels', () => {
+    expect(decodeLock(new Uint8Array(8), 0x31, [0, 0, 0, 0, 0, 0, 0, 0])).toBe(true);
+  });
+});
+
+describe('runMacros IFACT', () => {
+  it('compares against the last send action captured when the run started', () => {
+    const t = loadMacros(file([[4, [twop(MA.IFACT, 1, 4, 2), text(MA.TEXTG, 1, 1), text(MA.TEXTG, 1, 2)]]]));
+    const h = host({ lastSendAction: 3 });
+    runMacros(t, new Uint8Array(t.count), 4, 1, h);
+    expect(h.log).toEqual([2]);
   });
 });
