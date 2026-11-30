@@ -3,7 +3,7 @@ import { pickDDLFile } from './platform/asset-source';
 import { runMainMenu, type MainMenuAssets } from './game/main-menu';
 import { runCharacterCreation, type CharacterCreationAssets, type ChargenFonts } from './game/character-creation';
 import { parseBitmapFont } from './gfx/bitmap-font';
-import { runDungeonView, type ArrowButton, type DungeonChromeAssets, type DungeonTextureSet, type MagicData, type MapLoader, type ScriptWorld } from './game/dungeon-view';
+import { runDungeonView, type ArrowButton, type DungeonChromeAssets, type DungeonTextureSet, type DungeonViewHandle, type MagicData, type MapLoader, type ScriptWorld } from './game/dungeon-view';
 import type { InventoryAssets } from './game/inventory-view';
 import type { Direction } from './game/dungeon';
 import { createCharacter, type Character } from './game/party';
@@ -27,6 +27,8 @@ import { createMapStore, deserializeStore } from './game/map-state';
 import { parseSnapshotParam, uploadSnapshot, type SnapshotRequest } from './platform/snapshot';
 import { computeAttributeRanges } from './game/attribute-wheel';
 import type { BackmapTexture } from './engine/automap';
+import type { IndexedImage } from './gui/primitives';
+import { patchStringTable } from './game/texty';
 import { hiColorTexture, paletteShadow, rgb888, shadedTexture, type HiColorTexture, type MobSprites, type Rgb, type ShadedTexture, type SpriteFrame, type View3dTextures } from './engine/view3d';
 import { parseLegacyMobTable, parseMobPlacements, type Mob } from './game/mobs';
 
@@ -487,6 +489,11 @@ function loadDungeonChromeAssets(archive: DDLArchive, deskPanel: ImageData | und
     if (postup) runes.postup = postup;
     assets.runes = runes;
   }
+  const ramecek = loadIndexedImage(archive, 'RAMECEK.PCX');
+  if (ramecek) assets.ramecek = ramecek;
+  if (fontBold) assets.bold = parseBitmapFont(fontBold);
+  const wintxtr = loadIndexedImage(archive, 'WINTXTR.PCX');
+  if (wintxtr) assets.wintxtr = wintxtr;
   if (symbols && font6 && tiny) {
     assets.automap = {
       fonts: { symbols: parseBitmapFont(symbols), font6: parseBitmapFont(font6) },
@@ -499,6 +506,16 @@ function loadDungeonChromeAssets(archive: DDLArchive, deskPanel: ImageData | und
     };
   }
   return assets;
+}
+
+function loadIndexedImage(archive: DDLArchive, name: string): IndexedImage | undefined {
+  const raw = archive.extract(name);
+  if (!raw) return undefined;
+  const { width, height, indices } = decodePcx(raw);
+  const palette = new Uint16Array(256);
+  const rgb = raw.subarray(raw.length - 768);
+  for (let i = 0; i < 256; i++) palette[i] = rgb888(rgb[i * 3] ?? 0, rgb[i * 3 + 1] ?? 0, rgb[i * 3 + 2] ?? 0);
+  return { width, height, pixels: indices, palette };
 }
 
 function loadBackmap(archive: DDLArchive): BackmapTexture | undefined {
@@ -514,7 +531,7 @@ function loadBackmap(archive: DDLArchive): BackmapTexture | undefined {
 async function loadSystemTexts(): Promise<ReadonlyMap<number, string>> {
   try {
     const res = await fetch('/dev-data/POPISY.ENC');
-    return res.ok ? parseEncFile(await res.arrayBuffer()) : new Map();
+    return res.ok ? patchStringTable(parseEncFile(await res.arrayBuffer())) : new Map();
   } catch {
     return new Map();
   }
@@ -616,7 +633,7 @@ async function enterDungeon(
   chrome: DungeonChromeAssets,
   start?: { sector: number; direction: Direction },
   mapName = START_MAP,
-  onEnter?: () => void,
+  onEnter?: (view: DungeonViewHandle) => void,
   mobControl?: { frozen: boolean },
   save?: DungeonSave,
   allRunes = false,
@@ -661,7 +678,7 @@ async function enterDungeon(
   const postavyText = postavyBuffer ? kamenickyToUnicode(new Uint8Array(postavyBuffer)) : '';
   if (!save) globals.runes.set(allRunes ? [0x7f, 0x7f, 0x7f, 0x7f, 0x7f] : parsePostavyRunes(postavyText));
   const magic = kouzlaBuffer ? loadMagicData(archive, new Uint8Array(kouzlaBuffer), postavyText ? parsePostavyDat(postavyText, itemsFile?.items ?? []) : []) : undefined;
-  const { result } = runDungeonView(
+  const view = runDungeonView(
     ctx,
     { map, sector: start?.sector ?? map.startSector, direction: start?.direction ?? (map.startDirection as Direction) },
     textures,
@@ -672,8 +689,8 @@ async function enterDungeon(
     inventoryAssets,
     { items: itemsFile?.items ?? [], enemyTemplates, sounds, ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}) },
   );
-  onEnter?.();
-  await result; // resolves when KONEC is clicked
+  onEnter?.(view);
+  await view.result; // resolves when KONEC is clicked
   return true;
 }
 
@@ -701,7 +718,8 @@ async function runSnapshot(ctx: CanvasRenderingContext2D, archive: DDLArchive, c
   const party = predefined.length > 0 ? predefined : [0, 1, 2].map((portrait) => createCharacter(`P${portrait + 1}`, portrait, ranges, () => 0.5));
   const start = snap.sector !== null ? { sector: snap.sector, direction: snap.direction } : undefined;
   const mobControl = { frozen: true };
-  await enterDungeon(ctx, archive, party, chrome, start, snap.mapName, () => {
+  await enterDungeon(ctx, archive, party, chrome, start, snap.mapName, (view) => {
+    if (snap.screen) view.snapshot?.(snap.screen);
     if (snap.automap) window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM' }));
     if (snap.runes) {
       window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F7' }));

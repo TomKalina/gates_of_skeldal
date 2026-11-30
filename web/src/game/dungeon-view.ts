@@ -42,6 +42,9 @@ import { globEvents, postavyTeleportEffect } from './map-script';
 import { automappedOf } from '../engine/view3d';
 import { klicovaniAnm, mgifPlay, openMgif, type MgifPlayer } from '../video/mgif-play';
 import { pushFloorItemGroup } from '../formats/map-file';
+import type { IndexedImage } from '../gui/primitives';
+import { bottDispText, bottTimerTick, drawBottText, type BottTimer } from './status-line';
+import { drawMessageBox, messageButtonAt, messageKey, openMessageWin, type MessageBox } from '../gui/message-box';
 
 export interface DungeonTextureSet {
   main: ReadonlyMap<number, ImageData>;
@@ -118,6 +121,9 @@ export interface DungeonChromeAssets {
   automap?: AutomapChrome;
   battle?: BattleChrome;
   runes?: RuneAssets;
+  ramecek?: IndexedImage;
+  bold?: BitmapFont;
+  wintxtr?: IndexedImage;
 }
 
 export interface BattleChrome {
@@ -158,6 +164,7 @@ export interface DungeonViewHandle {
   // Resolves once KONEC is clicked and the view should be torn down.
   result: Promise<void>;
   dispose(): void;
+  snapshot?(screen: string): void;
 }
 
 // engine1.h: VIEW_SIZE_X/Y, minus the real top status bar (TOPBAR.PCX, 16px)
@@ -228,10 +235,12 @@ function rectContains(rect: Rect, x: number, y: number): boolean {
 // function yet (no spellbook/rest/inventory system exists), so they're
 // intentionally left with no hit rect.
 const TOPBAR_BUTTONS = {
-  konec: { x: 26, y: 0, width: 59, height: TOPBAR_HEIGHT },
-  nastaveni: { x: 85, y: 0, width: 60, height: TOPBAR_HEIGHT },
-  uloz: { x: 145, y: 0, width: 60, height: TOPBAR_HEIGHT },
-  obnov: { x: 205, y: 0, width: 60, height: TOPBAR_HEIGHT },
+  konec: { x: 30, y: 0, width: 56, height: 15 },
+  nastaveni: { x: 87, y: 0, width: 56, height: 15 },
+  uloz: { x: 147, y: 0, width: 59, height: 15 },
+  obnov: { x: 207, y: 0, width: 59, height: 15 },
+  sleep: { x: 267, y: 0, width: 23, height: 16 },
+  book: { x: 291, y: 0, width: 23, height: 15 },
   map: { x: 337, y: 0, width: 21, height: 15 },
   spell: { x: 315, y: 0, width: 21, height: 15 },
 } as const;
@@ -324,6 +333,8 @@ export function runDungeonView(
   let arrowAnim: { button: ArrowButton; phase: number } | null = null;
   let compassPhase = compassTarget();
   let statusText = '';
+  const bott: BottTimer = { text: '', counter: 0 };
+  let messageBox: { box: MessageBox; done: (id: number) => void } | null = null;
   let inventoryOpen = false;
   let selected = 0;
   let statsMode = false;
@@ -846,6 +857,12 @@ export function runDungeonView(
   }
 
   function drawBottomBar(): void {
+    if (statusText && chrome.ramecek && chrome.bold) {
+      const background = battle && chrome.battle ? chrome.battle.bar : chrome.desk;
+      drawBottText(ctx, { ...(background ? { background } : {}), ramecek: chrome.ramecek, font: chrome.bold }, statusText);
+      drawArrows();
+      return;
+    }
     if (battle && chrome.battle && chrome.okno) {
       drawBattleBar(battle, chrome.battle, chrome.okno);
       return;
@@ -1130,6 +1147,61 @@ export function runDungeonView(
     drawEnding();
     if (automapView) drawAutomapScreen(automapView);
     if (teleportPick) drawAutomapScreen(teleportPick.view, teleportPick.marked);
+    if (messageBox && chrome.bold) drawMessageBox(ctx, messageBox.box, { font: chrome.bold, ...(chrome.wintxtr ? { texture: chrome.wintxtr } : {}) });
+  }
+
+  function message(texts: readonly string[], keys: string, def: number, canc: number, done: (id: number) => void): void {
+    if (!chrome.bold) {
+      done(def);
+      return;
+    }
+    messageBox = { box: openMessageWin(chrome.bold, texts, keys, def, canc), done };
+    draw();
+  }
+
+  function closeMessage(id: number): void {
+    const m = messageBox;
+    if (!m) return;
+    messageBox = null;
+    draw();
+    m.done(id);
+  }
+
+  function onMessageMouseDown(e: MouseEvent, x: number, y: number): void {
+    if (!messageBox) return;
+    if (e.button === 2) {
+      closeMessage(messageBox.box.canc);
+      return;
+    }
+    if (e.button !== 0) return;
+    messageBox.box.pressed = messageButtonAt(messageBox.box, x, y);
+    draw();
+  }
+
+  function onMouseUp(e: MouseEvent): void {
+    if (!messageBox || e.button !== 0) return;
+    const { x, y } = canvasPoint(e);
+    const pressed = messageBox.box.pressed;
+    messageBox.box.pressed = null;
+    if (pressed !== null && messageButtonAt(messageBox.box, x, y) === pressed) closeMessage(pressed);
+    else draw();
+  }
+
+  function canvasPoint(e: MouseEvent): { x: number; y: number } {
+    const rect = canvas.getBoundingClientRect();
+    const scale = Math.min(rect.width / canvas.width, rect.height / canvas.height);
+    const offX = rect.left + (rect.width - canvas.width * scale) / 2;
+    const offY = rect.top + (rect.height - canvas.height * scale) / 2;
+    return { x: (e.clientX - offX) / scale, y: (e.clientY - offY) / scale };
+  }
+
+  function konec(): void {
+    const t = (i: number) => scriptWorld?.systemTexts.get(i) ?? '';
+    message([t(76), t(77), t(78)], t(118), 0, 1, (id) => {
+      if (id) return;
+      dispose();
+      resolveResult();
+    });
   }
 
   let automapView: AutomapView | null = null;
@@ -1675,6 +1747,10 @@ export function runDungeonView(
     const offY = rect.top + (rect.height - canvas.height * scale) / 2;
     const x = (e.clientX - offX) / scale;
     const y = (e.clientY - offY) / scale;
+    if (messageBox) {
+      onMessageMouseDown(e, x, y);
+      return;
+    }
     if (inventoryOpen) {
       onInventoryMouseDown(e, x, y);
       return;
@@ -1723,8 +1799,7 @@ export function runDungeonView(
     }
 
     if (rectContains(TOPBAR_BUTTONS.konec, x, y)) {
-      dispose();
-      resolveResult();
+      konec();
       return;
     }
     if (rectContains(TOPBAR_BUTTONS.uloz, x, y)) {
@@ -1750,14 +1825,12 @@ export function runDungeonView(
         if (script) pushItem(script, state.sector, (corner + state.direction) & 3, heldItem);
         else putBackFloorItem(state.map, state.sector, state.direction, corner, heldItem);
         heldItem = null;
-        statusText = 'Odloženo.';
         draw();
       } else {
         const popped = script ? popItem(script, state.sector, (corner + state.direction) & 3) : pickUpFloorItem(state.map, state.sector, state.direction, corner);
         if (popped) {
           heldItem = popped;
           if (script) doItemsSpecs(script);
-          statusText = 'Zvednuto.';
           afterScriptEvent();
           draw();
         }
@@ -1982,6 +2055,14 @@ export function runDungeonView(
   }
 
   function onKeydown(e: KeyboardEvent): void {
+    if (messageBox) {
+      const id = messageKey(messageBox.box, e.key);
+      if (id !== null) {
+        e.preventDefault();
+        closeMessage(id);
+      }
+      return;
+    }
     // game/realgame.c: scancode 0x17 ('I') opens the inventory; exit_inv()
     // (Escape here) returns to the dungeon view untouched.
     if (inventoryOpen) {
@@ -2014,6 +2095,9 @@ export function runDungeonView(
       case 'F7':
         e.preventDefault();
         if (!heldItem) spellCast = true;
+        return;
+      case 'Escape':
+        konec();
         return;
       case 'Tab':
       case 'KeyM':
@@ -2073,6 +2157,12 @@ export function runDungeonView(
     }
     if (now - lastTickAt < TICK_MS) return;
     lastTickAt = now;
+    if (statusText && statusText !== bott.text) bottDispText(bott, statusText);
+    if (bottTimerTick(bott, TICK_MS / 25)) {
+      statusText = '';
+      draw();
+    }
+    if (messageBox) return;
     regenTimer();
     pumpTick();
     let changed = stepAllAnimations(state.map, animationMacros());
@@ -2937,6 +3027,7 @@ export function runDungeonView(
     if (demonDeath.handler === onDemonDeath) delete demonDeath.handler;
     canvas.style.transform = '';
     canvas.removeEventListener('mousedown', onMouseDown);
+    window.removeEventListener('mouseup', onMouseUp);
     canvas.removeEventListener('mousemove', onMouseMove);
     canvas.removeEventListener('contextmenu', onContextMenu);
     window.removeEventListener('keydown', onKeydown);
@@ -2948,11 +3039,28 @@ export function runDungeonView(
   applySavedSpells(undefined);
   setupScript();
   canvas.addEventListener('mousedown', onMouseDown);
+  window.addEventListener('mouseup', onMouseUp);
   canvas.addEventListener('mousemove', onMouseMove);
   canvas.addEventListener('contextmenu', onContextMenu);
   window.addEventListener('keydown', onKeydown);
   draw();
   animationFrameId = requestAnimationFrame(tickLoop);
 
-  return { result, dispose };
+  function snapshot(screen: string): void {
+    const t = (i: number) => scriptWorld?.systemTexts.get(i) ?? '';
+    switch (screen) {
+      case 'text':
+        statusText = t(120);
+        break;
+      case 'longtext':
+        statusText = t(134);
+        break;
+      case 'quit':
+        konec();
+        break;
+    }
+    draw();
+  }
+
+  return { result, dispose, snapshot };
 }

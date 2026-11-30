@@ -32,7 +32,7 @@ const DEFAULT_POSITIONS = [
 
 function parsePosition(spec) {
   const [name, map, sector, dir, mode] = spec.split(':');
-  return { spec, name, map, sector, dir: dir ?? '0', automap: mode === 'map', runes: mode === 'runes' };
+  return { spec, name, map, sector, dir: dir ?? '0', automap: mode === 'map', runes: mode === 'runes', screen: mode && mode !== 'map' && mode !== 'runes' ? mode : null };
 }
 
 function newestDump() {
@@ -50,6 +50,7 @@ function captureNative(pos) {
   }
   if (pos.automap) env.SKELDAL_SNAP_AUTOMAP = '1';
   if (pos.runes) env.SKELDAL_SNAP_RUNES = '1';
+  if (pos.screen) env.SKELDAL_SNAP_SCREEN = pos.screen;
   execFileSync(NATIVE_BIN, ['-f', NATIVE_INI], { env, stdio: 'ignore', timeout: 60000 });
   const dump = newestDump();
   if (!dump || dump === before) throw new Error(`native produced no dump for ${pos.name}`);
