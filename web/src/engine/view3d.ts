@@ -1,0 +1,771 @@
+import { placedItemsAt, SD_LEFT_ARC, SD_POSITION, SD_PRIM_VIS, SD_RIGHT_ARC, SD_SEC_VIS, SD_TRANSPARENT, type DungeonMap, type MapSide } from '../formats/map-file';
+
+export const VIEW_WIDTH = 640;
+export const VIEW_HEIGHT = 360;
+export const FRAME_ROWS = 480 - 17;
+
+const MIDDLE_X = 320;
+const MIDDLE_Y = 112;
+const TXT_SIZE_Y = 320;
+const TXT_SIZE_X_3D = 74;
+const TXT_SIZE_X = 500;
+const VIEW3D_X = 4;
+const VIEW3D_Z = 5;
+const START_X1 = 357;
+const START_Y1 = 305;
+const START_X2 = 357;
+const START_Y2 = -150;
+const FACTOR_3D = 3.33;
+const TAB_SIZE_Y = 600;
+const C_YMAP_SIZE = 90;
+const F_YMAP_SIZE = 199;
+const CF_XMAP_SIZE = 7;
+const SHADE_STEPS = 5;
+const CTVR = 128;
+const SD_SPEC = 0x80000;
+const SD_SHIFTUP = 0x80;
+const S_LODKA = 3;
+
+export interface ShadedTexture {
+  width: number;
+  height: number;
+  pixels: Uint8Array;
+  palettes: Uint16Array;
+}
+
+export interface HiColorTexture {
+  width: number;
+  height: number;
+  pixels: Uint16Array;
+}
+
+export interface View3dTextures {
+  main: ReadonlyMap<number, ShadedTexture>;
+  left: ReadonlyMap<number, ShadedTexture>;
+  right: ReadonlyMap<number, ShadedTexture>;
+  archLeft: ReadonlyMap<number, ShadedTexture>;
+  archRight: ReadonlyMap<number, ShadedTexture>;
+  item: ReadonlyMap<number, ShadedTexture>;
+  floor: ReadonlyMap<number, HiColorTexture>;
+  ceil: ReadonlyMap<number, HiColorTexture>;
+}
+
+export interface Rgb {
+  r: number;
+  g: number;
+  b: number;
+}
+
+function idiv(a: number, b: number): number {
+  return Math.trunc(a / b);
+}
+
+export function rgb888(r: number, g: number, b: number): number {
+  return ((r << 7) & 0x7c00) | ((g << 2) & 0x3e0) | (b >> 3);
+}
+
+function rgb555(r: number, g: number, b: number): number {
+  return ((r << 10) | (g << 5) | b) & 0x7fff;
+}
+
+export function paletteShadow(palette: Uint8Array, fade: Rgb): Uint16Array {
+  const out = new Uint16Array(2 * SHADE_STEPS * 256);
+  const keep = (c: number, t: number, j: number) => (t + idiv((c - t) * (3 * SHADE_STEPS - 3 * j - 1), 3 * SHADE_STEPS - 1)) >> 3;
+  for (let j = 0; j < SHADE_STEPS; j++) {
+    for (let i = 0; i < 256; i++) {
+      const r = palette[i * 3] ?? 0;
+      const g = palette[i * 3 + 1] ?? 0;
+      const b = palette[i * 3 + 2] ?? 0;
+      out[j * 256 + i] = rgb555(keep(r, fade.r, j), keep(g, fade.g, j), keep(b, fade.b, j));
+      const dark = (c: number) => idiv(c * (SHADE_STEPS - j), SHADE_STEPS) >> 3;
+      out[(j + SHADE_STEPS) * 256 + i] = rgb555(dark(r), dark(g), dark(b));
+    }
+  }
+  return out;
+}
+
+export function shadedTexture(width: number, height: number, indices: Uint8Array, palette: Uint8Array, fade: Rgb): ShadedTexture {
+  return { width, height, pixels: indices, palettes: paletteShadow(palette, fade) };
+}
+
+export function hiColorTexture(width: number, height: number, indices: Uint8Array, palette: Uint8Array): HiColorTexture {
+  const lut = new Uint16Array(256);
+  for (let i = 0; i < 256; i++) lut[i] = rgb888(palette[i * 3] ?? 0, palette[i * 3 + 1] ?? 0, palette[i * 3 + 2] ?? 0);
+  const pixels = new Uint16Array(width * height);
+  for (let i = 0; i < pixels.length; i++) pixels[i] = lut[indices[i] ?? 0] ?? 0;
+  return { width, height, pixels };
+}
+
+const GEOMETRY_DEPTHS = VIEW3D_Z + 1;
+const geometryX = new Int32Array((VIEW3D_X + 1) * 2 * GEOMETRY_DEPTHS);
+const geometryY = new Int32Array((VIEW3D_X + 1) * 2 * GEOMETRY_DEPTHS);
+
+for (let j = 0; j <= VIEW3D_X; j++) {
+  let x1 = START_X1 + 2 * START_X1 * j;
+  let y1 = START_Y1;
+  let x2 = START_X2 + 2 * START_X1 * j;
+  let y2 = START_Y2;
+  for (let i = 0; i <= VIEW3D_Z; i++) {
+    geometryX[(j * 2) * GEOMETRY_DEPTHS + i] = x1;
+    geometryY[(j * 2) * GEOMETRY_DEPTHS + i] = y1;
+    geometryX[(j * 2 + 1) * GEOMETRY_DEPTHS + i] = x2;
+    geometryY[(j * 2 + 1) * GEOMETRY_DEPTHS + i] = y2;
+    x2 = Math.trunc(x2 - x2 / FACTOR_3D);
+    y2 = Math.trunc(y2 - y2 / FACTOR_3D);
+    x1 = Math.trunc(x1 - x1 / FACTOR_3D);
+    y1 = Math.trunc(y1 - y1 / FACTOR_3D);
+  }
+}
+
+function gx(j: number, edge: number, i: number): number {
+  return geometryX[(j * 2 + edge) * GEOMETRY_DEPTHS + i] ?? 0;
+}
+
+function gy(j: number, edge: number, i: number): number {
+  return geometryY[(j * 2 + edge) * GEOMETRY_DEPTHS + i] ?? 0;
+}
+
+function calcXBuffer(txtSizeX: number, len: number, total: number, scale1: number): Int32Array {
+  const out = new Int32Array(total);
+  let old = -1;
+  let z = -1;
+  for (let i = 0; i < total; i++) {
+    let j: number;
+    if (old > txtSizeX) {
+      if (z === -1) z = i - 3;
+      j = idiv((i - z) * txtSizeX, scale1) + txtSizeX;
+    } else j = idiv(i * txtSizeX, len);
+    out[i] = j - old - 1;
+    old = j;
+  }
+  return out;
+}
+
+function calcYBuffer(txtSizeY: number, len: number, total: number): Int16Array {
+  const out = new Int16Array(total);
+  let old = -1;
+  for (let i = 0; i < total; i++) {
+    const j = idiv(i * txtSizeY, len);
+    out[i] = j - old;
+    old = j;
+  }
+  return out;
+}
+
+interface YInfo {
+  drawline: number;
+  vertSize: number;
+  zoom: Int16Array;
+}
+
+interface XInfo {
+  used: boolean;
+  xpos: number;
+  xpos2: number;
+  pointTotal: number;
+  zoom: Int32Array;
+}
+
+interface FloorRow {
+  row: number;
+  xl: number;
+  size: number;
+  counter: number;
+  textureRow: number;
+}
+
+const EMPTY_ZOOM = new Int32Array(VIEW_WIDTH);
+
+function emptyX(): XInfo {
+  return { used: false, xpos: 0, xpos2: 0, pointTotal: 0, zoom: EMPTY_ZOOM };
+}
+
+const yTable: YInfo[] = [];
+for (let y = 0; y <= VIEW3D_Z; y++) {
+  const vertSize = gy(1, 0, y) - gy(1, 1, y);
+  yTable.push({ drawline: gy(1, 0, y) + MIDDLE_Y, vertSize, zoom: calcYBuffer(TXT_SIZE_Y, vertSize, TAB_SIZE_Y) });
+}
+
+const zTable: XInfo[] = Array.from({ length: VIEW3D_X * VIEW3D_Z }, emptyX);
+for (let y = 0; y < VIEW3D_Z; y++) {
+  for (let x = 0; x < VIEW3D_X; x++) {
+    const entry = zTable[x * VIEW3D_Z + y]!;
+    if (gx(x, 0, y + 1) > MIDDLE_X) continue;
+    const rozdil1 = gx(x, 0, y) - gx(x, 0, y + 1);
+    const rozdil3 = gx(0, 0, y) - gx(0, 0, y + 1);
+    entry.used = true;
+    entry.xpos = MIDDLE_X - gx(x, 0, y);
+    entry.pointTotal = rozdil1;
+    entry.zoom = calcXBuffer(TXT_SIZE_X_3D, rozdil1, VIEW_WIDTH, rozdil3);
+  }
+}
+
+const xTable: XInfo[] = Array.from({ length: VIEW3D_X * (VIEW3D_Z + 1) }, emptyX);
+for (let y = 0; y < VIEW3D_Z + 1; y++) {
+  for (let x = 0; x < VIEW3D_X; x++) {
+    if (x && gx(x - 1, 0, y) > TXT_SIZE_X) {
+      const clobbered = zTable[x * VIEW3D_Z + y];
+      if (clobbered) clobbered.used = false;
+      continue;
+    }
+    const entry = xTable[x * (VIEW3D_Z + 1) + y]!;
+    const rozdil1 = gx(1, 0, y + 1) - gx(0, 0, y + 1);
+    entry.used = true;
+    entry.xpos = MIDDLE_X - gx(x, 0, y + 1);
+    if (x !== 0) entry.xpos2 = VIEW_WIDTH - (entry.xpos + rozdil1);
+    entry.pointTotal = rozdil1;
+    entry.zoom = calcXBuffer(TXT_SIZE_X, rozdil1, VIEW_WIDTH, rozdil1);
+  }
+}
+
+function lateralSeeds(x: number, edge: number): [number, number] {
+  const strd = CF_XMAP_SIZE >> 1;
+  if (x < strd) return [-gx(strd - x, edge, 0), -gx(strd - x - 1, edge, 0)];
+  if (x === strd) return [-gx(0, edge, 0), gx(0, edge, 0)];
+  return [gx(x - strd - 1, edge, 0), gx(x - strd, edge, 0)];
+}
+
+function clampColumn(v: number): number {
+  return v < 0 ? 0 : v > 639 ? 639 : v;
+}
+
+const fTable: FloorRow[] = [];
+for (let x = 0; x < CF_XMAP_SIZE; x++) {
+  for (let y = 0; y < F_YMAP_SIZE; y++) {
+    const y1 = VIEW_HEIGHT - y - MIDDLE_Y;
+    let yp = 1;
+    while (yp < GEOMETRY_DEPTHS * 2 && gy(0, 0, yp) > y1) yp++;
+    const [l, r] = lateralSeeds(x, 0);
+    const xl = clampColumn(idiv(l * (y1 + 1), gy(0, 0, 0)) + MIDDLE_X);
+    const xr = clampColumn(idiv(r * (y1 + 1), gy(0, 0, 0)) + MIDDLE_X);
+    fTable.push({ row: y1 + MIDDLE_Y, xl, size: xr - xl + (xl !== xr ? 1 : 0), counter: y1 - gy(0, 0, yp), textureRow: y1 + MIDDLE_Y - VIEW_HEIGHT + F_YMAP_SIZE });
+  }
+}
+
+const cTable: FloorRow[] = [];
+for (let x = 0; x < CF_XMAP_SIZE; x++) {
+  for (let y = 0; y < C_YMAP_SIZE; y++) {
+    const y1 = y - MIDDLE_Y;
+    let yp = 1;
+    while (yp < GEOMETRY_DEPTHS * 2 && gy(0, 1, yp) < y1) yp++;
+    const [l, r] = lateralSeeds(x, 1);
+    const xl = clampColumn(idiv(l * (y1 - 2), gy(0, 1, 0)) + MIDDLE_X);
+    const xr = clampColumn(idiv(r * (y1 - 2), gy(0, 1, 0)) + MIDDLE_X);
+    cTable.push({ row: y1 + MIDDLE_Y, xl, size: xr - xl + (xl !== xr ? 1 : 0), counter: gy(0, 1, yp) - y1, textureRow: y1 + MIDDLE_Y });
+  }
+}
+
+export function sideWallVisible(lateral: number, depth: number): boolean {
+  return zTable[Math.abs(lateral) * VIEW3D_Z + depth]?.used ?? false;
+}
+
+export function frontWallVisible(lateral: number, depth: number): boolean {
+  return xTable[Math.abs(lateral) * (VIEW3D_Z + 1) + depth]?.used ?? false;
+}
+
+export class Frame {
+  readonly pixels = new Uint16Array(VIEW_WIDTH * FRAME_ROWS);
+
+  fill(color: number, fromRow = 0, toRow = VIEW_HEIGHT): void {
+    this.pixels.fill(color, fromRow * VIEW_WIDTH, toRow * VIEW_WIDTH);
+  }
+
+  fillRect(x1: number, y1: number, x2: number, y2: number, color: number): void {
+    const top = Math.max(0, Math.min(y1, y2));
+    const bottom = Math.min(FRAME_ROWS - 1, Math.max(y1, y2));
+    const left = Math.max(0, Math.min(x1, x2));
+    const right = Math.min(VIEW_WIDTH - 1, Math.max(x1, x2));
+    for (let y = top; y <= bottom; y++) this.pixels.fill(color, y * VIEW_WIDTH + left, y * VIEW_WIDTH + right + 1);
+  }
+
+  toRgba(rows = VIEW_HEIGHT + 1): Uint8ClampedArray<ArrayBuffer> {
+    const out = new Uint8ClampedArray(new ArrayBuffer(VIEW_WIDTH * rows * 4));
+    for (let i = 0; i < VIEW_WIDTH * rows; i++) {
+      const c = this.pixels[i] ?? 0;
+      const r = (c >> 10) & 31;
+      const g = (c >> 5) & 31;
+      const b = c & 31;
+      out[i * 4] = (r << 3) | (r >> 2);
+      out[i * 4 + 1] = (g << 3) | (g >> 2);
+      out[i * 4 + 2] = (b << 3) | (b >> 2);
+      out[i * 4 + 3] = 255;
+    }
+    return out;
+  }
+}
+
+interface Zoom {
+  row: number;
+  column: number;
+  step: 1 | -1;
+  texture: ShadedTexture;
+  start: number;
+  end: number;
+  xzoom: Int32Array;
+  xzoomStart: number;
+  yzoom: Int16Array;
+  palette: number;
+  ycount: number;
+  xmax: number;
+}
+
+function sikma(frame: Frame, z: Zoom): void {
+  const { pixels } = z.texture;
+  const palettes = z.texture.palettes;
+  let row = z.row;
+  let pixmap = z.start;
+  let yi = 0;
+  for (let cy = z.ycount & 0xffff; cy > 0 && pixmap < z.end && row >= 0; cy--) {
+    let xi = z.xzoomStart;
+    let column = z.column;
+    let p = pixmap;
+    for (let cx = z.xmax & 0xffff; cx > 0; cx--) {
+      const pb = pixels[p++] ?? 0;
+      p += z.xzoom[xi++] ?? 0;
+      if (pb === 1) break;
+      if (pb !== 0 && row < FRAME_ROWS && column >= 0 && column < VIEW_WIDTH) frame.pixels[row * VIEW_WIDTH + column] = palettes[z.palette + pb] ?? 0;
+      column += z.step;
+    }
+    pixmap += z.texture.width * (z.yzoom[yi++] ?? 0);
+    row--;
+  }
+}
+
+function paletteBase(depth: number, dark: boolean): number {
+  return (depth + (dark ? SHADE_STEPS : 0)) * 256;
+}
+
+export function showCel(frame: Frame, celx: number, cely: number, texture: ShadedTexture | undefined, xofs: number, yofs: number, rev: number, dark: boolean): void {
+  if (!texture) return;
+  const plac = rev >> 5;
+  rev &= 3;
+  const x3d = zTable[Math.abs(celx) * VIEW3D_Z + cely];
+  const x0d = zTable[cely];
+  if (!x3d?.used || !x0d) return;
+  const yd = yTable[cely]!;
+  const yp = yTable[cely + 1]!;
+  const txtsx = texture.width;
+  const txtsy = texture.height;
+  if (rev < 2) {
+    xofs -= idiv((txtsx >> 1) * TXT_SIZE_X, TXT_SIZE_X_3D);
+    yofs -= txtsy >> 1;
+  }
+  rev &= 1;
+  const yss = idiv((gy(0, 0, cely) - gy(0, 0, cely + 1)) * xofs, TXT_SIZE_X);
+  const ysd = idiv((gy(0, 1, cely) - gy(0, 1, cely + 1)) * xofs, TXT_SIZE_X);
+  yofs = idiv(yofs * (yd.vertSize - yss + ysd), TXT_SIZE_Y) + yss;
+  xofs = idiv(xofs * x3d.pointTotal, TXT_SIZE_X);
+  let realsx: number;
+  if (txtsx > x3d.pointTotal && celx) {
+    realsx = idiv(txtsx * x0d.pointTotal, TXT_SIZE_X_3D);
+    realsx += x3d.pointTotal - x0d.pointTotal;
+  } else realsx = idiv(txtsx * x3d.pointTotal, TXT_SIZE_X_3D);
+  let realsy = idiv(txtsy * yd.vertSize, TXT_SIZE_Y) - 1;
+  let x = x3d.xpos + xofs;
+  if (-x > realsx) return;
+  let p = 0;
+  const end = txtsx * txtsy;
+  let i = 0;
+  while (x < 0) {
+    p += (x3d.zoom[i++] ?? 0) + 1;
+    realsx--;
+    x++;
+  }
+  if (x + realsx > VIEW_WIDTH) realsx = VIEW_WIDTH - x;
+  if (realsx <= 0) return;
+  yofs = yd.drawline - yofs;
+  yofs += plac === 1 ? -yp.vertSize + gy(0, 0, cely + 1) - gy(0, 0, cely) : plac === 2 ? yd.vertSize : 0;
+  if (yofs > VIEW_HEIGHT) {
+    const r = yofs - VIEW_HEIGHT;
+    if (r > realsy) return;
+    p += txtsx * idiv(r * txtsy, realsy);
+    realsy -= r;
+    yofs = VIEW_HEIGHT;
+  }
+  if (yofs - realsy < 0) realsy = yofs;
+  sikma(frame, {
+    row: yofs,
+    column: rev ? 639 - x : x,
+    step: rev ? -1 : 1,
+    texture,
+    start: p,
+    end,
+    xzoom: x3d.zoom,
+    xzoomStart: i,
+    yzoom: yd.zoom,
+    palette: paletteBase(cely, dark),
+    ycount: realsy + 1,
+    xmax: realsx,
+  });
+}
+
+export function showCel2(frame: Frame, celx: number, cely: number, texture: ShadedTexture | undefined, xofs: number, yofs: number, rev: number, dark: boolean): void {
+  if (!texture) return;
+  const plac = rev >> 5;
+  rev &= 3;
+  if (rev === 2) celx = -celx;
+  const x3d = xTable[Math.abs(celx) * (VIEW3D_Z + 1) + cely];
+  if (!x3d?.used) return;
+  const yd = yTable[cely + 1]!;
+  const txtsx = texture.width;
+  const txtsy = texture.height;
+  if (!rev) {
+    xofs -= txtsx >> 1;
+    yofs -= txtsy >> 1;
+  }
+  yofs = idiv(yofs * yd.vertSize, TXT_SIZE_Y);
+  xofs = idiv(xofs * x3d.pointTotal, TXT_SIZE_X);
+  let realsx = idiv(txtsx * x3d.pointTotal, TXT_SIZE_X);
+  let realsy = idiv(txtsy * yd.vertSize, TXT_SIZE_Y);
+  let x = (celx <= 0 ? x3d.xpos : x3d.xpos2) + xofs;
+  if (-x > realsx) return;
+  let p = 0;
+  const end = txtsx * txtsy;
+  let i = 0;
+  while (x < 0) {
+    p += (x3d.zoom[i++] ?? 0) + 1;
+    realsx--;
+    x++;
+  }
+  if (x + realsx > VIEW_WIDTH) realsx = VIEW_WIDTH - x;
+  if (realsx <= 0) return;
+  yofs = yd.drawline - yofs;
+  yofs += plac === 1 ? -yd.vertSize : plac === 2 ? yd.vertSize : 0;
+  if (yofs > VIEW_HEIGHT) {
+    const r = yofs - VIEW_HEIGHT;
+    if (r > realsy) return;
+    realsy -= r;
+    p += txtsx * idiv(r * txtsy, realsy + r);
+    yofs = VIEW_HEIGHT;
+  }
+  if (yofs - realsy < 0) realsy = yofs;
+  sikma(frame, {
+    row: yofs,
+    column: rev === 2 ? 639 - x : x,
+    step: rev === 2 ? -1 : 1,
+    texture,
+    start: p,
+    end,
+    xzoom: x3d.zoom,
+    xzoomStart: 0,
+    yzoom: yd.zoom,
+    palette: paletteBase(cely, dark),
+    ycount: realsy + 1,
+    xmax: realsx,
+  });
+}
+
+function fcdraw(frame: Frame, texture: HiColorTexture, table: readonly FloorRow[], start: number): void {
+  for (let t = start; t < table.length; t++) {
+    const entry = table[t]!;
+    if (entry.row >= 0 && entry.row < FRAME_ROWS) {
+      const src = entry.textureRow * texture.width + entry.xl;
+      const dst = entry.row * VIEW_WIDTH + entry.xl;
+      for (let k = 0; k < entry.size; k++) frame.pixels[dst + k] = texture.pixels[src + k] ?? 0;
+    }
+    if (entry.counter === 0) return;
+  }
+}
+
+export function drawFloorCeil(frame: Frame, celx: number, cely: number, ceiling: boolean, texture: HiColorTexture | undefined): void {
+  if (!texture) return;
+  if (!ceiling) {
+    let y = VIEW_HEIGHT - MIDDLE_Y - gy(0, 0, cely) + 1;
+    if (y < 1) y = 1;
+    fcdraw(frame, texture, fTable, (celx + 3) * F_YMAP_SIZE + y);
+  } else {
+    let y = gy(0, 1, cely) + MIDDLE_Y + 1;
+    if (y < 0) y = 0;
+    fcdraw(frame, texture, cTable, (celx + 3) * C_YMAP_SIZE + y);
+  }
+}
+
+export interface MapPoint {
+  x: number;
+  y: number;
+  scale: number;
+}
+
+export function mapPos(celx: number, cely: number, posx: number, posy: number, posz: number): MapPoint {
+  let negate = false;
+  if (celx < 0) {
+    negate = true;
+    posx = CTVR - posx;
+    celx = -celx;
+  }
+  const p1 = gy(0, 0, cely) - gy(0, 1, cely);
+  const p2 = gy(0, 0, cely + 1) - gy(0, 1, cely + 1);
+  const scale = idiv(posy * (p2 - p1), CTVR) + p1;
+  const y = gy(0, 0, cely) - idiv(posy * (gy(0, 0, cely) - gy(0, 0, cely + 1)), CTVR) - idiv(scale * posz, CTVR);
+  const xr = gx(celx, 0, cely) - idiv(posy * (gx(celx, 0, cely) - gx(celx, 0, cely + 1)), CTVR);
+  const xl = celx ? gx(celx - 1, 0, cely) - idiv(posy * (gx(celx - 1, 0, cely) - gx(celx - 1, 0, cely + 1)), CTVR) : -xr;
+  let x = xl + idiv((xr - xl) * posx, CTVR);
+  if (negate) x = -x;
+  return { x: x + MIDDLE_X, y: y + MIDDLE_Y, scale };
+}
+
+function enemyDraw(frame: Frame, texture: ShadedTexture, x0: number, row0: number, palette: number, scale: number, maxspace: number, clipl: number, clipr: number): void {
+  if (maxspace >= 470 || scale <= 0) return;
+  const pcx = texture.width;
+  const rows: number[] = [];
+  let rwofs = pcx * (texture.height - 1);
+  let accu = 0;
+  for (let sp = maxspace; sp > 0 && rwofs >= 0; sp--) {
+    rows.push(rwofs);
+    accu += 320;
+    while (accu >= scale && rwofs >= 0) {
+      accu -= scale;
+      rwofs -= pcx;
+    }
+  }
+  const columns: number[] = [];
+  let ofs = 0;
+  accu = 0;
+  while (ofs < pcx) {
+    columns.push(ofs);
+    accu += 320;
+    while (accu >= scale) {
+      accu -= scale;
+      ofs++;
+    }
+  }
+  if (clipl > columns.length) return;
+  rows.forEach((rowOffset, yi) => {
+    const row = row0 - yi;
+    if (row < 0 || row >= FRAME_ROWS) return;
+    for (let xi = clipl; xi < clipr && xi < columns.length; xi++) {
+      const p = texture.pixels[rowOffset + columns[xi]!] ?? 0;
+      if (p === 0) continue;
+      const column = x0 + xi - clipl;
+      if (column >= VIEW_WIDTH) continue;
+      const at = row * VIEW_WIDTH + column;
+      frame.pixels[at] = p === 1 ? ((frame.pixels[at] ?? 0) & 0x7bde) >> 1 : (texture.palettes[palette + p] ?? 0);
+    }
+  });
+}
+
+const ITEMS_INDEX_TAB: readonly (readonly [number, number])[] = [
+  [0, 0],
+  [-1, 3],
+  [1, 7],
+  [-1, 7],
+  [1, 10],
+  [-1, 10],
+  [0, 10],
+  [-2, 15],
+];
+
+export function drawItem(frame: Frame, celx: number, cely: number, posx: number, posy: number, texture: ShadedTexture | undefined, index: number, dark: boolean): void {
+  if (!texture) return;
+  const [randx, randy] = ITEMS_INDEX_TAB[7 - (index & 7)]!;
+  const pos = mapPos(celx, cely, 42 * posx + 42 + randx, 72 * posy + randy, 0);
+  let x = pos.x - idiv(idiv(texture.width, 2) * pos.scale, 320);
+  let clipl = 0;
+  if (x < 0) {
+    clipl = -x;
+    x = 0;
+  }
+  const clipr = VIEW_WIDTH - x;
+  if (clipr > 0) enemyDraw(frame, texture, x, pos.y, paletteBase(cely, dark), pos.scale, pos.y, clipl, clipr);
+}
+
+const ENTER_TAB: readonly (readonly number[])[] = [
+  [4, 3, 3, 3, 3, 3, 3, 3, 4],
+  [4, 3, 3, 2, 3, 2, 3, 3, 4],
+  [4, 3, 3, 2, 4, 2, 3, 3, 4],
+  [4, 3, 1, 1, 4, 1, 1, 3, 4],
+  [4, 1, 1, 1, 4, 1, 1, 1, 4],
+];
+
+export type Minimap = number[][];
+
+export function createMinimap(map: DungeonMap, sector: number, direction: number): Minimap {
+  const minimap: Minimap = Array.from({ length: VIEW3D_Z + 1 }, () => new Array<number>(VIEW3D_X * 2 + 1).fill(0));
+  const dirs = [(direction - 1) & 3, direction, (direction + 1) & 3];
+  let enter = 0;
+  const stepNext = (s: number, d: number) => map.sectors[s]?.stepNext[d] ?? 0;
+  const sideFlags = (s: number, d: number) => map.sides[s * 4 + d]?.flags ?? 0;
+  const enterAt = (y: number, x: number) => ENTER_TAB[y]?.[x] ?? 0;
+
+  function visit(s: number, itrx: number, itry: number): void {
+    if (itrx === VIEW3D_X && itry === 0) enter = 0;
+    if (itrx < 0 || itrx > VIEW3D_X * 2 || itry > VIEW3D_Z) return;
+    const row = minimap[itry]!;
+    if (row[itrx]) return;
+    row[itrx] = s;
+    if (itrx <= VIEW3D_X) {
+      const next = stepNext(s, dirs[0]!);
+      if (next && sideFlags(s, dirs[0]!) & SD_TRANSPARENT && enter >= 0) {
+        const saved = enter;
+        enter = -enterAt(itry, itrx);
+        visit(next, itrx - 1, itry);
+        enter = saved;
+      }
+    }
+    if (itrx >= VIEW3D_X) {
+      const next = stepNext(s, dirs[2]!);
+      if (next && sideFlags(s, dirs[2]!) & SD_TRANSPARENT && enter <= 0) {
+        const saved = enter;
+        enter = enterAt(itry, itrx);
+        visit(next, itrx + 1, itry);
+        enter = saved;
+      }
+    }
+    const next = stepNext(s, dirs[1]!);
+    if (next && sideFlags(s, dirs[1]!) & SD_TRANSPARENT) {
+      const saved = enter;
+      enter -= Number(enter > 0) - Number(enter < 0);
+      visit(next, itrx, itry + 1);
+      enter = saved;
+    }
+  }
+
+  visit(sector, VIEW3D_X, 0);
+  return minimap;
+}
+
+const POSSX = [0, 1, 1, 0] as const;
+const POSSY = [1, 1, 0, 0] as const;
+
+export function floorCeilNumber(map: DungeonMap, viewSector: number, direction: number, s: number, floor: boolean, animCounter: number): number {
+  const data = map.sectors[s];
+  if (!data) return 0;
+  const basic = floor ? data.floor : data.ceil;
+  const flags = data.flags ?? 0;
+  const mode = floor ? flags & 0xf : flags >> 4;
+  const here = map.sectors[viewSector];
+  const xy = (here?.x ?? 0) + (here?.y ?? 0);
+  if (mode & 0x8) return basic + (animCounter % ((mode & 0x7) + 1));
+  switch (mode) {
+    case 1:
+      return basic + ((xy + direction) & 1);
+    case 2:
+      return basic + (direction & 1);
+    case 3:
+      return basic + (direction & 1) * 2 + ((xy + (direction >> 1)) & 1);
+    case 4:
+      return basic + direction;
+    case 5:
+      return basic + direction * 2 + ((xy + (direction >> 1)) & 1);
+    default:
+      return basic;
+  }
+}
+
+export interface SceneOptions {
+  map: DungeonMap;
+  textures: View3dTextures;
+  sector: number;
+  direction: number;
+  animCounter?: number;
+}
+
+export function renderScene(frame: Frame, { map, textures, sector, direction, animCounter = 0 }: SceneOptions): Minimap {
+  const minimap = createMinimap(map, sector, direction);
+  const dirs = [(direction - 1) & 3, direction, (direction + 1) & 3] as const;
+  const backColor = rgb888(map.fadeColor.r, map.fadeColor.g, map.fadeColor.b);
+  const shaded = (s: number) => map.sectors[s]?.shaded ?? false;
+  const side = (s: number, d: number): MapSide | undefined => map.sides[s * 4 + d];
+  let leftShiftup = 0;
+  let rightShiftup = 0;
+
+  frame.fill(backColor);
+  for (let i = -VIEW3D_X + 1; i < VIEW3D_X; i++) {
+    const s = minimap[VIEW3D_Z - 1]![VIEW3D_X + i]!;
+    if (s && shaded(s)) backClear(frame, i, 0);
+  }
+
+  function drawBasicFloor(celx: number, cely: number, s: number): void {
+    const data = map.sectors[s];
+    if (!data) return;
+    if (data.floor) drawFloorCeil(frame, celx, cely, false, textures.floor.get(floorCeilNumber(map, sector, direction, s, true, animCounter)));
+    if (data.ceil) drawFloorCeil(frame, celx, cely, true, textures.ceil.get(floorCeilNumber(map, sector, direction, s, false, animCounter)));
+  }
+
+  function drawBasicSector(celx: number, cely: number, s: number, dark: boolean): void {
+    let q = side(s, dirs[1]);
+    if (q && cely < VIEW3D_Z) {
+      const obl = (q.oblouk & 0xf) + (q.primAnim >> 4);
+      if (q.flags & SD_LEFT_ARC && obl) showCel2(frame, celx, cely, textures.archLeft.get(obl), 0, 0, 1, dark);
+      if (q.flags & SD_RIGHT_ARC && q.oblouk & 0x0f) showCel2(frame, celx, cely, textures.archRight.get(obl), 0, 0, 2, dark);
+      if (q.flags & SD_PRIM_VIS && q.prim) showCel2(frame, celx, cely, textures.main.get(q.prim + (q.primAnim >> 4)), 0, 0, 1 + (q.oblouk & SD_POSITION), dark);
+      if (q.flags & SD_SEC_VIS && q.sec) {
+        const texture = textures.main.get(q.sec + (q.secAnim >> 4));
+        if (q.sideTag & SD_SHIFTUP) {
+          if (cely !== 0) showCel2(frame, celx, cely - 1, texture, 0, 0, 1, dark);
+        } else showCel2(frame, celx, cely, texture, ((q.xsec ?? 0) & 0xff) << 1, ((q.ysec ?? 0) & 0xff) << 1, 0, dark);
+      }
+    }
+    if (celx <= 0) {
+      q = side(s, dirs[0]);
+      if (leftShiftup) {
+        showCel(frame, celx, cely, textures.left.get(leftShiftup), 0, 0, 2, dark);
+        leftShiftup = 0;
+      }
+      if (q && q.flags & SD_PRIM_VIS && q.prim) showCel(frame, -celx, cely, textures.left.get(q.prim + (q.primAnim >> 4)), 0, 0, 2 + (q.oblouk & SD_POSITION), dark);
+      if (q && q.flags & SD_SEC_VIS && q.sec) {
+        const index = q.sec + (q.secAnim >> 4);
+        if (q.sideTag & SD_SHIFTUP) leftShiftup = celx !== 0 ? index : 0;
+        else if (q.flags & SD_SPEC) showCel(frame, celx, cely, textures.left.get(index), 0, 0, 2, dark);
+        else showCel(frame, celx, cely, textures.left.get(index), ((q.xsec ?? 0) & 0xff) << 1, ((q.ysec ?? 0) & 0xff) << 1, 0, dark);
+      }
+    }
+    if (celx >= 0) {
+      q = side(s, dirs[2]);
+      if (rightShiftup) {
+        showCel(frame, celx, cely, textures.right.get(rightShiftup), 0, 0, 3, dark);
+        rightShiftup = 0;
+      }
+      if (q && q.flags & SD_PRIM_VIS && q.prim) showCel(frame, celx, cely, textures.right.get(q.prim + (q.primAnim >> 4)), 0, 0, 3 + (q.oblouk & SD_POSITION), dark);
+      if (q && q.flags & SD_SEC_VIS && q.sec) {
+        const index = q.sec + (q.secAnim >> 4);
+        if (q.sideTag & SD_SHIFTUP) rightShiftup = celx !== 0 ? index : 0;
+        else if (q.flags & SD_SPEC) showCel(frame, celx, cely, textures.right.get(index), 0, 0, 3, dark);
+        else showCel(frame, celx, cely, textures.right.get(index), 500 - (((q.xsec ?? 0) & 0xff) << 1), ((q.ysec ?? 0) & 0xff) << 1, 1, dark);
+      }
+    }
+  }
+
+  function drawPlacedItems(celx: number, cely: number, s: number, dark: boolean): void {
+    const count = cely === 0 ? 2 : 4;
+    for (let i = 0; i < count; i++) {
+      const pile = placedItemsAt(map, s, (i + direction) & 3);
+      pile.forEach((item, k) => {
+        if (item > 0) drawItem(frame, celx, cely, POSSX[i]!, POSSY[i]!, textures.item.get(item), k, dark);
+      });
+    }
+  }
+
+  function drawSector(celx: number, cely: number, s: number): void {
+    const dark = shaded(s);
+    drawBasicFloor(celx, cely, s);
+    drawBasicSector(celx, cely, s, dark);
+    if (map.sectors[s]?.sectorType !== S_LODKA || cely === 0) drawPlacedItems(celx, cely, s, dark);
+  }
+
+  for (let i = VIEW3D_Z - 1; i >= 0; i--) {
+    const row = minimap[i]!;
+    leftShiftup = 0;
+    rightShiftup = 0;
+    for (let j = VIEW3D_X - 1; j >= 0; j--) {
+      const right = row[VIEW3D_X + j]!;
+      if (right) drawSector(j, i, right);
+      const left = j ? row[VIEW3D_X - j]! : 0;
+      if (left) drawSector(-j, i, left);
+    }
+  }
+  return minimap;
+}
+
+function backClear(frame: Frame, celx: number, color: number): void {
+  const y1 = gy(0, 0, VIEW3D_Z) + MIDDLE_Y;
+  const y2 = gy(0, 1, VIEW3D_Z) + MIDDLE_Y;
+  let x2 = gx(0, 1, VIEW3D_Z) + MIDDLE_X;
+  let x1 = -gx(0, 1, VIEW3D_Z) + MIDDLE_X;
+  const xc = (x2 - x1 + 2) * celx;
+  x1 = x1 + xc - 1;
+  x2 = x2 + xc;
+  if (x1 < 0) x1 = 0;
+  if (x2 > VIEW_WIDTH) x2 = VIEW_WIDTH;
+  if (x1 < x2) frame.fillRect(x1, y1, x2, y2, color);
+}

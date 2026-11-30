@@ -19,6 +19,7 @@ import { decodePcx, flipImageDataHorizontally, pcxToImageData } from './codecs/p
 import { readSave } from './game/save';
 import { parseSnapshotParam, uploadSnapshot, type SnapshotRequest } from './platform/snapshot';
 import { computeAttributeRanges } from './game/attribute-wheel';
+import { hiColorTexture, shadedTexture, type HiColorTexture, type Rgb, type ShadedTexture, type View3dTextures } from './engine/view3d';
 
 const START_MAP = 'LESPRED.MAP'; // skeldal.c: default_map, the real new-game starting map
 
@@ -289,9 +290,39 @@ function loadItemTextures(archive: DDLArchive, itemAppearance: readonly (string 
   return textures;
 }
 
+function loadRasterSet<T>(archive: DDLArchive, names: readonly (string | null)[], build: (width: number, height: number, indices: Uint8Array, palette: Uint8Array) => T): ReadonlyMap<number, T> {
+  const textures = new Map<number, T>();
+  names.forEach((name, i) => {
+    if (!name || name.toUpperCase() === EMPTY_TEXTURE_NAME) return;
+    const raw = archive.extract(name);
+    if (!raw) return;
+    const { width, height, indices } = decodePcx(raw);
+    textures.set(i + 1, build(width, height, indices, raw.subarray(raw.length - 768)));
+  });
+  return textures;
+}
+
+function loadRasterTextures(archive: DDLArchive, map: DungeonMap, itemAppearance: readonly (string | null)[]): View3dTextures {
+  const fade: Rgb = map.fadeColor;
+  const shaded = (names: readonly (string | null)[]): ReadonlyMap<number, ShadedTexture> =>
+    loadRasterSet(archive, names, (width, height, indices, palette) => shadedTexture(width, height, indices, palette, fade));
+  const hiColor = (names: readonly string[]): ReadonlyMap<number, HiColorTexture> => loadRasterSet(archive, names, hiColorTexture);
+  return {
+    main: shaded(map.mainTextures),
+    left: shaded(map.leftTextures),
+    right: shaded(map.rightTextures),
+    archLeft: shaded(map.archLeftTextures),
+    archRight: shaded(map.archRightTextures),
+    item: shaded(itemAppearance),
+    floor: hiColor(map.floorTextures),
+    ceil: hiColor(map.ceilTextures),
+  };
+}
+
 function loadDungeonTextures(archive: DDLArchive, map: DungeonMap, itemAppearance: readonly (string | null)[]): DungeonTextureSet {
   const doubleKey = doubleColorkeyMainTextureIndices(map);
   return orientWallTextures({
+    raster: loadRasterTextures(archive, map, itemAppearance),
     main: loadTextureSet(archive, map.mainTextures, WALL_TRANSPARENT_INDEX, doubleKey),
     left: loadTextureSet(archive, map.leftTextures, SIDE_WALL_TRANSPARENT_INDICES),
     right: loadTextureSet(archive, map.rightTextures, SIDE_WALL_TRANSPARENT_INDICES),

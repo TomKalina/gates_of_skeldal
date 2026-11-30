@@ -15,6 +15,7 @@ import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SI
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
 import { MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroHost, type MacroTable } from './macros';
 import type { Mob } from './mobs';
+import { Frame, renderScene, VIEW_HEIGHT, VIEW_WIDTH, type View3dTextures } from '../engine/view3d';
 
 export interface DungeonTextureSet {
   main: ReadonlyMap<number, ImageData>;
@@ -32,6 +33,7 @@ export interface DungeonTextureSet {
   // from ITEMS.DAT's TITEM.vzhled via items-file.ts.
   item: ReadonlyMap<number, ImageData>;
   mob?: ReadonlyMap<number, ImageData>;
+  raster?: View3dTextures;
 }
 
 export interface Consumable {
@@ -76,7 +78,7 @@ export interface DungeonViewHandle {
 // and bottom bar (matches the chargen action panel's own 102px height).
 const TOPBAR_HEIGHT = 16;
 const BOTTOM_BAR_HEIGHT = 102;
-const VIEWPORT = { x: 0, y: TOPBAR_HEIGHT, width: 640, height: 480 - TOPBAR_HEIGHT - BOTTOM_BAR_HEIGHT };
+const VIEWPORT = { x: 0, y: TOPBAR_HEIGHT + 1, width: VIEW_WIDTH, height: VIEW_HEIGHT };
 const BOTTOM_BAR = { x: 0, y: 480 - BOTTOM_BAR_HEIGHT, width: 640, height: BOTTOM_BAR_HEIGHT };
 
 // Phase B2: real wall geometry (perspective.ts's calcPoints/wallCellBounds,
@@ -728,6 +730,29 @@ export function runDungeonView(
       drawHeldItemCursor();
       return;
     }
+    const grid = computeVisibleGrid(state.map, state.sector, state.direction);
+    if (textures.raster) drawRasterView(textures.raster, grid);
+    else drawCanvasView(grid);
+
+    drawTopBar();
+    drawBottomBar();
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, TOPBAR_HEIGHT, canvas.width, 1);
+    ctx.fillRect(0, BOTTOM_BAR.y - 1, canvas.width, 1);
+    drawHeldItemCursor();
+    drawEnding();
+  }
+
+  const frame = new Frame();
+  const frameImage = new ImageData(VIEW_WIDTH, VIEW_HEIGHT);
+  function drawRasterView(raster: View3dTextures, grid: readonly ViewCell[]): void {
+    renderScene(frame, { map: state.map, textures: raster, sector: state.sector, direction: state.direction });
+    frameImage.data.set(frame.toRgba(VIEW_HEIGHT));
+    ctx.putImageData(frameImage, VIEWPORT.x, VIEWPORT.y);
+    for (const cell of grid) drawMobs(cell);
+  }
+
+  function drawCanvasView(grid: readonly ViewCell[]): void {
     // Sky-colored, not black: drawFloorCeilBase's single fallback split (see
     // its own comment) is derived from the *nearest* center-column cell, so
     // a farther no-ceiling cell newly exposed through an opened passage
@@ -737,8 +762,6 @@ export function runDungeonView(
     // fallback instead of reading as a stark rendering hole.
     ctx.fillStyle = '#223';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-    const grid = computeVisibleGrid(state.map, state.sector, state.direction);
 
     const centerColumn = grid.filter((cell) => cell.lateral === 0).sort((a, b) => a.depth - b.depth);
     const nearestCell = centerColumn[0];
@@ -757,14 +780,6 @@ export function runDungeonView(
       drawFloorItems(cell);
       drawMobs(cell);
     }
-
-    drawTopBar();
-    drawBottomBar();
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, TOPBAR_HEIGHT, canvas.width, 1);
-    ctx.fillRect(0, BOTTOM_BAR.y - 1, canvas.width, 1);
-    drawHeldItemCursor();
-    drawEnding();
   }
 
   function drawEnding(): void {
