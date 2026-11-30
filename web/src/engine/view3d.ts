@@ -1,3 +1,5 @@
+import { enemyFace } from '../game/mob-world';
+import type { Mob } from '../game/mobs';
 import { placedItemsAt, SD_LEFT_ARC, SD_POSITION, SD_PRIM_VIS, SD_RIGHT_ARC, SD_SEC_VIS, SD_TRANSPARENT, type DungeonMap, type MapSide } from '../formats/map-file';
 
 export const VIEW_WIDTH = 640;
@@ -48,6 +50,7 @@ export interface View3dTextures {
   item: ReadonlyMap<number, ShadedTexture>;
   floor: ReadonlyMap<number, HiColorTexture>;
   ceil: ReadonlyMap<number, HiColorTexture>;
+  mobs?: ReadonlyMap<string, MobSprites>;
 }
 
 export interface Rgb {
@@ -544,6 +547,148 @@ function enemyDraw(frame: Frame, texture: ShadedTexture, x0: number, row0: numbe
   });
 }
 
+export interface SpriteFrame {
+  width: number;
+  height: number;
+  pixels: Uint8Array;
+}
+
+export interface MobSprites {
+  frames: readonly (SpriteFrame | undefined)[];
+  palettes: readonly Uint16Array[];
+}
+
+export interface SceneMobs {
+  mobs: readonly Mob[];
+  mobMap: Uint8Array;
+  sprites: (mob: Mob) => MobSprites | undefined;
+}
+
+function enemyDrawTransp(frame: Frame, texture: SpriteFrame, x0: number, row0: number, palette: Uint16Array, base: number, scale: number, maxspace: number, clipl: number, clipr: number, mirror: boolean): void {
+  if (maxspace >= 470 || scale <= 0) return;
+  const pcx = texture.width;
+  const rows: number[] = [];
+  let rwofs = pcx * (texture.height - 1);
+  let accu = 0;
+  for (let sp = maxspace; sp > 0 && rwofs >= 0; sp--) {
+    rows.push(rwofs);
+    accu += 320;
+    while (accu >= scale && rwofs >= 0) {
+      accu -= scale;
+      rwofs -= pcx;
+    }
+  }
+  const columns: number[] = [];
+  accu = 0;
+  if (mirror) {
+    for (let ofs = pcx - 1; ofs >= 0; ) {
+      columns.push(ofs);
+      accu += 320;
+      while (accu >= scale) {
+        accu -= scale;
+        ofs--;
+      }
+    }
+  } else {
+    for (let ofs = 0; ofs < pcx; ) {
+      columns.push(ofs);
+      accu += 320;
+      while (accu >= scale) {
+        accu -= scale;
+        ofs++;
+      }
+    }
+  }
+  if (clipl > columns.length) return;
+  rows.forEach((rowOffset, yi) => {
+    const row = row0 - yi;
+    if (row < 0 || row >= FRAME_ROWS) return;
+    for (let xi = clipl; xi < clipr && xi < columns.length; xi++) {
+      const p = texture.pixels[rowOffset + columns[xi]!] ?? 0;
+      if (p === 0) continue;
+      const column = x0 + xi - clipl;
+      if (column < 0 || column >= VIEW_WIDTH) continue;
+      const at = row * VIEW_WIDTH + column;
+      const color = palette[base + p] ?? 0;
+      frame.pixels[at] = p & 0x80 ? (((frame.pixels[at] ?? 0) & 0x7bde) + (color & 0x7bde)) >> 1 : color;
+    }
+  });
+}
+
+interface Clip {
+  left: number;
+  right: number;
+}
+
+export function mobClip(celx: number, cely: number, lc: number, rc: number): Clip {
+  let left = 0;
+  let right = 640;
+  if (celx >= 0) {
+    if (rc) {
+      const x = gx(celx, 0, cely) + MIDDLE_X;
+      const xs = gx(celx, 0, cely) - gx(celx, 0, cely + 1);
+      right = x - idiv(rc * xs, TXT_SIZE_X_3D);
+      if (right > 640) right = 640;
+    }
+    if (celx > 0 && lc) {
+      left = gx(celx - 1, 0, cely) + MIDDLE_X;
+      if (left > right) left = right;
+    }
+  }
+  if (celx <= 0) {
+    if (lc) {
+      const cc = -celx;
+      const x = -gx(cc, 0, cely) + MIDDLE_X;
+      const xs = gx(cc, 0, cely) - gx(cc, 0, cely + 1);
+      left = x + idiv(lc * xs, TXT_SIZE_X_3D);
+      if (left < 0) left = 0;
+    }
+    if (celx < 0 && rc) {
+      right = -gx(-celx - 1, 0, cely) + MIDDLE_X;
+      if (right < left) right = left;
+    }
+  }
+  return { left, right };
+}
+
+function getPos(x: number, y: number, dir: number): { posx: number; posy: number } {
+  switch (dir & 3) {
+    case 0:
+      return { posx: x, posy: -y };
+    case 1:
+      return { posx: y, posy: x };
+    case 2:
+      return { posx: -x, posy: y };
+    default:
+      return { posx: -y, posy: -x };
+  }
+}
+
+function drawEnemy(frame: Frame, mob: Mob, sprites: MobSprites, curdir: number, celx: number, cely: number, shiftup: number, clip: Clip, dark: boolean): void {
+  const view = enemyFace(mob, curdir);
+  const texture = sprites.frames[view.face];
+  const palette = sprites.palettes[mob.palette] ?? sprites.palettes[0];
+  if (!texture || !palette) return;
+  let { posx, posy } = getPos(mob.locx - 128, mob.locy - 128, curdir);
+  posx += 64;
+  if (!(shiftup & 0x8)) posy += 32;
+  if (shiftup & 0x1) posy += 128;
+  if (posy < 0 || posy > 127) return;
+  const pos = mapPos(celx, cely, posx, posy, 0);
+  if (((texture.width * pos.scale) / 320) << 16 >> 16 > 640) return;
+  let grcel = cely;
+  if (posy > 64) grcel++;
+  if (grcel) grcel--;
+  let x = pos.x - idiv((mob.adjusting[view.face] ?? 0) * pos.scale, 320);
+  let clipl = 0;
+  if (x < clip.left) {
+    clipl = clip.left - x;
+    x = clip.left;
+  }
+  const clipr = clip.right - x;
+  if (clipr > 0) enemyDrawTransp(frame, texture, x, pos.y, palette, paletteBase(grcel, dark), pos.scale, pos.y + 1, clipl, clipr, view.mirror);
+}
+
 const ITEMS_INDEX_TAB: readonly (readonly [number, number])[] = [
   [0, 0],
   [-1, 3],
@@ -668,9 +813,10 @@ export interface SceneOptions {
   sector: number;
   direction: number;
   animCounter?: number;
+  mobs?: SceneMobs;
 }
 
-export function renderScene(frame: Frame, { map, textures, sector, direction, animCounter = 0 }: SceneOptions): Minimap {
+export function renderScene(frame: Frame, { map, textures, sector, direction, animCounter = 0, mobs }: SceneOptions): Minimap {
   const minimap = createMinimap(map, sector, direction, automappedOf(map));
   const dirs = [(direction - 1) & 3, direction, (direction + 1) & 3] as const;
   const backColor = rgb888(map.fadeColor.r, map.fadeColor.g, map.fadeColor.b);
@@ -746,9 +892,38 @@ export function renderScene(frame: Frame, { map, textures, sector, direction, an
     }
   }
 
+  function drawMob(s: number, curdir: number, celx: number, cely: number, shiftup: number, dark: boolean): void {
+    if (!mobs) return;
+    const num = mobs.mobMap[s] ?? 0;
+    if (!num) return;
+    const clip = mobClip(celx, cely, map.sides[s * 4 + ((curdir + 3) & 3)]?.lclip ?? 0, map.sides[s * 4 + ((curdir + 1) & 3)]?.lclip ?? 0);
+    const p = mobs.mobs[num - 1];
+    if (!p) return;
+    const shift = shiftup | (p.stayStrategy & 0x8);
+    const q = p.next ? mobs.mobs[p.next - 1] : undefined;
+    const draw = (m: Mob) => {
+      const sprites = mobs.sprites(m);
+      if (sprites) drawEnemy(frame, m, sprites, curdir, celx, cely, shift, clip, dark);
+    };
+    if (!q) {
+      draw(p);
+      return;
+    }
+    const p1 = getPos(p.locx - 128, p.locy - 128, curdir).posy;
+    const p2 = getPos(q.locx - 128, q.locy - 128, curdir).posy;
+    if (p1 > p2) {
+      draw(p);
+      draw(q);
+    } else {
+      draw(q);
+      draw(p);
+    }
+  }
+
   function drawSector(celx: number, cely: number, s: number): void {
     const dark = shaded(s);
     drawBasicFloor(celx, cely, s);
+    if ((map.sides[s * 4 + direction]?.flags ?? 0) & SD_TRANSPARENT) drawMob(map.sectors[s]?.stepNext[direction] ?? 0, direction, celx, cely, 1, dark);
     drawBasicSector(celx, cely, s, dark);
     if (map.sectors[s]?.sectorType !== S_LODKA || cely === 0) drawPlacedItems(celx, cely, s, dark);
   }
@@ -762,6 +937,12 @@ export function renderScene(frame: Frame, { map, textures, sector, direction, an
       if (right) drawSector(j, i, right);
       const left = j ? row[VIEW3D_X - j]! : 0;
       if (left) drawSector(-j, i, left);
+    }
+    for (let j = VIEW3D_X - 1; j >= 0; j--) {
+      const right = row[VIEW3D_X + j]!;
+      if (right) drawMob(right, direction, j, i, 0, shaded(right));
+      const left = j ? row[VIEW3D_X - j]! : 0;
+      if (left) drawMob(left, direction, -j, i, 0, shaded(left));
     }
   }
   return minimap;

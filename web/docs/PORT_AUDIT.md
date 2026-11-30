@@ -19,7 +19,7 @@ Status legend:
 | 3D view and chrome | `engine1.c`, `engine2.c`, `builder.c`, drawing in `interfac.c` | PARTIAL. The static 3D view is a software port of the original renderer and matches the native game pixel for pixel at all six compared positions; walk/turn transitions are ported. Missing: mobs, niches, pillars/teleports, boat, `check_autofade`, spell effects, ghost walls, true seeing. |
 | Inventory, items, chargen | `inv.c`, `chargen.c` | PARTIAL. Inventory screen and equip rules are faithful. No consumables, shops, quiver, COMBITEM, weight, current HP/mana/stamina. |
 | Game loop and world | `realgame.c`, `skeldal.c`, `clk_map.c`, `specproc.c`, `macros.c`, `ach_events.c` | PARTIAL. Movement, doors via A_OPEN_CLOSE and map transitions through LOADL work. Map macros are reduced to 3 hard-coded patterns, no timers/survival ticks, no sector types, no map-state persistence. |
-| Enemies | `enemy.c` | MISSING in the real game. Parsers and BFS exist, run only in the `krypta.html` demo. |
+| Enemies | `enemy.c` | PARTIAL. Monsters are loaded, drawn 1:1 and walk, watch and approach the party in the real game; attacks, damage, death, noise and paths are missing (see Combat). |
 | Combat | `souboje.c` | MISSING in the real game. Hit formula is faithful; the demo runs a real-time cooldown loop instead of the turn-based battle mode. |
 | Magic | `kouzla.c` | UNWIRED/MISSING. Spell table parser and getters exist, no casting UI, no spell interpreter, no effects. |
 | Dialogs and screens | `dialogy.c`, `kniha.c`, `automap.c`, `globmap.c`, `menu.c`, `setup.c`, `console.c` | Mostly MISSING. Main menu buttons and the full automap work. Dialog helpers and MGIF decoder exist but are unwired. |
@@ -41,10 +41,10 @@ Ordered by impact on playing the game from start to finish and on the 1:1 look. 
 
 1. **Map scripting in the real game**: load A_MAPMACR into `macros.ts`, a full `MacroHost`, global flags, `do_action` semantics (`flag_map`/`actn_flags`, delayed actions, SEND/COPY_ACTION, codelocks, teleport open/close, tag-0 guard), `a_pass`, sector types (teleport, pit, stairs, plates, water, lava, boat).
 2. **Character runtime state**: current lives/mana/stamina/food/water on `Character`, TM_REGEN survival tick, consumables (`inv_najist`/`inv_napit`/`inv_quaf`), `do_items_specs` (money, runes, scrolls), "+" bonus spending with `advance_vls` math, quiver (PL_SIP), weight.
-3. **Monsters in the real game**: parse A_MAPMOBS, load mob graphics (`.SEQ`, 6×16 frames, `.COL` palettes), `get_enemy_face` poses, sub-cell movement, AI strategies, line of sight, noise.
+3. **Monster leftovers**: attack animation and `mobs_hit`, `mob_hit`/death/drops, noise (`sirit_zvuk`, `reakce_na_hluk`), path following from noise and tracking, picking items, teleports, special procs, sounds, invisibility/stoned, state in saves.
 4. **Turn-based combat**: battle mode, action programming UI, initiative order (`rozhodni_o_poradi` is ready), weapons and weapon skills, ranged attacks, experience and level-ups, death effects, running away.
 5. **NPC dialogs**: `do_dialog` interpreter, dialog window and choices, join/drop character, dialog shops, dialog state in saves.
-6. **Rendering leftovers**: mobs (`draw_mob`, `draw_enemy`), niches (`draw_vyklenek`), `draw_sloup_sector`, boat, `check_autofade`, ghost walls / true seeing, spell effects, blood, shake. The core renderer is done (see [Native comparison](#native-comparison)).
+6. **Rendering leftovers**: niches (`draw_vyklenek`), boat, `check_autofade`, ghost walls / true seeing, spell effects, blood, shake. The core renderer is done (see [Native comparison](#native-comparison)).
 7. **Save/load**: map-state persistence across map changes, full S_SAVE content, slot UI, autosave, correct map on load.
 8. **Magic**: spell table loading, rune casting UI, spell script interpreter, active spells and timers, spell effects, animations and sounds, mob/item casting.
 9. **Shops**: wire `shops.ts`, shop screen, buy/sell/haggle, restock, save.
@@ -99,7 +99,7 @@ Known limits: static frames only, so walk/turn transitions are checked by unit t
 | `clear_buff`, `clear_color`, `clear_screen` | `engine/view3d.ts:renderScene` | DONE | `back_color` fill; `H_BGR_BUFF` is always empty because `trace_for_bgr` is commented out in the original. |
 | `map_pos` | `engine/view3d.ts:mapPos` | DONE | |
 | `draw_item` | `engine/view3d.ts:drawItem` | DONE | |
-| `draw_enemy`, `set_lclip_rclip` | `dungeon-view.ts:drawMob` | PARTIAL (demo only) | Fixed spot, no locx/locy, adjust, mirror, translucency, stoned, clipping, `show_lives`; skips depth 0. |
+| `draw_enemy`, `set_lclip_rclip` | `engine/view3d.ts:drawEnemy`, `mobClip` | DONE | Stoned grey palette and `show_lives` not ported. The krypta demo keeps its own Canvas path. |
 | `draw_player` | none | MISSING | Other party groups in view. |
 | `draw_placed_texture`, `draw_spectxtr`, `draw_item2` | none | MISSING | Niche items, special textures. |
 | Viewport placement (`SCREEN_OFFLINE=17`, 640×360) | `dungeon-view.ts:VIEWPORT` | DONE | |
@@ -121,7 +121,8 @@ Known limits: static frames only, so walk/turn transitions are checked by unit t
 | `render_scene` | `engine/view3d.ts:renderScene` | PARTIAL | Order, `back_clear`, items per cell and lateral ±3 match. Missing the second pass (players, mobs, fly items, spectxtrs), `set_blind`, halucination, boat. |
 | `create_minimap`, `crt_minimap_itr` | `engine/view3d.ts:createMinimap` | PARTIAL | Exact including `enter_tab`; no MC_AUTOMAP marking. `dungeon.ts:computeVisibleGrid` (approximation) still drives clicks and the demo. |
 | `draw_sector`, `draw_basic_sector` | `engine/view3d.ts:renderScene` | PARTIAL | Arches, prim/sec, SD_SHIFTUP, SD_SPEC, `plac` ported. Pillar/teleport sectors drawn as basic sectors; no true seeing or ghost walls. |
-| `draw_sloup_sector`, `draw_lodku`, `zobraz_lodku`, `hide_boat` | none | MISSING | |
+| `draw_sloup_sector` | `engine/view3d.ts:drawSloupSector` | DONE | |
+| `draw_lodku`, `zobraz_lodku`, `hide_boat` | none | MISSING | |
 | `draw_basic_floor`, `fc_num` | `engine/view3d.ts:floorCeilNumber` | PARTIAL | All modes ported; animated variants use counter 0 until `global_anim_counter` exists. |
 | `check_autofade` | none | MISSING | Floor/ceiling fade toward `back_color`. |
 | MC_SHADING / `secnd_shade` | `engine/view3d.ts:paletteShadow` | DONE | Ten palettes per texture, as `palette_shadow` builds them. |
@@ -306,26 +307,21 @@ Steam achievement hooks: MISSING, no gameplay impact.
 ### game/enemy.c (2442 lines)
 | Original function(s) | Port location | Status | Notes |
 |---|---|---|---|
-| `load_enemies` | `mobs.ts:parseMobPlacements`, `parseMobTable` | UNWIRED | Record decoding faithful (TMOB 380 bytes); template lookup, palettes, `home_pos`, MOB_LIVE missing. |
-| `register_mob_graphics`, `register_mob_sounds`, `mob_reload`, `init_mobs` | none | MISSING | No `.SEQ`, frame bank, `.COL`. |
-| `mob_pocet_vychodu`, `mob_check_next_sector`, `mob_vyber_vychod` | `mob-ai.ts` | DONE, UNWIRED | |
-| `najdi_cestu` | `mob-ai.ts:findPath` | DONE (demo) | |
-| Path storage (`register_mob_path`, `send_mob_to`, `jdi_po_ceste`, `save/load_enemy_paths`) | none | MISSING | |
-| Movement (`rozhodni_o_smeru`, `mobs_live`, `krok_moba`, `calc_mobs`, `return_home`, …) | `encounter.ts:tickEncounter` | PARTIAL (demo) | Whole-sector jumps on a cooldown; no strategies, wandering, homing, MOB_BIG, 2 mobs per sector. |
-| `je_mozne_videt`, `q_vidis_postavu`, `track_mob` | path length vs `dohled` | PARTIAL (demo) | No line of sight or facing. |
+| `load_enemies`, A_MAPMOBS, A_MOBS, ENEMY.DAT legacy records | `mob-world.ts:loadEnemies`, `mobs.ts:parseLegacyMobTable` | DONE | Including the duplicate-sector overwrite and random palette. |
+| `register_mob_graphics`, `col_load` | `main.ts:loadMobSprites` | DONE | |
+| `register_mob_sounds`, `mob_sound_event`, `mob_reload`, `init_mobs` | none | MISSING | |
+| `mob_pocet_vychodu`, `mob_check_next_sector`, `mob_vyber_vychod`, `najdi_cestu` | `mob-ai.ts` | DONE | |
+| `rozhodni_o_smeru`, `mobs_live`, `mob_check`, `mob_step_next`, `otoc_moba`, `calc_mobs`, `return_home`, `stop_mob`, `uhni_mobe`, `miri_middle` | `mob-world.ts` | DONE | Ticks every 125 ms (`gamespeed` 5 × 25 ms). No teleports, no MOB_PICK, no specproc events. |
+| `je_mozne_videt`, `q_vidis_postavu`, `mob_test_na_bitvu`, `q_zacit_souboj`, `check_all_mobs`, `mob_alter` | `mob-world.ts` | PARTIAL | A mob that would start a battle stops next to the party; there is no battle yet. Dialog mobs do not start dialogs. |
+| Path storage (`register_mob_path`, `send_mob_to`, `save/load_enemy_paths`), `track_mob` | `mob-world.ts:followPath` (consumer only) | PARTIAL | Nothing creates paths yet. |
 | `reakce_na_hluk`, `sirit_zvuk` | none | MISSING | |
-| Battle switch (`mob_test_na_bitvu`, `stop_mob`, `uhni_mobe`, `refresh_mob_map`) | none | MISSING | |
-| `akce_moba_zac`, `flee_monster_zac` | none | MISSING | |
-| `mobs_hit`, `PodporaStitu`, `knock_player_back` | `tickEncounter` | PARTIAL (demo) | Random target, generic formula. |
-| `mob_strelba`, mob casting | none | MISSING | |
-| `vyber_potvoru`, `utok_na_sektor`, `knock_mob_back` | `encounter.ts:partyAttack` | PARTIAL (demo) | |
-| `mob_hit` | `partyAttack` | PARTIAL (demo) | HP only; no hit animation, blood, sound. |
-| `mob_check_death`, drops | `partyAttack` | PARTIAL (demo) | No exp, random scaled drop, death animation, respawn. |
-| `pick_item_corpse`, `seber_predmet`, `miri_middle` | none | MISSING | |
-| `mob_sound_event` | none | MISSING | |
-| `get_enemy_face`, `mob_animuj` | none | MISSING | Static image regardless of facing/action. |
-| `draw_mob`, `get_pos`, `mob_select_palette`, `CheckMobStoned` | `dungeon-view.ts:drawMob` | PARTIAL (demo) | Fixed position, no mirroring, palettes, invisibility. |
-| `mob_check_teleport`, `sleep_enemy`, `regen_all_mobs`, `mob_alter`, `load_enemy_to_map` | none | MISSING | |
+| `akce_moba_zac`, `flee_monster_zac`, `mobs_hit`, `PodporaStitu`, `knock_player_back`, `mob_strelba`, mob casting | none in the real game | MISSING | Demo-only stand-ins in `encounter.ts`. |
+| `vyber_potvoru`, `utok_na_sektor`, `knock_mob_back`, `mob_hit`, `mob_check_death`, drops | none in the real game | MISSING | Demo-only stand-ins in `encounter.ts`. |
+| `pick_item_corpse`, `seber_predmet` | none | MISSING | |
+| `get_enemy_face` | `mob-world.ts:enemyFace` | DONE | Default (non-diagonal) walking. |
+| `mob_animuj` | none | MISSING | Battle-only animation driver. |
+| `draw_mob`, `draw_mob_call`, `get_pos`, `mob_select_palette` | `engine/view3d.ts` | DONE | Both `render_scene` passes. Invisibility and `CheckMobStoned` not ported. |
+| `mob_check_teleport`, `sleep_enemy`, `regen_all_mobs`, `load_enemy_to_map` | none | MISSING | |
 
 ## Combat
 

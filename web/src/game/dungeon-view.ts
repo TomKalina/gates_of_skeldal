@@ -14,7 +14,8 @@ import { pumpTick } from '../platform/events';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
 import { MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroHost, type MacroTable } from './macros';
-import type { Mob } from './mobs';
+import { parseLegacyMobTable, parseMobPlacements, type Mob } from './mobs';
+import { calcMobs, checkAllMobs, loadEnemies, mobAlter, type MobWorld } from './mob-world';
 import { Frame, renderScene, VIEW_HEIGHT, VIEW_WIDTH, type View3dTextures } from '../engine/view3d';
 import { automapLayerExists, drawAutomap, initialAutomapView, type AutomapFonts, type AutomapView, type BackmapTexture } from '../engine/automap';
 import type { HotspotMask } from '../gui/hotspot-mask';
@@ -50,6 +51,8 @@ export interface DungeonWorld {
   consumables?: ReadonlyMap<number, Consumable>;
   endings?: { victory: string; defeat: string };
   items?: readonly ItemDef[];
+  enemyTemplates?: readonly Mob[];
+  mobControl?: { frozen: boolean };
 }
 
 // The real dungeon screen's chrome (TOPBAR.PCX, SIPKY.PCX) — all optional
@@ -262,6 +265,15 @@ export function runDungeonView(
   // (container contents still negative), same as the floor pile itself —
   // only depositItems' abs() flattens them.
   let heldItem: number[] | null = null;
+  let mobWorld: MobWorld | null = null;
+  function createMobWorld(): MobWorld | null {
+    if (!world.enemyTemplates || world.encounter) return null;
+    const map = state.map;
+    const templates = map.mobTemplates ? parseLegacyMobTable(map.mobTemplates) : world.enemyTemplates;
+    const placements = map.mobPlacements ? parseMobPlacements(map.mobPlacements) : [];
+    return loadEnemies(map, placements, templates, { sector: state.sector, direction: state.direction, members: party.length });
+  }
+  mobWorld = createMobWorld();
   let cursorX = -1000;
   let cursorY = -1000;
   const encounter = world.encounter;
@@ -886,7 +898,8 @@ export function runDungeonView(
   }
 
   function drawRasterView(raster: View3dTextures, grid: readonly ViewCell[]): void {
-    renderScene(frame, { map: state.map, textures: raster, sector: state.sector, direction: state.direction });
+    const mobs = mobWorld ? { mobs: mobWorld.mobs, mobMap: mobWorld.mobMap, sprites: (m: Mob) => raster.mobs?.get(m.mobsName) } : undefined;
+    renderScene(frame, { map: state.map, textures: raster, sector: state.sector, direction: state.direction, ...(mobs ? { mobs } : {}) });
     frameImage.data.set(frame.toRgba(VIEW_HEIGHT));
     currentView.getContext('2d')?.putImageData(frameImage, 0, 0);
     ctx.putImageData(frameImage, VIEWPORT.x, VIEWPORT.y);
@@ -1328,6 +1341,7 @@ export function runDungeonView(
     const loaded = await loadMap(transition.mapName);
     if (!loaded) return;
     state = { map: loaded.map, sector: transition.startSector, direction: transition.startDirection as DungeonState['direction'] };
+    mobWorld = createMobWorld();
     textures = loaded.textures;
     levelTexts = loaded.levelTexts;
     statusText = '';
@@ -1349,6 +1363,10 @@ export function runDungeonView(
     const passable = canStep(state.map, state.sector, dir);
     const blockedByMob = passable && encounter !== undefined && mobsInSector(encounter, state.map.sectors[state.sector]?.stepNext[dir] ?? 0).length > 0;
     if (blockedByMob) return;
+    const nsect = state.map.sectors[state.sector]?.stepNext[dir] ?? 0;
+    if (mobWorld && passable && mobWorld.mobMap[nsect]) {
+      if (mobWorld.battle || !mobAlter(mobWorld, nsect)) return;
+    }
     const passText = passageTextTrigger(state.map, state.sector, dir);
     const relative = (dir - state.direction + 4) % 4;
     startArrowAnim(RELATIVE_STEP_ARROWS[relative]!);
@@ -1357,7 +1375,18 @@ export function runDungeonView(
     if (state.sector !== before) startViewTransition(relative % 2 === 0 ? 'walk' : 'turn', relative === 0 || relative === 1 ? 1 : -1);
     statusText = passText !== undefined ? (levelTexts.get(passText) ?? '') : '';
     runSideMacros(side, passable ? MC.PASSSUC : MC.PASSFAIL);
+    if (mobWorld && state.sector !== before) {
+      syncParty(mobWorld);
+      checkAllMobs(mobWorld);
+      calcMobs(mobWorld);
+    }
     draw();
+  }
+
+  function syncParty(world: MobWorld): void {
+    world.party.sector = state.sector;
+    world.party.direction = state.direction;
+    world.party.members = party.length;
   }
 
   function onContextMenu(e: MouseEvent): void {
@@ -1421,7 +1450,7 @@ export function runDungeonView(
   // door swing (7 frames over ~0.7s), not a measured constant. Drives the
   // event kernel's own per-tick broadcast (platform/events.ts's pumpTick,
   // Phase A1) alongside the animation step, per EXECUTION-PLAN.md's A3.
-  const TICK_MS = 100;
+  const TICK_MS = 125;
   let animationFrameId = 0;
   let lastTickAt = 0;
   let lastChromeTickAt = 0;
@@ -1438,6 +1467,11 @@ export function runDungeonView(
     lastTickAt = now;
     pumpTick();
     let changed = stepAllAnimations(state.map);
+    if (mobWorld && !world.mobControl?.frozen) {
+      syncParty(mobWorld);
+      calcMobs(mobWorld);
+      changed = true;
+    }
     if (encounter && !ending) {
       const events = tickEncounter(encounter, state.map, state.sector);
       const message = events.map(describe).filter(Boolean).pop();

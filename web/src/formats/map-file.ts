@@ -25,6 +25,8 @@ const BLOCK_STR_ARC2 = 0x800b;
 const BLOCK_MAP_ITEM = 0x800c;
 const BLOCK_MAP_MACR = 0x800d;
 const BLOCK_MAP_END = 0x8000;
+const BLOCK_MAP_MOBS = 0x800f;
+const BLOCK_MOBS = 0x8011;
 
 // game/macros.c's tma_gen bitfield: `action:6, cancel:1, once:1` packed into
 // byte 0, `flags:16` (the MC_* trigger mask this instruction responds to)
@@ -158,6 +160,7 @@ export interface MapSide {
   secAnim: number;
   oblouk: number;
   action: number;
+  lclip?: number;
   // realgame.c's a_touch(): `delay_action(q->action,q->sector_tag,
   // q->side_tag,q->flags,0,0)` runs this side's `action` on the side named
   // by sectorTag/sideTag, NOT necessarily the touched side itself — a real
@@ -285,6 +288,8 @@ export interface DungeonMap {
   placedItems: Map<number, number[]>;
   flagMap?: Uint8Array;
   automapped?: Uint8Array;
+  mobPlacements?: Uint8Array;
+  mobTemplates?: Uint8Array;
   // A_MAPMACR's MA_LOADL/MC_PASSFAIL instructions only (this port doesn't
   // interpret the general ~40-opcode macro VM — see mapTransitionAt() and
   // dungeon.ts's pendingTransition()), keyed by sector*4+direction.
@@ -482,6 +487,7 @@ function parseSides(bytes: Uint8Array, view: DataView): MapSide[] {
       primAnim: bytes[o + 12] ?? 0,
       secAnim: bytes[o + 13] ?? 0,
       action: bytes[o + 15] ?? 0,
+      lclip: bytes[o + 14] ?? 0,
     });
   }
   return sides;
@@ -533,6 +539,8 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
   let mapTransitions = new Map<number, MapTransition>();
   let textTriggers = new Map<number, number>();
   let touchTextTriggers = new Map<number, number>();
+  let mobPlacements: Uint8Array | undefined;
+  let mobTemplates: Uint8Array | undefined;
 
   for (;;) {
     if (pos + TAG_LENGTH + 12 > bytes.length) break;
@@ -598,6 +606,12 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
         touchTextTriggers = macros.touchTextTriggers;
         break;
       }
+      case BLOCK_MAP_MOBS:
+        mobPlacements = payload.slice();
+        break;
+      case BLOCK_MOBS:
+        mobTemplates = payload.slice();
+        break;
       default:
         break;
     }
@@ -631,6 +645,8 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
     archRightTextures,
     placedItems,
     flagMap: Uint8Array.from(sides, (side) => side.flags & 0xff),
+    ...(mobPlacements ? { mobPlacements } : {}),
+    ...(mobTemplates ? { mobTemplates } : {}),
     mapTransitions,
     textTriggers,
     touchTextTriggers,

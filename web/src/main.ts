@@ -20,7 +20,8 @@ import { readSave } from './game/save';
 import { parseSnapshotParam, uploadSnapshot, type SnapshotRequest } from './platform/snapshot';
 import { computeAttributeRanges } from './game/attribute-wheel';
 import type { BackmapTexture } from './engine/automap';
-import { hiColorTexture, rgb888, shadedTexture, type HiColorTexture, type Rgb, type ShadedTexture, type View3dTextures } from './engine/view3d';
+import { hiColorTexture, paletteShadow, rgb888, shadedTexture, type HiColorTexture, type MobSprites, type Rgb, type ShadedTexture, type SpriteFrame, type View3dTextures } from './engine/view3d';
+import { parseLegacyMobTable, parseMobPlacements, type Mob } from './game/mobs';
 
 const START_MAP = 'LESPRED.MAP'; // skeldal.c: default_map, the real new-game starting map
 
@@ -303,7 +304,57 @@ function loadRasterSet<T>(archive: DDLArchive, names: readonly (string | null)[]
   return textures;
 }
 
-function loadRasterTextures(archive: DDLArchive, map: DungeonMap, itemAppearance: readonly (string | null)[]): View3dTextures {
+const MOB_ZNAKY = 'FLBLCH';
+const COL_SIZE = 776;
+
+function mapMobTemplates(map: DungeonMap, enemyTemplates: readonly Mob[]): readonly Mob[] {
+  return map.mobTemplates ? parseLegacyMobTable(map.mobTemplates) : enemyTemplates;
+}
+
+function loadMobSprites(archive: DDLArchive, template: Mob, fade: Rgb): MobSprites | undefined {
+  const seqRaw = archive.extract(`${template.mobsName}.SEQ`);
+  const colRaw = archive.extract(`${template.mobsName}.COL`);
+  if (!seqRaw || !colRaw) return undefined;
+  const seq = new TextDecoder('latin1').decode(seqRaw);
+  const lines = seq.split('\n');
+  const frames: (SpriteFrame | undefined)[] = [];
+  for (let i = 0; i < 6; i++) {
+    const line = lines[i] ?? '';
+    let cursor = 0;
+    const count = template.animCounts[i] ? template.animCounts[i]! : template.animCounts[0]!;
+    const znak = template.animCounts[i] ? MOB_ZNAKY[i]! : MOB_ZNAKY[0]!;
+    for (let j = 0; j < 16; j++) {
+      if (j > count) {
+        frames.push(undefined);
+        continue;
+      }
+      const raw = archive.extract(`${template.mobsName}${znak}${line[cursor++] ?? ''}.PCX`);
+      if (!raw) {
+        frames.push(undefined);
+        continue;
+      }
+      const { width, height, indices } = decodePcx(raw);
+      frames.push({ width, height, pixels: indices });
+    }
+  }
+  const palettes: Uint16Array[] = [];
+  for (let offset = 8; offset + 768 <= colRaw.length; offset += COL_SIZE) palettes.push(paletteShadow(colRaw.subarray(offset, offset + 768), fade));
+  return { frames, palettes };
+}
+
+function loadMobSpriteSet(archive: DDLArchive, map: DungeonMap, enemyTemplates: readonly Mob[]): ReadonlyMap<string, MobSprites> {
+  const sprites = new Map<string, MobSprites>();
+  const templates = mapMobTemplates(map, enemyTemplates);
+  for (const placement of map.mobPlacements ? parseMobPlacements(map.mobPlacements) : []) {
+    const template = templates.find((t) => t.cisloVzoru === placement.templateNumber);
+    if (!template || sprites.has(template.mobsName)) continue;
+    const loaded = loadMobSprites(archive, template, map.fadeColor);
+    if (loaded) sprites.set(template.mobsName, loaded);
+  }
+  return sprites;
+}
+
+function loadRasterTextures(archive: DDLArchive, map: DungeonMap, itemAppearance: readonly (string | null)[], enemyTemplates: readonly Mob[] = []): View3dTextures {
   const fade: Rgb = map.fadeColor;
   const shaded = (names: readonly (string | null)[]): ReadonlyMap<number, ShadedTexture> =>
     loadRasterSet(archive, names, (width, height, indices, palette) => shadedTexture(width, height, indices, palette, fade));
@@ -317,13 +368,14 @@ function loadRasterTextures(archive: DDLArchive, map: DungeonMap, itemAppearance
     item: shaded(itemAppearance),
     floor: hiColor(map.floorTextures),
     ceil: hiColor(map.ceilTextures),
+    mobs: loadMobSpriteSet(archive, map, enemyTemplates),
   };
 }
 
-function loadDungeonTextures(archive: DDLArchive, map: DungeonMap, itemAppearance: readonly (string | null)[]): DungeonTextureSet {
+function loadDungeonTextures(archive: DDLArchive, map: DungeonMap, itemAppearance: readonly (string | null)[], enemyTemplates: readonly Mob[] = []): DungeonTextureSet {
   const doubleKey = doubleColorkeyMainTextureIndices(map);
   return orientWallTextures({
-    raster: loadRasterTextures(archive, map, itemAppearance),
+    raster: loadRasterTextures(archive, map, itemAppearance, enemyTemplates),
     main: loadTextureSet(archive, map.mainTextures, WALL_TRANSPARENT_INDEX, doubleKey),
     left: loadTextureSet(archive, map.leftTextures, SIDE_WALL_TRANSPARENT_INDICES),
     right: loadTextureSet(archive, map.rightTextures, SIDE_WALL_TRANSPARENT_INDICES),
@@ -510,12 +562,15 @@ async function enterDungeon(
   start?: { sector: number; direction: Direction },
   mapName = START_MAP,
   onEnter?: () => void,
+  mobControl?: { frozen: boolean },
 ): Promise<boolean> {
   const mapBuffer = await tryAutoLoadMap(mapName);
   if (!mapBuffer) return false;
   const itemsBuffer = await tryAutoLoadMap('ITEMS.DAT');
   const itemsFile = itemsBuffer ? parseItemsFile(itemsBuffer) : null;
   const itemAppearance = itemsFile?.itemAppearance ?? [];
+  const enemyBuffer = await tryAutoLoadMap('ENEMY.DAT');
+  const enemyTemplates = enemyBuffer ? parseLegacyMobTable(new Uint8Array(enemyBuffer), 8) : [];
 
   // MA_LOADL/MC_PASSFAIL map transitions (dungeon.ts's pendingTransition):
   // ITEMS.DAT is a single global catalog shared by every map (loaded once
@@ -528,13 +583,13 @@ async function enterDungeon(
     const nextMap = parseMapFile(buffer);
     return {
       map: nextMap,
-      textures: loadDungeonTextures(archive, nextMap, itemAppearance),
+      textures: loadDungeonTextures(archive, nextMap, itemAppearance, enemyTemplates),
       levelTexts: await loadLevelTexts(mapName),
     };
   };
 
   const map = parseMapFile(mapBuffer);
-  const textures = loadDungeonTextures(archive, map, itemAppearance);
+  const textures = loadDungeonTextures(archive, map, itemAppearance, enemyTemplates);
   const levelTexts = await loadLevelTexts(mapName);
   const inventoryAssets = loadInventoryAssets(archive, itemsFile);
   const { result } = runDungeonView(
@@ -546,7 +601,7 @@ async function enterDungeon(
     loadMap,
     levelTexts,
     inventoryAssets,
-    { items: itemsFile?.items ?? [] },
+    { items: itemsFile?.items ?? [], enemyTemplates, ...(mobControl ? { mobControl } : {}) },
   );
   onEnter?.();
   await result; // resolves when KONEC is clicked
@@ -569,10 +624,13 @@ async function runSnapshot(ctx: CanvasRenderingContext2D, archive: DDLArchive, c
   const ranges = computeAttributeRanges(0, 0);
   const party = [0, 1, 2].map((portrait) => createCharacter(`P${portrait + 1}`, portrait, ranges, () => 0.5));
   const start = snap.sector !== null ? { sector: snap.sector, direction: snap.direction } : undefined;
+  const mobControl = { frozen: true };
   await enterDungeon(ctx, archive, party, chrome, start, snap.mapName, () => {
     if (snap.automap) window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM' }));
-    void uploadSnapshot(ctx.canvas, snap.name);
-  });
+    void uploadSnapshot(ctx.canvas, snap.name).then(() => {
+      mobControl.frozen = false;
+    });
+  }, mobControl);
 }
 
 async function boot(): Promise<void> {

@@ -23,6 +23,10 @@ const DEFAULT_POSITIONS = [
   'corridor:LESPRED.MAP:13:1',
   'forest:LESPRED.MAP:82:0',
   'automap:LESPRED.MAP:18:3:map',
+  'skret:SKRETI.MAP:3:3',
+  'pillar:SKRETI.MAP:36:3',
+  'stryga:SKRETI.MAP:287:2',
+  'mobside:SKRETI.MAP:290:3',
 ];
 
 function parsePosition(spec) {
@@ -38,7 +42,7 @@ function newestDump() {
 
 function captureNative(pos) {
   const before = newestDump();
-  const env = { ...process.env, SKELDAL_SNAP_MAP: pos.map, SKELDAL_SNAP_WAIT: process.env.SKELDAL_SNAP_WAIT ?? '6000' };
+  const env = { ...process.env, SKELDAL_SNAP_MAP: pos.map, SKELDAL_SNAP_WAIT: process.env.SKELDAL_SNAP_WAIT ?? '6000', SKELDAL_SNAP_FREEZE: '1', SDL_AUDIODRIVER: 'dummy' };
   if (pos.sector) {
     env.SKELDAL_SNAP_SECTOR = pos.sector;
     env.SKELDAL_SNAP_DIR = pos.dir;
