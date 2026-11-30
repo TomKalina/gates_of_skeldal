@@ -20,10 +20,10 @@ Status legend:
 | Inventory, items, chargen | `inv.c`, `chargen.c` | PARTIAL. Inventory screen and equip rules are faithful. No consumables, shops, quiver, COMBITEM, weight, current HP/mana/stamina. |
 | Game loop and world | `realgame.c`, `skeldal.c`, `clk_map.c`, `specproc.c`, `macros.c`, `ach_events.c` | PARTIAL. Movement, doors via A_OPEN_CLOSE and map transitions through LOADL work. Map macros are reduced to 3 hard-coded patterns, no timers/survival ticks, no sector types, no map-state persistence. |
 | Enemies | `enemy.c` | PARTIAL. Monsters are loaded, drawn 1:1 and walk, watch and approach the party in the real game; attacks, damage, death, noise and paths are missing (see Combat). |
-| Combat | `souboje.c` | MISSING in the real game. Hit formula is faithful; the demo runs a real-time cooldown loop instead of the turn-based battle mode. |
+| Combat | `souboje.c` | PARTIAL. The turn-based battle runs in the real game: programming bar, initiative, melee, throwing and shooting, monster attacks and shooting, damage, death, experience and levels, flight. Magic, scrolls and split party groups are missing. |
 | Magic | `kouzla.c` | UNWIRED/MISSING. Spell table parser and getters exist, no casting UI, no spell interpreter, no effects. |
 | Dialogs and screens | `dialogy.c`, `kniha.c`, `automap.c`, `globmap.c`, `menu.c`, `setup.c`, `console.c` | Mostly MISSING. Main menu buttons and the full automap work. Dialog helpers and MGIF decoder exist but are unwired. |
-| Save, sound, misc | `gamesave.c`, `sndandmus.c`, `lang.c`, `advconfig.c` | PARTIAL/UNWIRED. One localStorage slot with position + party. Audio decoders exist but nothing plays. |
+| Save, sound, misc | `gamesave.c`, `sndandmus.c`, `lang.c`, `advconfig.c` | PARTIAL. One localStorage slot with position + party (including lives, mana, stamina, experience). Combat and monster sounds play; music and other samples do not. |
 | Not needed | `chargen2.c`, `dlglib.c`, `wizard.c` (not in the CMake build), `transav.c`, `encrypt.c`, `gen_stringtable.c`, `serial.c` (tools) | N/A |
 
 ### Cross-cutting findings
@@ -40,15 +40,15 @@ Status legend:
 Ordered by impact on playing the game from start to finish and on the 1:1 look. Each line is a candidate phase.
 
 1. **Map scripting in the real game**: load A_MAPMACR into `macros.ts`, a full `MacroHost`, global flags, `do_action` semantics (`flag_map`/`actn_flags`, delayed actions, SEND/COPY_ACTION, codelocks, teleport open/close, tag-0 guard), `a_pass`, sector types (teleport, pit, stairs, plates, water, lava, boat).
-2. **Character runtime state**: current lives/mana/stamina/food/water on `Character`, TM_REGEN survival tick, consumables (`inv_najist`/`inv_napit`/`inv_quaf`), `do_items_specs` (money, runes, scrolls), "+" bonus spending with `advance_vls` math, quiver (PL_SIP), weight.
-3. **Monster leftovers**: attack animation and `mobs_hit`, `mob_hit`/death/drops, noise (`sirit_zvuk`, `reakce_na_hluk`), path following from noise and tracking, picking items, teleports, special procs, sounds, invisibility/stoned, state in saves.
-4. **Turn-based combat**: battle mode, action programming UI, initiative order (`rozhodni_o_poradi` is ready), weapons and weapon skills, ranged attacks, experience and level-ups, death effects, running away.
+2. **Character runtime leftovers**: food/water, TM_REGEN survival tick, consumables (`inv_najist`/`inv_napit`/`inv_quaf`), `do_items_specs` (money, runes, scrolls), "+" bonus spending with `advance_vls` math, quiver (PL_SIP), weight.
+3. **Monster leftovers**: money and random scaled drops (need dynamic items), picking items, teleports, special procs, invisibility/stoned, looping walk samples, state in saves.
+4. **Combat leftovers**: magic (`AC_MAGIC`, rune bar, scrolls, weapon spell procs, monster casting), separate party groups (per-member move/flee, `draw_players`), weapon swing MGIF animations, end-game load screen, autoattack setting.
 5. **NPC dialogs**: `do_dialog` interpreter, dialog window and choices, join/drop character, dialog shops, dialog state in saves.
 6. **Rendering leftovers**: niches (`draw_vyklenek`), boat, `check_autofade`, ghost walls / true seeing, spell effects, blood, shake. The core renderer is done (see [Native comparison](#native-comparison)).
 7. **Save/load**: map-state persistence across map changes, full S_SAVE content, slot UI, autosave, correct map on load.
 8. **Magic**: spell table loading, rune casting UI, spell script interpreter, active spells and timers, spell effects, animations and sounds, mob/item casting.
 9. **Shops**: wire `shops.ts`, shop screen, buy/sell/haggle, restock, save.
-10. **Audio**: AudioContext, per-map music playlist (`level_texts[0]`), positional samples for doors, mobs, items, combat.
+10. **Audio**: per-map music playlist (`level_texts[0]`), stereo panning, door/item/UI samples. Combat and monster samples play through `audio/sound-bank.ts`.
 11. **Navigation screens**: automap leftovers (notes, game clock, battle minimap, world map buttons, save of visited sectors), book/journal, world map, settings, message boxes, status line (DESK + frame + FBOLD, 10 s timeout).
 12. **Menus and video**: logo animation, version text, menu music, MGIF player (intro, credits, end text), chargen polish (delete mode, default names, Accept lock until bonus points are spent).
 
@@ -328,23 +328,22 @@ Steam achievement hooks: MISSING, no gameplay impact.
 ### game/souboje.c (2795 lines)
 | Original function(s) | Port location | Status | Notes |
 |---|---|---|---|
-| `vypocet_zasahu` | `combat.ts:vypocetZasahu` | DONE | Callers in `encounter.ts` always pass `chaos=1, zbran=0`. |
-| `mgochrana` | `combat.ts`, `spells.ts` | DONE | |
-| `rozhodni_o_poradi` | `combat.ts:rozhodniOPoradi` | UNWIRED | |
-| Action points and initiative (`pc_gain_action`, `vyber_zacinajiciho`, …) | none | MISSING | Cooldowns instead. |
-| Battle start (`zacni_souboj`, `start_battle`, `poloz_vsechny_predmety`) | none | MISSING | |
-| Round loop (`hrat_souboj`, `jadro_souboje`, `zacatek_kola`, `konec_kola`) | `encounter.ts:tickEncounter` | PARTIAL (demo) | Real-time; melee only. |
-| Programming phase (`add_pc_action`, `mask_click`, `zrusit_akce`, …) | none | MISSING | |
-| Combat UI (`program_draw`, weapon/action buttons, combat cursor) | none | MISSING | |
-| `select_weapon`, `vypocti_bonus`, weapon skills | none | MISSING | |
-| `pouzij_zbran` | `encounter.ts:partyAttack` | PARTIAL (demo) | No weapon damage, stamina, animation, proc spell. |
-| Ranged (`hod_dykou`, `vystrel_sip`, `zasah_veci`) | none | MISSING | |
-| Scrolls and rune/power bar | none | MISSING | |
-| Mob attacks, `manashield_check` | `tickEncounter` | PARTIAL (demo) | |
-| `player_hit`, `player_check_death` | inline, `partyBarMembers` | PARTIAL | HP in `enc.hp[]`, never written back to `Character`. |
-| `check_end_game`, end-game flow | `drawEnding` | PARTIAL (demo) | |
-| `send_experience`, `check_player_new_level` | none | MISSING | |
-| Running away (`utek_postavy`, …), `uprav_podle_kondice` | none | MISSING | |
+| `vypocet_zasahu`, `mgochrana` | `combat.ts` | DONE | |
+| `q_zacit_souboj`, `zacni_souboj`, `start_battle` | `mob-world.ts:testBattle`, `battle.ts:startBattle` | DONE | Surprise when the party is not facing the monster. |
+| `zacatek_kola`, `pc_gain_action`, `vyber_hrace`, `auto_group` | `battle.ts:startRound` | DONE | One party group. |
+| `zahajit_kolo`, `rozhodni_o_poradi` | `battle.ts:beginRound` | DONE | `autoattack` fixed off (setup screen missing). |
+| Programming (`add_pc_action`, `mask_click`, `zrusit_akce`, `souboje_vybrano`, `souboje_dalsi`, `programming_keyboard`, `souboje_clk_throw`) | `battle.ts`, `dungeon-view.ts:onBattleKeydown` | DONE | `AC_MAGIC` ignored. |
+| `program_draw`, `souboje_stisknout`, battle `bott_draw_normal` | `dungeon-view.ts:drawBattleBar`, `drawProgram` | DONE | No direction arrows (one group). |
+| `jadro_souboje`, `hrat_souboj`, `konec_kola` | `battle.ts:battleTick`, `core`, `endRound` | DONE | `neco_v_pohybu` waits as minwait/maxwait counters. |
+| `pouzij_zbran`, `select_weapon`, `vypocti_bonus`, `utok_na_sektor` | `battle.ts:useWeapon`, `fighters.ts`, `mob-world.ts:attackSector` | PARTIAL | Weapon swing MGIF animation and weapon spell procs missing. |
+| `hod_dykou`, `vystrel_sip`, `trace_path`, `zasah_veci`, `throw_fly` | `fly.ts` | DONE | Arrow template magic not copied from the bow. |
+| Move/flee (`wire_presun_postavy`, `utek_postavy`, `presun_krok`) | `battle.ts`, `dungeon-view.ts` | PARTIAL | Moves the whole party. |
+| `souboje_prezbrojeni` | inventory during battle | DONE | |
+| Scrolls, rune and power bar | none | MISSING | Magic phase. |
+| `player_hit`, `player_check_death`, `vymaz_zasahy`, `umirani_postavy` | `fighters.ts`, `dungeon-view.ts:syncFighters` | DONE | No manashield (magic). |
+| `send_experience`, `send_weapon_skill`, `check_player_new_level`, `rozdelit_skryte_bonusy` | `mob-world.ts`, `fighters.ts` | DONE | |
+| `check_end_game`, `wire_end_game` | `battle.ts:battleOver`, `drawEnding` | PARTIAL | Shows the end text; no load screen. |
+| `uprav_podle_kondice`, `pomala_regenerace_postavy` | `mob-world.ts`, `fighters.ts` | DONE | |
 
 ## Magic
 
