@@ -162,7 +162,7 @@ describe('parseMapFile', () => {
     expect(map.mapName).toBe('Test Map');
     expect(map.startSector).toBe(0);
     expect(map.startDirection).toBe(2);
-    expect(map.sectors).toEqual([{ floor: 3, ceil: 4, sectorType: 1, flags: 0, x: 0, y: 0, stepNext: [0, 0, 0, 0], shaded: false }]);
+    expect(map.sectors).toEqual([{ floor: 3, ceil: 4, sectorType: 1, flags: 0, sectorTag: 0, x: 0, y: 0, stepNext: [0, 0, 0, 0], shaded: false }]);
     expect(map.mainTextures).toEqual(['WALL01.PCX', 'WALL02.PCX']);
     expect(map.floorTextures).toEqual(['FLOOR01.PCX']);
   });

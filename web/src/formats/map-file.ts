@@ -247,6 +247,7 @@ export interface MapSector {
   y?: number;
   layer?: number;
   mapFlags?: number;
+  sectorTag?: number;
   stepNext: readonly [number, number, number, number];
   // A_MAPINFO's per-sector MC_SHADING bit — see the constant's own comment.
   // Selects palette_shadow's fade-to-black variant for this sector's walls
@@ -346,6 +347,7 @@ function parseSectors(bytes: Uint8Array, view: DataView): MapSector[] {
       ceil: bytes[o + 1] ?? 0,
       sectorType: bytes[o + 3] ?? 0,
       flags: bytes[o + 2] ?? 0,
+      sectorTag: view.getUint16(o + 14, true),
       x: 0,
       y: 0,
       stepNext: [

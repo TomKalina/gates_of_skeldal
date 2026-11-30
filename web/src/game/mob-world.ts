@@ -1,6 +1,7 @@
 import { pushFloorItemGroup, type DungeonMap } from '../formats/map-file';
 import { checkNewLevel, playerHit, sendWeaponSkill, SPL_DRAIN, SPL_KNOCK, SPL_OKO, SPL_TVAR, TPW_OST, type Fighter } from './fighters';
 import type { ItemDef } from './items';
+import type { Fly } from './fly';
 import { findPath, mobCheckNextSector, mobExitCount, mobPickExit, type MobMap } from './mob-ai';
 import { MOB_START, type Mob, type MobPlacement } from './mobs';
 
@@ -58,6 +59,7 @@ export interface MobWorld {
   motion?: boolean;
   hitFormula?: (att: readonly number[], def: readonly number[], chaos: number) => number;
   surprise?: boolean;
+  flies?: Fly[];
 }
 
 export interface Combat {

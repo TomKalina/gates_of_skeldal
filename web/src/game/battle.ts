@@ -1,4 +1,5 @@
 import { vypocetZasahu } from './combat';
+import { calcFly, shootArrow, throwDagger, throwFly, type FlyContext } from './fly';
 import { getAp, playerCheckDeath, selectWeapon, slowRegeneration, weaponBonus, weightDefect, type Fighter, type HumAction } from './fighters';
 import { PO, VLS } from './inventory';
 import { ItemType, ItemPlace } from './items';
@@ -29,6 +30,7 @@ export interface Battle {
   pgmHelp: number;
   movingPlayer: number;
   autoattack: boolean;
+  noArrows: number;
 }
 
 function fighters(b: Battle): Fighter[] {
@@ -57,6 +59,7 @@ export function createBattle(world: MobWorld): Battle {
     pgmHelp: 0,
     movingPlayer: -1,
     autoattack: false,
+    noArrows: -1,
   };
 }
 
@@ -268,7 +271,21 @@ function useWeapon(b: Battle, p: Fighter, ruka: number): void {
   if (!it || it.druh === ItemType.UTOC) {
     const target = chooseTarget(world, world.party.sector, world.party.direction);
     if (target) attackSector(world, p, world.mobs[target.mob]!, target.chaos, bonus, !it || it.umisteni === ItemPlace.OBOUR ? 0 : where, world.party.direction, hit(b));
-  }
+  } else if (it.druh === ItemType.VRHACI) throwDagger(flyContext(b), p, where, bonus);
+  else if (it.druh === ItemType.STRELNA && !shootArrow(flyContext(b), p, bonus)) b.noArrows = p.index;
+}
+
+export function flyContext(b: Battle): FlyContext {
+  return { world: b.world, items: b.world.combat!.items, fighters: () => b.world.combat!.fighters };
+}
+
+export function addThrow(b: Battle, item: number, xa: number, ya: number): boolean {
+  if (b.phase !== 'programming') return false;
+  const p = fighters(b)[b.selectPlayer];
+  if (!p || !p.actions) return false;
+  p.program.push({ action: AC.THROW, data1: Math.trunc(xa / 4) + Math.trunc(ya / 2) * 256, data2: item });
+  actionChosen(b, AC.THROW);
+  return true;
 }
 
 function endRound(b: Battle): void {
@@ -343,6 +360,9 @@ function runPlayerAction(b: Battle, index: number): 'repeat' | 'done' {
         break;
       case AC.RUN:
         flee(b, p);
+        break;
+      case AC.THROW:
+        throwFly(flyContext(b), [action.data2], (action.data1 & 0xff) * 4, (action.data1 >> 8) * 2, false, index + 1);
         break;
     }
   }
@@ -431,6 +451,7 @@ export function battleTick(b: Battle): StepResult {
   }
   if (b.phase !== 'running') return {};
   world.motion = false;
+  calcFly(flyContext(b));
   world.mobs.forEach((m, i) => {
     if (m.vlajky & MOB_LIVE) mobLive(world, i);
   });

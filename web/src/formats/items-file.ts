@@ -21,6 +21,7 @@ const TAG_LENGTH = 8;
 const SECTION_FACE0 = 1;
 const SECTION_WORN_MALE = 2;
 const SECTION_WORN_FEMALE = 3;
+const SECTION_FLIGHT = 4;
 const SECTION_ITEM_LIST = 0x8001;
 const SECTION_END = 0x8000;
 
@@ -34,6 +35,7 @@ export interface ItemsFile {
   items: readonly ItemDef[];
   wornMale: readonly string[];
   wornFemale: readonly string[];
+  flightTextures: readonly string[];
 }
 
 function readCString(bytes: Uint8Array, start: number, end: number): string {
@@ -63,6 +65,7 @@ export function parseItemsFile(buffer: ArrayBuffer): ItemsFile {
   let faceTextures: string[] = [];
   let wornMale: string[] = [];
   let wornFemale: string[] = [];
+  let flightTextures: string[] = [];
   let items: ItemDef[] = [];
   let vzhledByItem: number[] = [];
 
@@ -85,6 +88,8 @@ export function parseItemsFile(buffer: ArrayBuffer): ItemsFile {
       wornMale = readNulSeparatedList(payload);
     } else if (sectionType === SECTION_WORN_FEMALE) {
       wornFemale = readNulSeparatedList(payload);
+    } else if (sectionType === SECTION_FLIGHT) {
+      flightTextures = readNulSeparatedList(payload);
     } else if (sectionType === SECTION_ITEM_LIST) {
       items = parseItems(payload);
       const count = Math.floor(size / TITEM_SIZE);
@@ -98,5 +103,5 @@ export function parseItemsFile(buffer: ArrayBuffer): ItemsFile {
   }
 
   const itemAppearance = vzhledByItem.map((vzhled) => (vzhled > 0 ? (faceTextures[vzhled - 1] ?? null) : null));
-  return { itemAppearance, items, wornMale, wornFemale };
+  return { itemAppearance, items, wornMale, wornFemale, flightTextures };
 }

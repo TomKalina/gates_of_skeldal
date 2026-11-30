@@ -1,5 +1,6 @@
 import { enemyFace } from '../game/mob-world';
 import type { Mob } from '../game/mobs';
+import type { Fly } from '../game/fly';
 import { placedItemsAt, SD_LEFT_ARC, SD_POSITION, SD_PRIM_VIS, SD_RIGHT_ARC, SD_SEC_VIS, SD_TRANSPARENT, type DungeonMap, type MapSide } from '../formats/map-file';
 
 export const VIEW_WIDTH = 640;
@@ -54,6 +55,7 @@ export interface View3dTextures {
   floor: ReadonlyMap<number, HiColorTexture>;
   ceil: ReadonlyMap<number, HiColorTexture>;
   mobs?: ReadonlyMap<string, MobSprites>;
+  fly?: ReadonlyMap<number, ShadedTexture>;
 }
 
 export interface Rgb {
@@ -510,7 +512,7 @@ export function mapPos(celx: number, cely: number, posx: number, posy: number, p
   return { x: x + MIDDLE_X, y: y + MIDDLE_Y, scale };
 }
 
-function enemyDraw(frame: Frame, texture: ShadedTexture, x0: number, row0: number, palette: number, scale: number, maxspace: number, clipl: number, clipr: number): void {
+function enemyDraw(frame: Frame, texture: ShadedTexture, x0: number, row0: number, palette: number, scale: number, maxspace: number, clipl: number, clipr: number, mirror = false): void {
   if (maxspace >= 470 || scale <= 0) return;
   const pcx = texture.width;
   const rows: number[] = [];
@@ -525,14 +527,24 @@ function enemyDraw(frame: Frame, texture: ShadedTexture, x0: number, row0: numbe
     }
   }
   const columns: number[] = [];
-  let ofs = 0;
   accu = 0;
-  while (ofs < pcx) {
-    columns.push(ofs);
-    accu += 320;
-    while (accu >= scale) {
-      accu -= scale;
-      ofs++;
+  if (mirror) {
+    for (let ofs = pcx - 1; ofs >= 0; ) {
+      columns.push(ofs);
+      accu += 320;
+      while (accu >= scale) {
+        accu -= scale;
+        ofs--;
+      }
+    }
+  } else {
+    for (let ofs = 0; ofs < pcx; ) {
+      columns.push(ofs);
+      accu += 320;
+      while (accu >= scale) {
+        accu -= scale;
+        ofs++;
+      }
     }
   }
   if (clipl > columns.length) return;
@@ -717,6 +729,21 @@ export function drawItem(frame: Frame, celx: number, cely: number, posx: number,
   if (clipr > 0) enemyDraw(frame, texture, x, pos.y, paletteBase(cely, dark), pos.scale, pos.y, clipl, clipr);
 }
 
+export function drawPlacedTexture(frame: Frame, texture: ShadedTexture | undefined, celx: number, cely: number, posx: number, posy: number, posz: number, turn: boolean, dark: boolean): void {
+  if (!texture) return;
+  const pos = mapPos(celx, cely, posx, posy, posz);
+  let x = pos.x - idiv(idiv(texture.width, 2) * pos.scale, 320);
+  let y = pos.y + idiv(idiv(texture.height, 2) * pos.scale, 320);
+  if (y > 400) y = 400;
+  let clipl = 0;
+  if (x < 0) {
+    clipl = -x;
+    x = 0;
+  }
+  const clipr = VIEW_WIDTH - x;
+  if (clipr > 0) enemyDraw(frame, texture, x, y, paletteBase(cely, dark), pos.scale, y, clipl, clipr, turn);
+}
+
 const ENTER_TAB: readonly (readonly number[])[] = [
   [4, 3, 3, 3, 3, 3, 3, 3, 4],
   [4, 3, 3, 2, 3, 2, 3, 3, 4],
@@ -817,9 +844,11 @@ export interface SceneOptions {
   direction: number;
   animCounter?: number;
   mobs?: SceneMobs;
+  flies?: readonly Fly[];
+  flySprite?: (fly: Fly, smr: number) => ShadedTexture | undefined;
 }
 
-export function renderScene(frame: Frame, { map, textures, sector, direction, animCounter = 0, mobs }: SceneOptions): Minimap {
+export function renderScene(frame: Frame, { map, textures, sector, direction, animCounter = 0, mobs, flies, flySprite }: SceneOptions): Minimap {
   const minimap = createMinimap(map, sector, direction, automappedOf(map));
   const dirs = [(direction - 1) & 3, direction, (direction + 1) & 3] as const;
   const backColor = rgb888(map.fadeColor.r, map.fadeColor.g, map.fadeColor.b);
@@ -947,6 +976,37 @@ export function renderScene(frame: Frame, { map, textures, sector, direction, an
     }
   }
 
+  function drawFlyItems(celx: number, cely: number, s: number, dark: boolean): void {
+    if (!flies || !flySprite) return;
+    for (const p of flies) {
+      if (p.sector !== s || !p.items.length) continue;
+      let smr = (p.smer - direction) & 3;
+      let xpos: number;
+      let ypos: number;
+      let turn: boolean;
+      if (smr === 0) {
+        xpos = p.ypos;
+        ypos = p.xpos;
+        turn = celx * 128 + xpos < 0;
+      } else if (smr === 1) {
+        xpos = p.xpos;
+        ypos = -p.ypos;
+        turn = true;
+      } else if (smr === 2) {
+        xpos = -p.ypos;
+        ypos = -p.xpos;
+        turn = celx * 128 + xpos < 0;
+      } else {
+        xpos = -p.xpos;
+        ypos = p.ypos;
+        turn = false;
+      }
+      if (p.flags & 4) smr = 3;
+      else if (smr === 3) smr = 1;
+      drawPlacedTexture(frame, flySprite(p, smr), celx, cely, xpos + 64, ypos + 64, p.zpos, turn, dark);
+    }
+  }
+
   function drawSector(celx: number, cely: number, s: number): void {
     const dark = shaded(s);
     drawBasicFloor(celx, cely, s);
@@ -969,9 +1029,15 @@ export function renderScene(frame: Frame, { map, textures, sector, direction, an
     }
     for (let j = VIEW3D_X - 1; j >= 0; j--) {
       const right = row[VIEW3D_X + j]!;
-      if (right) drawMob(right, direction, j, i, 0, shaded(right));
+      if (right) {
+        drawMob(right, direction, j, i, 0, shaded(right));
+        drawFlyItems(j, i, right, shaded(right));
+      }
       const left = j ? row[VIEW3D_X - j]! : 0;
-      if (left) drawMob(left, direction, -j, i, 0, shaded(left));
+      if (left) {
+        drawMob(left, direction, -j, i, 0, shaded(left));
+        drawFlyItems(-j, i, left, shaded(left));
+      }
     }
   }
   return minimap;

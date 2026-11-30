@@ -16,7 +16,8 @@ import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncou
 import { MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroHost, type MacroTable } from './macros';
 import { parseLegacyMobTable, parseMobPlacements, type Mob } from './mobs';
 import { calcMobs, checkAllMobs, loadEnemies, mobAlter, type MobWorld } from './mob-world';
-import { AC, addPcAction, battleTick, createBattle, endMoving, moverCanStep, moverStepped, nextFighterUser, startBattle, type Battle } from './battle';
+import { AC, addPcAction, addThrow, battleTick, createBattle, endMoving, moverCanStep, moverStepped, nextFighterUser, startBattle, type Battle } from './battle';
+import { buildFlyMap, calcFly, throwFly, type Fly, type FlyContext } from './fly';
 import { createFighter, fighterToCharacter, recalcFighter } from './fighters';
 import { drawBitmapText, transBar } from '../gfx/bitmap-font';
 import { Frame, renderScene, VIEW_HEIGHT, VIEW_WIDTH, type View3dTextures } from '../engine/view3d';
@@ -785,6 +786,20 @@ export function runDungeonView(
     }
   }
 
+  let visibleFlies: Fly[] = [];
+  function flyContext(): FlyContext | null {
+    if (!mobWorld) return null;
+    const mw = mobWorld;
+    return { world: mw, items: world.items ?? [], fighters: () => mw.combat?.fighters ?? [] };
+  }
+
+  function tickFlies(): void {
+    const ctx = flyContext();
+    if (!ctx) return;
+    if (!battle) calcFly(ctx);
+    visibleFlies = buildFlyMap(ctx);
+  }
+
   let battle: Battle | null = null;
   let battlePress: { d: number; until: number } | null = null;
   const dostalExpiry: number[] = [];
@@ -903,6 +918,10 @@ export function runDungeonView(
     const result = battleTick(battle);
     syncFighters();
     if (battle.phase === 'armor' && !inventoryOpen) openInventory(battle.movingPlayer);
+    if (battle.noArrows >= 0) {
+      statusText = (chrome.battle?.labels[72] ?? '%s').replace('%s', party[battle.noArrows]?.name ?? '');
+      battle.noArrows = -1;
+    }
     if (result.defeated) {
       ending = 'defeat';
       battle = null;
@@ -1098,7 +1117,12 @@ export function runDungeonView(
 
   function drawRasterView(raster: View3dTextures, grid: readonly ViewCell[]): void {
     const mobs = mobWorld ? { mobs: mobWorld.mobs, mobMap: mobWorld.mobMap, sprites: (m: Mob) => raster.mobs?.get(m.mobsName) } : undefined;
-    renderScene(frame, { map: state.map, textures: raster, sector: state.sector, direction: state.direction, ...(mobs ? { mobs } : {}) });
+    const flySprite = (fly: Fly, smr: number) => {
+      const itemNumber = fly.items[0] ?? 0;
+      const picnum = world.items?.[itemNumber - 1]?.vLetu[(smr << 2) + fly.animPos] ?? 0;
+      return picnum ? raster.fly?.get(picnum) : raster.item.get(itemNumber);
+    };
+    renderScene(frame, { map: state.map, textures: raster, sector: state.sector, direction: state.direction, ...(mobs ? { mobs } : {}), flies: visibleFlies, flySprite });
     frameImage.data.set(frame.toRgba(VIEW_HEIGHT));
     currentView.getContext('2d')?.putImageData(frameImage, 0, 0);
     ctx.putImageData(frameImage, VIEWPORT.x, VIEWPORT.y);
@@ -1399,13 +1423,20 @@ export function runDungeonView(
           pressBattleButton(d);
           return;
         }
+        if (heldItem?.length === 1 && rectContains(VIEWPORT, x, y) && !rectContains(PICK_ITEM_REGION, x, y)) {
+          if (addThrow(battle, heldItem[0]!, x - VIEWPORT.x, y - VIEWPORT.y)) heldItem = null;
+          syncFighters();
+          draw();
+          return;
+        }
       }
       const slot = partySlotAt(x, y);
       if (slot !== null && e.button === 0) {
         openInventory(slot);
         draw();
+        return;
       }
-      return;
+      if (!(battle.phase === 'programming' && rectContains(PICK_ITEM_REGION, x, y))) return;
     }
     if (rectContains(TOPBAR_BUTTONS.map, x, y)) {
       openAutomap();
@@ -1510,6 +1541,12 @@ export function runDungeonView(
         applyArrow(button);
         return;
       }
+    }
+    const ctx = flyContext();
+    if (heldItem && ctx && rectContains(VIEWPORT, x, y)) {
+      throwFly(ctx, heldItem, x - VIEWPORT.x, y - VIEWPORT.y, false, selected + 1);
+      heldItem = null;
+      draw();
     }
   }
 
@@ -1698,6 +1735,7 @@ export function runDungeonView(
     lastTickAt = now;
     pumpTick();
     let changed = stepAllAnimations(state.map);
+    tickFlies();
     if (battle) {
       battleStep();
       changed = true;

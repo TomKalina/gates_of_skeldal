@@ -355,7 +355,7 @@ function loadMobSpriteSet(archive: DDLArchive, map: DungeonMap, enemyTemplates: 
   return sprites;
 }
 
-function loadRasterTextures(archive: DDLArchive, map: DungeonMap, itemAppearance: readonly (string | null)[], enemyTemplates: readonly Mob[] = []): View3dTextures {
+function loadRasterTextures(archive: DDLArchive, map: DungeonMap, itemAppearance: readonly (string | null)[], enemyTemplates: readonly Mob[] = [], flightTextures: readonly string[] = []): View3dTextures {
   const fade: Rgb = map.fadeColor;
   const shaded = (names: readonly (string | null)[]): ReadonlyMap<number, ShadedTexture> =>
     loadRasterSet(archive, names, (width, height, indices, palette) => shadedTexture(width, height, indices, palette, fade));
@@ -370,13 +370,14 @@ function loadRasterTextures(archive: DDLArchive, map: DungeonMap, itemAppearance
     floor: hiColor(map.floorTextures),
     ceil: hiColor(map.ceilTextures),
     mobs: loadMobSpriteSet(archive, map, enemyTemplates),
+    fly: shaded(flightTextures),
   };
 }
 
-function loadDungeonTextures(archive: DDLArchive, map: DungeonMap, itemAppearance: readonly (string | null)[], enemyTemplates: readonly Mob[] = []): DungeonTextureSet {
+function loadDungeonTextures(archive: DDLArchive, map: DungeonMap, itemAppearance: readonly (string | null)[], enemyTemplates: readonly Mob[] = [], flightTextures: readonly string[] = []): DungeonTextureSet {
   const doubleKey = doubleColorkeyMainTextureIndices(map);
   return orientWallTextures({
-    raster: loadRasterTextures(archive, map, itemAppearance, enemyTemplates),
+    raster: loadRasterTextures(archive, map, itemAppearance, enemyTemplates, flightTextures),
     main: loadTextureSet(archive, map.mainTextures, WALL_TRANSPARENT_INDEX, doubleKey),
     left: loadTextureSet(archive, map.leftTextures, SIDE_WALL_TRANSPARENT_INDICES),
     right: loadTextureSet(archive, map.rightTextures, SIDE_WALL_TRANSPARENT_INDICES),
@@ -601,13 +602,13 @@ async function enterDungeon(
     const nextMap = parseMapFile(buffer);
     return {
       map: nextMap,
-      textures: loadDungeonTextures(archive, nextMap, itemAppearance, enemyTemplates),
+      textures: loadDungeonTextures(archive, nextMap, itemAppearance, enemyTemplates, itemsFile?.flightTextures ?? []),
       levelTexts: await loadLevelTexts(mapName),
     };
   };
 
   const map = parseMapFile(mapBuffer);
-  const textures = loadDungeonTextures(archive, map, itemAppearance, enemyTemplates);
+  const textures = loadDungeonTextures(archive, map, itemAppearance, enemyTemplates, itemsFile?.flightTextures ?? []);
   const levelTexts = await loadLevelTexts(mapName);
   const inventoryAssets = loadInventoryAssets(archive, itemsFile);
   const { result } = runDungeonView(
