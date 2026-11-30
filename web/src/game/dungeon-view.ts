@@ -22,7 +22,9 @@ import { calcMobs, calcSpecTextures, checkAllMobs, loadEnemies, mobAlter, spread
 import { AC, addPcAction, addThrow, battleTick, createBattle, endMoving, moverCanStep, moverStepped, nextFighterUser, startBattle, type Battle } from './battle';
 import { buildFlyMap, calcFly, throwFly, type Fly, type FlyContext } from './fly';
 import { createFighter, fighterToCharacter, recalcFighter, weightDefect, type Fighter } from './fighters';
-import { addSleepTicks, realRegeneration, REGEN_TIMER, tickTack, type RegenHost, type SurvivalContext } from './survival';
+import { addSleepTicks, endSleep, realRegeneration, REGEN_TIMER, sleepStep, startSleep, tickTack, type RegenHost, type SleepHost, type SleepState, type SurvivalContext } from './survival';
+import { MAGLOB_ENDSLEEP, MAGLOB_STARTSLEEP, ME_MESTO } from './map-script';
+import { sleepEnemy } from './mob-world';
 import { plusButtonRects } from './chargen-sheet';
 import { drawBitmapText, transBar } from '../gfx/bitmap-font';
 import { Frame, renderScene, VIEW_HEIGHT, VIEW_WIDTH, type View3dTextures } from '../engine/view3d';
@@ -339,6 +341,7 @@ export function runDungeonView(
   let statusText = '';
   const settings = world.settings ?? defaultSettings();
   let setup: { screen: SetupScreen; drag: SetupObject | null; animTick: number } | null = null;
+  let sleeping: { state: SleepState; text: string; wait: number; broken: boolean } | null = null;
   const bott: BottTimer = { text: '', counter: 0 };
   let messageBox: { box: MessageBox; done: (id: number) => void } | null = null;
   let inventoryOpen = false;
@@ -1154,6 +1157,7 @@ export function runDungeonView(
     drawEnding();
     if (automapView) drawAutomapScreen(automapView);
     if (teleportPick) drawAutomapScreen(teleportPick.view, teleportPick.marked);
+    drawSleep();
     if (setup && chrome.setup) drawSetup(ctx, setup.screen, chrome.setup);
     if (messageBox && chrome.bold) drawMessageBox(ctx, messageBox.box, { font: chrome.bold, ...(chrome.wintxtr ? { texture: chrome.wintxtr } : {}) });
   }
@@ -1303,6 +1307,71 @@ export function runDungeonView(
         loadGame();
         return;
     }
+  }
+
+  function sleepHost(globals: ScriptGlobals): SleepHost {
+    return {
+      ...regenHost(globals),
+      startSleep: () => (script ? globEvent(script, MAGLOB_STARTSLEEP, state.sector, state.direction) : true),
+      endSleep: () => {
+        if (script) globEvent(script, MAGLOB_ENDSLEEP, state.sector, state.direction);
+      },
+      sleepEnemy: (regen) => {
+        if (mobWorld) sleepEnemy(mobWorld, regen);
+      },
+      checkPlayersPlace: () => {
+        if (script) checkPlayersPlace(script, 0);
+      },
+      battle: () => battle !== null || (mobWorld?.battle ?? false),
+    };
+  }
+
+  function clkSleep(): void {
+    if (!scriptWorld || !script || sleeping) return;
+    automapView = null;
+    if ((state.map.mapEffector ?? 0) === ME_MESTO) {
+      statusText = scriptWorld.systemTexts.get(120) ?? '';
+      draw();
+      return;
+    }
+    if (battle) return;
+    const st = startSleep(sleepHost(scriptWorld.globals));
+    if (!st) return;
+    sleeping = { state: st, text: '', wait: 0, broken: false };
+    draw();
+  }
+
+  function sleepTick(ticks: number): void {
+    if (!sleeping || !scriptWorld) return;
+    if (sleeping.wait > 0) {
+      sleeping.wait -= ticks;
+      return;
+    }
+    const host = sleepHost(scriptWorld.globals);
+    while (!sleeping.state.stopped) {
+      if (sleeping.broken) sleeping.state.stopped = true;
+      else {
+        const hour = sleepStep(host, sleeping.state);
+        afterScriptEvent();
+        if (hour !== null) {
+          sleeping.text = (scriptWorld.systemTexts.get(71) ?? '%d').replace('%d', String(hour));
+          sleeping.wait = 4;
+          draw();
+          return;
+        }
+      }
+    }
+    sleeping = null;
+    endSleep(host);
+    afterScriptEvent();
+    draw();
+  }
+
+  function drawSleep(): void {
+    if (!sleeping) return;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 17, 640, 360);
+    if (sleeping.text && chrome.bold) drawAlignedText(ctx, chrome.bold, sleeping.text, 320, 130, 1, 1, fontColors(rgb555(31, 31, 0)));
   }
 
   function konec(): void {
@@ -1859,6 +1928,10 @@ export function runDungeonView(
     const offY = rect.top + (rect.height - canvas.height * scale) / 2;
     const x = (e.clientX - offX) / scale;
     const y = (e.clientY - offY) / scale;
+    if (sleeping) {
+      sleeping.broken = true;
+      return;
+    }
     if (messageBox) {
       onMessageMouseDown(e, x, y);
       return;
@@ -1920,6 +1993,10 @@ export function runDungeonView(
     }
     if (rectContains(TOPBAR_BUTTONS.nastaveni, x, y)) {
       gameSetup();
+      return;
+    }
+    if (rectContains(TOPBAR_BUTTONS.sleep, x, y)) {
+      clkSleep();
       return;
     }
     if (rectContains(TOPBAR_BUTTONS.uloz, x, y)) {
@@ -2191,6 +2268,10 @@ export function runDungeonView(
       onSetupKeydown(e);
       return;
     }
+    if (sleeping) {
+      sleeping.broken = true;
+      return;
+    }
     // game/realgame.c: scancode 0x17 ('I') opens the inventory; exit_inv()
     // (Escape here) returns to the dungeon view untouched.
     if (inventoryOpen) {
@@ -2238,6 +2319,10 @@ export function runDungeonView(
       case 'F3':
         e.preventDefault();
         loadGame();
+        return;
+      case 'F4':
+        e.preventDefault();
+        clkSleep();
         return;
       case 'Tab':
       case 'KeyM':
@@ -2306,6 +2391,14 @@ export function runDungeonView(
       lastBattleAt = now;
       battleStep();
       draw();
+    }
+    if (sleeping) {
+      const ticks = Math.floor((now - lastTickAt) / timerMs);
+      if (ticks > 0) {
+        lastTickAt = now;
+        sleepTick(ticks);
+      }
+      return;
     }
     if (now - lastTickAt < (TICK_MS * settings.timerspeed) / TIMERSPEED) return;
     lastTickAt = now;
@@ -3209,6 +3302,10 @@ export function runDungeonView(
         break;
       case 'quit':
         konec();
+        break;
+      case 'sleep':
+        clkSleep();
+        sleepTick(0);
         break;
       case 'setup':
         gameSetup();

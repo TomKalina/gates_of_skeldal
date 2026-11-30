@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { SD_PLAY_IMPS, SD_PRIM_VIS, SD_TRANSPARENT, type DungeonMap, type MapSector, type MapSide } from '../formats/map-file';
 import { Frame, renderScene, VIEW_WIDTH, type MobSprites, type View3dTextures } from '../engine/view3d';
-import { calcMobs, enemyFace, loadEnemies, mobAlter, MOB_IN_BATTLE, MOB_LIVE, MOB_MOBILE, MOB_PASSABLE, MOB_WALK, MOB_WATCH, type MobWorld } from './mob-world';
+import { calcMobs, enemyFace, loadEnemies, mobAlter, sleepEnemy, MOB_IN_BATTLE, MOB_LIVE, MOB_MOBILE, MOB_PASSABLE, MOB_WALK, MOB_WATCH, type MobWorld } from './mob-world';
 import { createMob, legacyMobToMemory, parseMob, type Mob } from './mobs';
 
 const SD_MONST_IMPS = 0x4;
@@ -141,5 +141,29 @@ describe('draw_mob', () => {
     const row = Array.from({ length: VIEW_WIDTH }, (_, x) => frame.pixels[290 * VIEW_WIDTH + x]);
     expect(row[320]).toBe(0x7c00);
     expect(row[100]).not.toBe(0x7c00);
+  });
+});
+
+describe('sleepEnemy', () => {
+  it('regenerates live monsters up to their maximum on the hour', () => {
+    const vls = new Array<number>(24).fill(0);
+    vls[16] = 3;
+    vls[4] = 7;
+    const world = worldWith(corridor(4), 2, { vlastnosti: vls, lives: 5 });
+    const m = world.mobs.find((x) => x.vlajky & MOB_LIVE)!;
+    sleepEnemy(world, false);
+    expect(m.lives).toBe(5);
+    sleepEnemy(world, true);
+    expect(m.lives).toBe(7);
+  });
+
+  it('snaps a walking monster to its heading', () => {
+    const world = worldWith(corridor(4), 2, { stayStrategy: MOB_WALK, headx: 150, heady: 100 });
+    const m = world.mobs.find((x) => x.vlajky & MOB_LIVE)!;
+    m.headx = 150;
+    m.heady = 100;
+    sleepEnemy(world, false);
+    expect(m.locx).toBe(150);
+    expect(m.locy).toBe(100);
   });
 });

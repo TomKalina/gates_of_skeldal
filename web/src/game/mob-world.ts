@@ -2,6 +2,7 @@ import { pushFloorItemGroup, type DungeonMap } from '../formats/map-file';
 import { checkNewLevel, playerCheckDeath, playerHit, sendWeaponSkill, SPL_DRAIN, SPL_KNOCK, SPL_OKO, SPL_TVAR, TPW_OST, type Fighter } from './fighters';
 import type { ItemDef } from './items';
 import type { Fly } from './fly';
+import { VLS } from './inventory';
 import { findPath, mobCheckNextSector, mobExitCount, mobPickExit, type MobMap } from './mob-ai';
 import { MOB_START, type Mob, type MobPlacement } from './mobs';
 
@@ -564,6 +565,24 @@ function mobCheck(world: MobWorld, num: number, p: Mob): void {
     else stepNext(world, num, sect, 3, 'locx');
   }
   if (world.battle && p.mode !== MBA_FLEE) stopMob(world, p);
+}
+
+export function sleepEnemy(world: MobWorld, regen: boolean): void {
+  world.mobs.forEach((m, i) => {
+    if (!(m.vlajky & MOB_LIVE) || m.lives <= 0) return;
+    if (regen) {
+      m.lives += m.vlastnosti[VLS.HPREG]!;
+      if (m.lives > m.vlastnosti[VLS.MAXHIT]!) m.lives = m.vlastnosti[VLS.MAXHIT]!;
+    }
+    if (m.stayStrategy & MOB_WALK) {
+      m.locx = m.headx;
+      m.locy = m.heady;
+      mobCheck(world, i, m);
+      if (m.locx < 64 || m.locx > 192) m.locx = 128;
+      if (m.locy < 64 || m.locy > 192) m.locy = 128;
+      if (m.locx === m.headx && m.locy === m.heady) decideDirection(world, m);
+    }
+  });
 }
 
 export function mobLive(world: MobWorld, num: number): void {
