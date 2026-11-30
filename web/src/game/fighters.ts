@@ -10,6 +10,7 @@ export const SPL_INVIS = 0x1;
 export const SPL_OKO = 0x2;
 export const SPL_TVAR = 0x4;
 export const SPL_DRAIN = 0x8;
+export const SPL_MANASHIELD = 0x10;
 export const SPL_REGEN = 0x100;
 export const SPL_KNOCK = 0x800;
 export const SPL_FEAR = 0x1000;
@@ -54,6 +55,8 @@ export interface Fighter {
   dostal: number;
   bonusZbrani: number[];
   weaponExpy: number[];
+  spell: boolean;
+  manaBattery: number;
 }
 
 export function createFighter(character: Character, index: number, items: readonly ItemDef[]): Fighter {
@@ -81,6 +84,8 @@ export function createFighter(character: Character, index: number, items: readon
     dostal: character.dostal ?? 0,
     bonusZbrani: [...(character.bonusZbrani ?? new Array<number>(TPW_MAX).fill(0))],
     weaponExpy: [...(character.weaponExpy ?? new Array<number>(TPW_MAX).fill(0))],
+    spell: character.spell ?? false,
+    manaBattery: character.manaBattery ?? 32767,
   };
 }
 
@@ -100,6 +105,8 @@ export function fighterToCharacter(f: Fighter): Character {
     dostal: f.dostal,
     bonusZbrani: f.bonusZbrani,
     weaponExpy: f.weaponExpy,
+    spell: f.spell,
+    manaBattery: f.manaBattery,
   };
 }
 
@@ -196,12 +203,15 @@ export function playerCheckDeath(f: Fighter, battle: boolean, afterRound: boolea
   return false;
 }
 
-export function playerHit(f: Fighter, zraneni: number, battle: boolean, items: readonly ItemDef[]): boolean {
+export function playerHit(f: Fighter, zraneni: number, battle: boolean, items: readonly ItemDef[], manashield = false): boolean {
   if (!f.lives) return false;
   if (zraneni > 0) {
     if (zraneni > f.lives) zraneni = f.lives;
     f.dostal = zraneni;
-    f.lives -= zraneni;
+    if (manashield && f.vlastnosti[VLS.KOUZLA]! & SPL_MANASHIELD) {
+      f.mana -= f.mana > zraneni ? zraneni : f.mana;
+      if (!f.mana) f.vlastnosti[VLS.KOUZLA] = f.vlastnosti[VLS.KOUZLA]! & ~SPL_MANASHIELD;
+    } else f.lives -= zraneni;
     return playerCheckDeath(f, battle, false, items);
   }
   f.lives -= zraneni;

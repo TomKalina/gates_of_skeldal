@@ -54,6 +54,9 @@ export interface Character {
   dostal?: number;
   bonusZbrani?: readonly number[];
   weaponExpy?: readonly number[];
+  spell?: boolean;
+  manaBattery?: number;
+  demonSave?: Character;
 }
 
 // chargen.c displays the 8 portraits in this file-index order (poradi[]),
