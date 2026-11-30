@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Plugin } from 'vite';
 import { defineConfig } from 'vitest/config';
@@ -66,8 +66,36 @@ function serveLocalGameData(): Plugin {
   };
 }
 
+function receiveSnapshots(): Plugin {
+  return {
+    name: 'receive-snapshots',
+    apply: 'serve',
+    configureServer(server) {
+      server.middlewares.use('/dev-snapshot', (req, res, next) => {
+        const match = /^\/([\w-]+\.png)$/.exec(req.url ?? '');
+        if (req.method !== 'POST' || !match) {
+          next();
+          return;
+        }
+        const chunks: Buffer[] = [];
+        req.on('data', (chunk: Buffer) => chunks.push(chunk));
+        req.on('end', () => {
+          const dir = path.resolve(import.meta.dirname, '.snapshots');
+          mkdir(dir, { recursive: true })
+            .then(() => writeFile(path.join(dir, `web-${match[1]!}`), Buffer.concat(chunks)))
+            .then(() => res.end('ok'))
+            .catch(() => {
+              res.statusCode = 500;
+              res.end();
+            });
+        });
+      });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [serveLocalGameData()],
+  plugins: [serveLocalGameData(), receiveSnapshots()],
   build: {
     target: 'es2022',
     rollupOptions: {

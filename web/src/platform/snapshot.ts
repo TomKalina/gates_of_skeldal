@@ -1,0 +1,31 @@
+import type { Direction } from '../game/dungeon';
+
+export interface SnapshotRequest {
+  name: string;
+  mapName: string;
+  sector: number | null;
+  direction: Direction;
+}
+
+export function parseSnapshotParam(value: string | null): SnapshotRequest | null {
+  if (!value) return null;
+  const [name, mapName, sector, direction] = value.split(':');
+  if (!name || !/^[\w-]+$/.test(name) || !mapName || !/^[\w-]+\.MAP$/i.test(mapName)) return null;
+  const sectorNumber = sector ? Number(sector) : null;
+  if (sectorNumber !== null && !Number.isInteger(sectorNumber)) return null;
+  const dir = direction ? Number(direction) : 0;
+  if (![0, 1, 2, 3].includes(dir)) return null;
+  return { name, mapName: mapName.toUpperCase(), sector: sectorNumber, direction: dir as Direction };
+}
+
+function settle(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 100));
+}
+
+export async function uploadSnapshot(canvas: HTMLCanvasElement, name: string): Promise<void> {
+  await settle();
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  if (!blob) return;
+  await fetch(`/dev-snapshot/${name}.png`, { method: 'POST', body: blob });
+  document.title = `snapshot:${name}`;
+}

@@ -6,7 +6,7 @@ import { parseBitmapFont } from './gfx/bitmap-font';
 import { runDungeonView, type ArrowButton, type DungeonChromeAssets, type DungeonTextureSet, type MapLoader } from './game/dungeon-view';
 import type { InventoryAssets } from './game/inventory-view';
 import type { Direction } from './game/dungeon';
-import type { Character } from './game/party';
+import { createCharacter, type Character } from './game/party';
 import { MENU_ITEMS } from './gui/menu-nav';
 import type { HotspotMask } from './gui/hotspot-mask';
 import { openDDLArchive, type DDLArchive } from './formats/ddl-archive';
@@ -17,6 +17,8 @@ import { orientWallTextures } from './game/wall-textures';
 import { parseEncFile } from './formats/enc-file';
 import { decodePcx, flipImageDataHorizontally, pcxToImageData } from './codecs/pcx';
 import { readSave } from './game/save';
+import { parseSnapshotParam, uploadSnapshot, type SnapshotRequest } from './platform/snapshot';
+import { computeAttributeRanges } from './game/attribute-wheel';
 
 const START_MAP = 'LESPRED.MAP'; // skeldal.c: default_map, the real new-game starting map
 
@@ -437,8 +439,10 @@ async function enterDungeon(
   party: readonly Character[],
   chrome: DungeonChromeAssets,
   start?: { sector: number; direction: Direction },
+  mapName = START_MAP,
+  onEnter?: () => void,
 ): Promise<boolean> {
-  const mapBuffer = await tryAutoLoadMap(START_MAP);
+  const mapBuffer = await tryAutoLoadMap(mapName);
   if (!mapBuffer) return false;
   const itemsBuffer = await tryAutoLoadMap('ITEMS.DAT');
   const itemsFile = itemsBuffer ? parseItemsFile(itemsBuffer) : null;
@@ -462,7 +466,7 @@ async function enterDungeon(
 
   const map = parseMapFile(mapBuffer);
   const textures = loadDungeonTextures(archive, map, itemAppearance);
-  const levelTexts = await loadLevelTexts(START_MAP);
+  const levelTexts = await loadLevelTexts(mapName);
   const inventoryAssets = loadInventoryAssets(archive, itemsFile);
   const { result } = runDungeonView(
     ctx,
@@ -475,6 +479,7 @@ async function enterDungeon(
     inventoryAssets,
     { items: itemsFile?.items ?? [] },
   );
+  onEnter?.();
   await result; // resolves when KONEC is clicked
   return true;
 }
@@ -491,12 +496,25 @@ async function loadSavedGame(ctx: CanvasRenderingContext2D, archive: DDLArchive,
   return enterDungeon(ctx, archive, save.party, chrome, { sector: save.sector, direction: save.direction as Direction });
 }
 
+async function runSnapshot(ctx: CanvasRenderingContext2D, archive: DDLArchive, chrome: DungeonChromeAssets, snap: SnapshotRequest): Promise<void> {
+  const ranges = computeAttributeRanges(0, 0);
+  const party = [0, 1, 2].map((portrait) => createCharacter(`P${portrait + 1}`, portrait, ranges, () => 0.5));
+  const start = snap.sector !== null ? { sector: snap.sector, direction: snap.direction } : undefined;
+  await enterDungeon(ctx, archive, party, chrome, start, snap.mapName, () => void uploadSnapshot(ctx.canvas, snap.name));
+}
+
 async function boot(): Promise<void> {
   const archive = await getArchive();
   const menuAssets = loadMenuAssets(archive);
   const chargenAssets = loadCharacterCreationAssets(archive);
   const dungeonChrome = loadDungeonChromeAssets(archive, chargenAssets.deskPanel);
   const ctx = createScreenCanvas(app);
+
+  const snap = import.meta.env.DEV ? parseSnapshotParam(new URLSearchParams(location.search).get('snap')) : null;
+  if (snap) {
+    await runSnapshot(ctx, archive, dungeonChrome, snap);
+    return;
+  }
 
   for (;;) {
     const { choice } = runMainMenu(ctx, menuAssets);
