@@ -1162,7 +1162,7 @@ export function runDungeonView(
       turn(e.code === 'ArrowLeft' || e.code === 'KeyQ' ? 'turnLeft' : 'turnRight');
       return true;
     }
-    return e.code !== 'KeyM' && e.code !== 'Tab' && e.code !== 'KeyI';
+    return !['KeyM', 'Tab', 'KeyI', 'Escape', 'F1', 'F2', 'F3', 'F6'].includes(e.code);
   }
 
   function draw(): void {
@@ -2403,6 +2403,29 @@ export function runDungeonView(
           return;
         }
       }
+      if (e.button === 0) {
+        if (rectContains(TOPBAR_BUTTONS.map, x, y)) {
+          openAutomap();
+          return;
+        }
+        if (rectContains(TOPBAR_BUTTONS.nastaveni, x, y)) {
+          gameSetup();
+          return;
+        }
+        if (rectContains(TOPBAR_BUTTONS.konec, x, y)) {
+          konec();
+          return;
+        }
+        if (rectContains(TOPBAR_BUTTONS.book, x, y)) {
+          goBook();
+          return;
+        }
+        if (rectContains(TOPBAR_BUTTONS.uloz, x, y)) {
+          statusText = scriptWorld?.systemTexts.get(81) ?? '';
+          draw();
+          return;
+        }
+      }
       const slot = partySlotAt(x, y);
       if (slot !== null && e.button === 0) {
         openInventory(slot);
@@ -2766,7 +2789,10 @@ export function runDungeonView(
         return;
       case 'F2':
         e.preventDefault();
-        saveGame();
+        if (battle) {
+          statusText = scriptWorld?.systemTexts.get(81) ?? '';
+          draw();
+        } else saveGame();
         return;
       case 'F3':
         e.preventDefault();
