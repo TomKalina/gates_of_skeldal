@@ -402,3 +402,17 @@ describe('phase door and persistence', () => {
     expect(st.trueSeeing).toBe(false);
   });
 });
+
+describe('spell_vzplanuti timers', () => {
+  it('adds one TM_VZPLANUTI timer per direction to the host timer list', () => {
+    const w = world([[{ cil: 1 }, new Code().op(S.special, SP.VZPLANUTI3).end()]]);
+    const timers: [number, number, () => void][] = [];
+    w.g.host.addTimer = (delay, maxcall, proc) => timers.push([delay, maxcall, proc]);
+    addSpell(w.g, 0, 1, 0, false);
+    expect(timers.map(([d, m]) => [d, m])).toEqual([[25, 4], [25, 4], [25, 4], [25, 4]]);
+    expect(w.g.state.timers).toEqual([]);
+    const before = w.log.filter((l) => l.startsWith('spec:arma')).length;
+    timers[0]![2]();
+    expect(w.log.filter((l) => l.startsWith('spec:arma')).length).toBeGreaterThan(before);
+  });
+});

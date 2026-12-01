@@ -95,6 +95,7 @@ export interface MobWorld {
   busy?: () => boolean;
   startDialog?: (dialog: number, mob: number) => void;
   knockPlayer?: (h: Fighter, dir: number) => void;
+  clearZasahy?: (index: number, dostal: number, delay: number) => void;
   mobSave?: Map<number, { animCounter: number; animPhase: number; dir: number }>;
   mobEvent?: (p: Mob, event: number) => boolean;
   drops?: MobDrops;
@@ -1195,6 +1196,7 @@ export function mobsHit(world: MobWorld, p: Mob, hit?: (att: readonly number[], 
   if (dostal > 0 && playerEvents.audible) world.sound?.(`JAUU${world.rnd(2) + 1}${h.character.female ? 'F' : 'M'}.WAV`, world.party.sector, h.sektor);
   if (h.lives > h.vlastnosti[VLS_MAXHIT]!) h.lives = h.vlastnosti[VLS_MAXHIT]!;
   if (spec & SPL_TVAR && spec & SPL_OKO) h.lives = 0;
+  world.clearZasahy?.(i, h.dostal, 100);
   combat.log.push({ kind: 'partyHit', member: i, amount: dostal });
   if (dead) combat.log.push({ kind: 'memberDied', member: i });
   if (dead && (world.hlubinaLevel ?? 0) > 0) {

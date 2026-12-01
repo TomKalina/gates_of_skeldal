@@ -221,6 +221,7 @@ export interface MagicHost {
   autoGroup?: () => void;
   addToGroup?: (member: number) => void;
   zmenSkupinu?: (member: number) => void;
+  addTimer?: (delay: number, maxcall: number, proc: () => void) => void;
 }
 
 export function createMagicState(): MagicState {
@@ -427,7 +428,10 @@ function spellVzplanuti(g: Magic, cil: number, count: number, hit: number, mode:
   const d = mode ? smer + 1 : 4;
   for (let i = o; i < d; i++) {
     const tt: MagicTimer = { delay: TM_VZPLANUTI_DELAY, counter: TM_VZPLANUTI_DELAY, count: count - 1, userdata: [sector, i + (zivel << 8), mode ? 0 : 1, hit] };
-    if (count > 1) g.state.timers.push(tt);
+    if (count > 1) {
+      if (g.host.addTimer) g.host.addTimer(TM_VZPLANUTI_DELAY, count - 1, () => spellVzplanuti2(g, tt));
+      else g.state.timers.push(tt);
+    }
     spellVzplanuti2(g, tt);
   }
 }

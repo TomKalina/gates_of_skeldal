@@ -22,6 +22,7 @@ export const TM_FLY = 6;
 export const TM_CLEAR_ZASAHY = 7;
 export const TM_REGEN = 8;
 export const TM_SCENE2 = 10;
+export const TM_CHECKBOX = 13;
 export const TM_FLETNA = 14;
 export const TM_DELAIER = 15;
 export const TM_VZPLANUTI = 16;

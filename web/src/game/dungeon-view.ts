@@ -14,7 +14,7 @@ import { BG_BLEND, drawAlignedText, drawGlyphs16, fontColors, rgb555, type Bitma
 import { stepAllAnimations } from './animation';
 import { pumpTick } from '../platform/events';
 import { clkMainView, findInClickMap, gameClkMap, msClicker, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_MOVE, MS_EVENT_MOUSE_RPRESS, type ClkProc, type GameProc } from './click-map';
-import { addToTimer, createTimerTree, deleteFromTimer, holdTimer, timming, TM_BOTT_MESSAGE, TM_FAST_TIMER, TM_FLY, TM_REGEN, TM_SCENE, userTimer } from '../platform/timer-tree';
+import { addToTimer, createTimerTree, deleteFromTimer, holdTimer, timming, TM_BOTT_MESSAGE, TM_CHECKBOX, TM_CLEAR_ZASAHY, TM_FAST_TIMER, TM_FLY, TM_REGEN, TM_SCENE, TM_VZPLANUTI, userTimer } from '../platform/timer-tree';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
 import { afterPending, loadMacros, MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroFireball, type MacroHost, type MacroLoadLevel, type MacroSound, type MacroTable } from './macros';
@@ -494,7 +494,7 @@ export function runDungeonView(
   let compassPhase = compassTarget();
   let statusText = '';
   const settings = world.settings ?? defaultSettings();
-  let setup: { screen: SetupScreen; drag: SetupObject | null; animTick: number } | null = null;
+  let setup: { screen: SetupScreen; drag: SetupObject | null } | null = null;
   let sleeping: { state: SleepState; text: string; wait: number; broken: boolean; done?: () => void } | null = null;
   let bookOpen = false;
   const bott: BottTimer = { text: '', counter: 0 };
@@ -695,6 +695,7 @@ export function runDungeonView(
     mw.recheckButton = (sector) => {
       if (script) recheckButton(script, sector, true);
     };
+    mw.clearZasahy = (i, dostal, delay) => addClearZasahy(i, dostal, delay);
     mw.knockPlayer = (h, dir) => {
       if (!script) return;
       const sect = h.sektor;
@@ -762,8 +763,6 @@ export function runDungeonView(
   let saveLoad: SaveLoadScreen | null = null;
   let askSave: { dlg: AskSaveDialog; todel: string | null } | null = null;
   let loadGameTime = Math.trunc(performance.now() / 1000);
-  let lastHoldAt = 0;
-  let lastAskTickAt = 0;
 
   let resolveResult!: (value?: 'endgame') => void;
   const result = new Promise<void | 'endgame'>((resolve) => {
@@ -1370,7 +1369,6 @@ export function runDungeonView(
   let runeInfo: string | null = null;
   let teleportPick: { marked: Uint8Array; view: AutomapView; done: (sector: number) => void } | null = null;
   let battlePress: { d: number; until: number } | null = null;
-  const dostalExpiry: number[] = [];
   const BATTLE_YELLOW = fontColors(rgb555(31, 31, 0));
   const PRG_COLORS = fontColors(rgb555(0, 31, 31));
   const MOVE_COLORS = fontColors(rgb555(31, 31, 16));
@@ -1545,14 +1543,6 @@ export function runDungeonView(
   function syncFighters(): void {
     const fighters = mobWorld?.combat?.fighters;
     if (!fighters) return;
-    const now = performance.now();
-    fighters.forEach((f, i) => {
-      if (f.dostal && !dostalExpiry[i]) dostalExpiry[i] = now + 2500 + Math.random() * 2500;
-      if (dostalExpiry[i] && now >= dostalExpiry[i]) {
-        f.dostal = 0;
-        dostalExpiry[i] = 0;
-      }
-    });
     party = fighters.map(fighterToCharacter);
   }
 
@@ -1797,13 +1787,17 @@ export function runDungeonView(
     runeUi = null;
     spellCast = false;
     muteAllTracks();
-    setup = { screen: newSetup(settings, scriptWorld.systemTexts), drag: null, animTick: 0 };
+    setup = { screen: newSetup(settings, scriptWorld.systemTexts), drag: null };
     draw();
+    addToTimer(timers, TM_CHECKBOX, 4, -1, () => {
+      if (setup && animateCheckbox(setup.screen, 10, 130, 10)) draw();
+    });
   }
 
   function exitSetup(): void {
     if (!setup) return;
     unwireSetup(setup.screen, settings);
+    deleteFromTimer(timers, TM_CHECKBOX);
     setup = null;
     recalcVolumes();
     if (battle) battle.autoattack = settings.autoattack;
@@ -3286,10 +3280,10 @@ export function runDungeonView(
         const spent = spendBonusPoint(character, stat, world.items ?? [], selected);
         if (spent.bonusPoints < character.bonusPoints) plusPressed = { x: rect.x, y: rect.y };
         party = party.map((m, i) => (i === selected ? spent : m));
-        setTimeout(() => {
+        addToTimer(timers, -1, 6, 1, () => {
           plusPressed = null;
           draw();
-        }, (6 * 25 * settings.timerspeed) / TIMERSPEED);
+        });
       }
     }
   }
@@ -4384,10 +4378,6 @@ export function runDungeonView(
     const compassMoved = stepCompass();
     const arrowsMoved = stepArrows();
     const shaken = stepChveni();
-    if (setup && ++setup.animTick >= 2) {
-      setup.animTick = 0;
-      if (animateCheckbox(setup.screen, 10, 130, 10)) draw();
-    }
     if (compassMoved || arrowsMoved || shaken) draw();
   }
 
@@ -4447,9 +4437,7 @@ export function runDungeonView(
     }
   }
   let animationFrameId = 0;
-  let lastTickAt = 0;
   let lastBattleAt = 0;
-  let lastDialogTickAt = 0;
   const GAMESPEED_FASTBATTLE = 2;
   function tickLoop(now: number): void {
     animationFrameId = requestAnimationFrame(tickLoop);
@@ -4468,46 +4456,30 @@ export function runDungeonView(
     }
     const timerMs = (25 * settings.timerspeed) / TIMERSPEED;
     const elapsedTicks = userTimer(timers, Math.floor(now / timerMs), TIMERSPEED);
-    if (saveLoad) {
-      if (saveLoad.hold && now - lastHoldAt >= (25 * settings.timerspeed) / TIMERSPEED) {
-        lastHoldAt = now;
-        if (saveLoadHoldTick(saveLoad)) draw();
+    if (!saveLoad) {
+      syncSoundView();
+      if (battle && settings.fastBattle && !dialogUi && !shopUi && now - lastBattleAt >= GAMESPEED_FASTBATTLE * timerMs) {
+        lastBattleAt = now;
+        bumpAnimCounter();
+        battleStep();
+        draw();
       }
-      const askTicks = Math.floor((now - lastAskTickAt) / ((25 * settings.timerspeed) / TIMERSPEED));
-      if (!askSave) lastAskTickAt = now;
-      else if (askTicks > 0) {
-        lastAskTickAt = now;
-        if (inputLineCursorTick(askSave.dlg, askTicks)) draw();
-      }
-      return;
-    }
-    syncSoundView();
-    if (battle && settings.fastBattle && !dialogUi && !shopUi && now - lastBattleAt >= GAMESPEED_FASTBATTLE * timerMs) {
-      lastBattleAt = now;
-      bumpAnimCounter();
-      battleStep();
-      draw();
     }
     syncMainWiring();
-    if (elapsedTicks) timming(timers, elapsedTicks);
-    if (sleeping) {
-      const ticks = Math.floor((now - lastTickAt) / timerMs);
-      if (ticks > 0) {
-        lastTickAt = now;
-        sleepTick(ticks);
-      }
-      return;
+    if (elapsedTicks) eTimer(now, elapsedTicks);
+  }
+
+  function eTimer(now: number, ticks: number): void {
+    if (saveLoad) {
+      if (saveLoad.hold && saveLoadHoldTick(saveLoad)) draw();
+      if (askSave && inputLineCursorTick(askSave.dlg, 1)) draw();
     }
+    if (sleeping) sleepTick(1);
     if (dialogUi || shopUi) {
-      const ticks = Math.floor((now - lastDialogTickAt) / timerMs);
-      if (ticks > 0) {
-        lastDialogTickAt = now;
-        if (shopUi?.haggle && inputLineCursorTick(shopUi.haggle.win, ticks)) draw();
-        dialogTick(now, ticks);
-      }
-      return;
+      if (shopUi?.haggle && inputLineCursorTick(shopUi.haggle.win, 1)) draw();
+      dialogTick(now, 1);
     }
-    lastDialogTickAt = now;
+    timming(timers, ticks);
   }
 
   function sceneTick(): void {
@@ -5150,6 +5122,12 @@ export function runDungeonView(
           if (mobWorld) mobWorld.party.curGroup = curGroup;
           setViewPos(r.view.sector, r.view.dir);
         },
+        addTimer: (delay, maxcall, proc) => {
+          addToTimer(timers, TM_VZPLANUTI, delay, maxcall, () => {
+            withMagic(() => proc());
+            afterScriptEvent();
+          });
+        },
         ...(magicData.extras !== undefined ? { extras: magicData.extras } : {}),
       }
     : null;
@@ -5286,7 +5264,27 @@ export function runDungeonView(
   }
 
   function onPlayerHit(f: Fighter): boolean {
-    return script ? globEvent(script, MAGLOB_ONHITMAN + (f.character.female ? 1 : 0), f.sektor, f.direction) : true;
+    const audible = script ? globEvent(script, MAGLOB_ONHITMAN + (f.character.female ? 1 : 0), f.sektor, f.direction) : true;
+    addClearZasahy(f.index, f.dostal, 100 + (mobWorld ? mobWorld.rnd(100) : Math.floor(Math.random() * 100)));
+    return audible;
+  }
+
+  function addClearZasahy(index: number, dostal: number, delay: number): void {
+    addToTimer(timers, TM_CLEAR_ZASAHY, delay, 1, () => vymazZasahy(index, dostal));
+  }
+
+  function vymazZasahy(index: number, dostal: number): void {
+    const f = mobWorld?.combat?.fighters[index] ?? activeFighters?.[index];
+    if (f) {
+      if (f.dostal !== dostal) return;
+      f.dostal = 0;
+      if (mobWorld?.combat) syncFighters();
+    } else {
+      const c = party[index];
+      if (!c || (c.dostal ?? 0) !== dostal) return;
+      party = party.map((m, i) => (i === index ? { ...m, dostal: 0 } : m));
+    }
+    draw();
   }
 
   function onDemonDeath(f: Fighter): void {

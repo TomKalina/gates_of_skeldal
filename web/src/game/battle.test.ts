@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SD_PLAY_IMPS, SD_PRIM_VIS, SD_TRANSPARENT, type DungeonMap, type MapSector, type MapSide } from '../formats/map-file';
 import { AC, addPcAction, battleTick, beginRound, createBattle, endMoving, moverStepped, startBattle, type Battle } from './battle';
 import { checkNewLevel, createFighter, playerCheckDeath, type Fighter } from './fighters';
-import { loadEnemies, MOB_IN_BATTLE, MOB_LIVE, type MobWorld } from './mob-world';
+import { loadEnemies, mobsHit, MOB_IN_BATTLE, MOB_LIVE, type MobWorld } from './mob-world';
 import { createMob, type Mob } from './mobs';
 import type { Character } from './party';
 import type { ItemDef } from './items';
@@ -319,5 +319,19 @@ describe('StrachPostavy', () => {
     expect(fearTick(battle)).toBe(true);
     expect(f.kondice).toBe(kondice - 5);
     expect([f.cursor, f.programovano, battle.fear]).toEqual([2, 0, null]);
+  });
+});
+
+describe('mobs_hit', () => {
+  it('arms TM_CLEAR_ZASAHY for the hit member with the received damage', () => {
+    const { world, fighters } = setup();
+    const calls: [number, number, number][] = [];
+    world.clearZasahy = (i, dostal, delay) => calls.push([i, dostal, delay]);
+    const m = world.mobs[0]!;
+    m.csektor = 1;
+    mobsHit(world, m, () => 7);
+    const i = fighters.findIndex((f) => f.dostal === 7);
+    expect(i).toBeGreaterThanOrEqual(0);
+    expect(calls).toEqual([[i, 7, 100]]);
   });
 });
