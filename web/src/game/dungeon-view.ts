@@ -3050,11 +3050,11 @@ export function runDungeonView(
   };
 
   function startInvetory(xa: number, ya: number): boolean {
+    if (automapCtx?.another) closeAutomap();
     if (fluteBar || statusText || bottRune) {
       clearBott();
       return true;
     }
-    if (automapCtx?.another) closeAutomap();
     const slot = partySlotAt(xa, ya);
     if (slot === null || !party[slot]) return false;
     const off = (party[slot].sektor ?? state.sector) !== state.sector;
