@@ -106,6 +106,26 @@ describe('EventTree', () => {
     t.poll({ msg: E_IDLE });
     expect(seen).toEqual(['inner tail', 'outer tail']);
   });
+
+  it('keeps a handler wired after the opener open during its nested loop', () => {
+    const t = new EventTree<EvMsg>();
+    const seen: string[] = [];
+    const hover = () => seen.push('hover');
+    t.add(1, () => {
+      seen.push('clicker');
+      if (!t.has(1, hover)) {
+        t.add(1, hover);
+        t.escape(() => undefined);
+      }
+    });
+    t.send({ msg: 1 });
+    expect(seen).toEqual(['clicker']);
+    t.send({ msg: 1 });
+    expect(seen).toEqual(['clicker', 'hover']);
+    t.remove(1, hover);
+    t.send({ msg: 1 });
+    expect(seen).toEqual(['clicker', 'hover']);
+  });
 });
 
 describe('Gui focus and objects', () => {

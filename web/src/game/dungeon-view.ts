@@ -1828,6 +1828,7 @@ export function runDungeonView(
   let guiDepth = 0;
 
   function guiSend(m: GameMsg): void {
+    syncMouseWiring();
     guiDepth++;
     gui.tree.send(m);
     guiDepth--;
@@ -1862,6 +1863,60 @@ export function runDungeonView(
     const e = (m as GameMsg).dom;
     if (!(e instanceof KeyboardEvent) || messageBox || askSave) return;
     routeKeydown(e);
+  }
+
+  function moveEventPoint(m: GuiMsg): { x: number; y: number } | null {
+    const e = (m as GameMsg).dom;
+    if (!(e instanceof MouseEvent) || !m.ms || !(m.ms.eventType & GUI_MOVE)) return null;
+    return canvasPoint(e);
+  }
+
+  function globalMapPointWired(): boolean {
+    return globalMap !== null && !saveLoad && !endGame && !setup && !messageBox;
+  }
+
+  function invItemInfoBoxWired(): boolean {
+    return inventoryOpen && !saveLoad && !endGame && !setup && !globalMap && !messageBox;
+  }
+
+  function shopMouseEventWired(): boolean {
+    return shopUi !== null && !inventoryOpen && !automapView && !saveLoad && !endGame && !setup && !globalMap && !messageBox;
+  }
+
+  function globalMapPointProc(m: GuiMsg): void {
+    const p = moveEventPoint(m);
+    if (p && globalMapPointWired()) onGlobalMapMouseMove(p.x, p.y);
+  }
+
+  function invItemInfoBoxProc(m: GuiMsg): void {
+    const p = moveEventPoint(m);
+    if (!p || !invItemInfoBoxWired()) return;
+    const before = info;
+    updateInventoryInfo(p.x, p.y);
+    cursorX = p.x;
+    cursorY = p.y;
+    if (heldItem || before !== info) draw();
+  }
+
+  function shopMouseEventProc(m: GuiMsg): void {
+    const p = moveEventPoint(m);
+    if (!p || !shopMouseEventWired()) return;
+    const before = info;
+    cursorX = p.x;
+    cursorY = p.y;
+    shopHover(p.x, p.y);
+    if (heldItem || before !== info) draw();
+  }
+
+  function syncMouseProc(wired: boolean, proc: EvProc<GuiMsg>): void {
+    if (wired) gui.tree.add(GUI_E_MOUSE, proc);
+    else gui.tree.remove(GUI_E_MOUSE, proc);
+  }
+
+  function syncMouseWiring(): void {
+    syncMouseProc(globalMapPointWired(), globalMapPointProc);
+    syncMouseProc(invItemInfoBoxWired(), invItemInfoBoxProc);
+    syncMouseProc(shopMouseEventWired(), shopMouseEventProc);
   }
 
   gui.tree.add(GUI_E_MOUSE, msClickerProc);
@@ -4383,18 +4438,8 @@ export function runDungeonView(
     }
     if (endGame) return;
     if (setup) return;
-    if (globalMap) {
-      onGlobalMapMouseMove(x, y);
-      return;
-    }
-    if (!inventoryOpen && !automapView && shopUi) {
-      const before = info;
-      cursorX = x;
-      cursorY = y;
-      shopHover(x, y);
-      if (heldItem || before !== info) draw();
-      return;
-    }
+    if (globalMap) return;
+    if (!inventoryOpen && !automapView && shopUi) return;
     if (!inventoryOpen && dialogUi) {
       onDialogMouseMove(x, y);
       return;
@@ -4410,14 +4455,7 @@ export function runDungeonView(
         draw();
       }
     }
-    if (inventoryOpen) {
-      const before = info;
-      updateInventoryInfo(x, y);
-      cursorX = x;
-      cursorY = y;
-      if (heldItem || before !== info) draw();
-      return;
-    }
+    if (inventoryOpen) return;
     if (heldItem) {
       cursorX = x;
       cursorY = y;
