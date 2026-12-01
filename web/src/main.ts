@@ -980,7 +980,7 @@ async function enterDungeon(
     if (!buffer) return null;
     const nextMap = await parseTranslatedMap(buffer, mapName);
     const nextTexts = await loadLevelTexts(mapName);
-    await prefetchMapMusic(nextMap, nextTexts, systemTexts);
+    void prefetchMapMusic(nextMap, nextTexts, systemTexts);
     return {
       map: nextMap,
       textures: loadDungeonTextures(archive, nextMap, itemAppearance, enemyTemplates, itemsFile?.flightTextures ?? [], itemShiftups),
@@ -991,7 +991,7 @@ async function enterDungeon(
   const map = await parseTranslatedMap(mapBuffer, mapName);
   const textures = loadDungeonTextures(archive, map, itemAppearance, enemyTemplates, itemsFile?.flightTextures ?? [], itemShiftups);
   const levelTexts = await loadLevelTexts(mapName);
-  await prefetchMapMusic(map, levelTexts, systemTexts);
+  void prefetchMapMusic(map, levelTexts, systemTexts);
   const inventoryAssets = loadInventoryAssets(archive, itemsFile);
   if (inventoryAssets.sheetFonts) inventoryAssets.sheetFonts.texts = await loadSystemTexts();
   const globals = createScriptGlobals();
