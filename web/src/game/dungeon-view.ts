@@ -14,7 +14,7 @@ import { BG_BLEND, drawAlignedText, drawGlyphs16, fontColors, rgb555, type Bitma
 import { stepAllAnimations } from './animation';
 import { pumpTick } from '../platform/events';
 import { clkMainView, findInClickMap, gameClkMap, msClicker, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_MOVE, MS_EVENT_MOUSE_RPRESS, type ClkProc, type GameProc } from './click-map';
-import { addToTimer, createTimerTree, deleteFromTimer, holdTimer, timming, TM_BOTT_MESSAGE, TM_CHECKBOX, TM_CLEAR_ZASAHY, TM_FAST_TIMER, TM_FLY, TM_REGEN, TM_SCENE, TM_SCENE2, TM_VZPLANUTI, userTimer } from '../platform/timer-tree';
+import { addToTimer, createTimerTree, deleteFromTimer, holdTimer, timming, TM_BOTT_MESSAGE, TM_CHECKBOX, TM_CLEAR_ZASAHY, TM_FAST_TIMER, TM_FLETNA, TM_FLY, TM_REGEN, TM_SCENE, TM_SCENE2, TM_VZPLANUTI, userTimer } from '../platform/timer-tree';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
 import { afterPending, loadMacros, MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroFireball, type MacroHost, type MacroLoadLevel, type MacroSound, type MacroTable } from './macros';
@@ -572,7 +572,6 @@ export function runDungeonView(
   let fluteBar = false;
   const flute = createFlute();
   let fluteNotePlaying = false;
-  let fluteTimer: { kind: 'std' | 'glob'; counter: number; sector: number; dir: number } | null = null;
 
   function bottDrawFletna(): void {
     fluteBar = true;
@@ -596,8 +595,8 @@ export function runDungeonView(
         sound?.stopPlayFlute();
         fluteNotePlaying = false;
         if (standard) {
-          if (fletnaCanAddTimer(flute)) fluteTimer = { kind: 'std', counter: TM_FLETNA_DELAY, sector: state.sector, dir: state.direction };
-        } else fluteTimer = { kind: 'glob', counter: TM_FLETNA_DELAY, sector: state.sector, dir: state.direction };
+          if (fletnaCanAddTimer(flute)) addFluteTimer('std');
+        } else addFluteTimer('glob');
       }
       return id < 12;
     }
@@ -606,16 +605,16 @@ export function runDungeonView(
     fluteNotePlaying = true;
     if (standard) fletnaPridejNotu(flute, id);
     else fletnaGlobAddNote(flute, id);
-    fluteTimer = null;
+    deleteFromTimer(timers, TM_FLETNA);
     return true;
   }
 
-  function fluteTimerTick(ticks: number): void {
-    const t = fluteTimer;
-    if (!t) return;
-    t.counter -= ticks;
-    if (t.counter > 0) return;
-    fluteTimer = null;
+  function addFluteTimer(kind: 'std' | 'glob'): void {
+    const t = { kind, sector: state.sector, dir: state.direction };
+    addToTimer(timers, TM_FLETNA, TM_FLETNA_DELAY, 1, () => fluteTimerTick(t));
+  }
+
+  function fluteTimerTick(t: { kind: 'std' | 'glob'; sector: number; dir: number }): void {
     if (t.kind === 'std') {
       const v = checkFletna(flute, t.sector, t.dir, state.map.sectors[t.sector]?.sectorType ?? 0);
       if (v !== null) playAtSector(FLUTE_SOUNDS[v]!, t.sector, t.sector);
@@ -4402,7 +4401,6 @@ export function runDungeonView(
       bottRune = null;
       draw();
     }
-    fluteTimerTick(1);
     if (statusText && statusText !== bott.text) {
       bottDispText(bott, statusText);
       bottRune = null;
