@@ -85,6 +85,23 @@ export function textIndex(a: MacroAction): number {
   return dv.getInt32(4, true);
 }
 
+export function musicTextIndexes(table: MacroTable): number[] {
+  const out = new Set<number>();
+  for (const list of table.records.values()) for (const a of list) if (a.action === MA.MUSIC) out.add(textIndex(a));
+  return [...out];
+}
+
+export function loadLevelTargets(table: MacroTable): string[] {
+  const out = new Set<string>();
+  for (const list of table.records.values()) for (const a of list) if (a.action === MA.LOADL) out.add(loadLevelParams(a).name.toUpperCase());
+  return [...out];
+}
+
+export function hasMacroAction(table: MacroTable, action: number): boolean {
+  for (const list of table.records.values()) if (list.some((a) => a.action === action)) return true;
+  return false;
+}
+
 export interface MacroHost {
   sideFlags(side: number): number;
   monsterInGame(): boolean;
@@ -93,7 +110,9 @@ export interface MacroHost {
   testFlag(flag: number): boolean;
   random100(): number;
   lastSendAction: number;
-  exec(action: MacroAction, side: number): boolean | void;
+  pickedItem?(): number | null;
+  exec(action: MacroAction, side: number): boolean | void | { wait: Promise<void> };
+  resume?(run: () => void): void;
 }
 
 export function runMacros(
@@ -107,87 +126,270 @@ export function runMacros(
   const list = table.records.get(runAtSide);
   if (!list) return 0;
   let randValue = -1;
+  const ls = host.lastSendAction;
   let pc = 0;
   let base = 0;
   let remaining = list.length;
   let executed = 0;
-  while (remaining !== 0) {
-    const z = list[base]!;
-    if (z.flags & flags) {
-      let jmp = -1;
-      let cancel = false;
-      if (!z.once || !states[z.index]) {
-        states[z.index] = 1;
-        cancel = z.cancel;
-        executed++;
-        switch (z.action) {
-          case MA.GEN:
-            break;
-          case MA.IFJMP: {
-            const { parm1, parm2 } = twoParms(z);
-            const test = Math.abs(parm1) - 1;
-            let ok = false;
-            if (test < 32) ok = (host.sideFlags(side) & (1 << test)) !== 0;
-            else if (test === 32) ok = host.monsterInGame();
-            else if (test === 33) ok = host.monsterInRoom(side >> 2);
-            if (parm1 < 0) ok = !ok;
-            if (ok) jmp = parm2 + pc;
-            break;
-          }
-          case MA.HAVIT: {
-            const { parm1, parm2 } = twoParms(z);
-            let ok = host.haveItem(Math.abs(parm1));
-            if (parm1 < 0) ok = !ok;
-            if (ok) jmp = parm2 + pc;
-            break;
-          }
-          case MA.IFACT: {
-            const { parm1, parm2 } = twoParms(z);
-            let ok = Math.abs(parm1) - 1 === host.lastSendAction;
-            if (parm1 < 0) ok = !ok;
-            if (ok) jmp = parm2 + pc;
-            break;
-          }
-          case MA.ISFLG: {
-            const { parm1, parm2 } = twoParms(z);
-            let ok = host.testFlag(Math.abs(parm1) - 1);
-            if (parm1 < 0) ok = !ok;
-            if (ok) jmp = parm2 + pc;
-            break;
-          }
-          case MA.RANDJ: {
-            const { parm1, parm2 } = twoParms(z);
-            if (randValue === -1) randValue = host.random100();
-            if (randValue < parm1) jmp = parm2 + pc;
-            break;
-          }
-          default: {
-            const r = host.exec(z, side);
-            if (typeof r === 'boolean') cancel = r;
+  let wait: Promise<void> | null = null;
+  const run = (): void => {
+    while (remaining !== 0) {
+      const z = list[base]!;
+      if (z.flags & flags) {
+        let jmp = -1;
+        let cancel = false;
+        if (!z.once || !states[z.index]) {
+          states[z.index] = 1;
+          cancel = z.cancel;
+          executed++;
+          switch (z.action) {
+            case MA.GEN:
+              break;
+            case MA.IFJMP: {
+              const { parm1, parm2 } = twoParms(z);
+              const test = Math.abs(parm1) - 1;
+              let ok = false;
+              if (test < 32) ok = (host.sideFlags(side) & (1 << test)) !== 0;
+              else if (test === 32) ok = host.monsterInGame();
+              else if (test === 33) ok = host.monsterInRoom(side >> 2);
+              if (parm1 < 0) ok = !ok;
+              if (ok) jmp = parm2 + pc;
+              break;
+            }
+            case MA.HAVIT: {
+              const { parm1, parm2 } = twoParms(z);
+              let ok = host.haveItem(Math.abs(parm1));
+              if (parm1 < 0) ok = !ok;
+              if (ok) jmp = parm2 + pc;
+              break;
+            }
+            case MA.IFACT: {
+              const { parm1, parm2 } = twoParms(z);
+              let ok = Math.abs(parm1) - 1 === ls;
+              if (parm1 < 0) ok = !ok;
+              if (ok) jmp = parm2 + pc;
+              break;
+            }
+            case MA.ISFLG: {
+              const { parm1, parm2 } = twoParms(z);
+              let ok = host.testFlag(Math.abs(parm1) - 1);
+              if (parm1 < 0) ok = !ok;
+              if (ok) jmp = parm2 + pc;
+              break;
+            }
+            case MA.PICKI: {
+              const { parm1, parm2 } = twoParms(z);
+              const picked = host.pickedItem?.() ?? null;
+              let ok = picked !== null ? picked === Math.abs(parm1) : false;
+              if (parm1 < 0) ok = !ok;
+              if (ok) jmp = parm2 + pc;
+              break;
+            }
+            case MA.RANDJ: {
+              const { parm1, parm2 } = twoParms(z);
+              if (randValue === -1) randValue = host.random100();
+              if (randValue < parm1) jmp = parm2 + pc;
+              break;
+            }
+            default: {
+              const r = host.exec(z, side);
+              if (typeof r === 'boolean') cancel = r;
+              else if (r) wait = r.wait;
+            }
           }
         }
-      }
-      if (jmp !== -1) {
-        if (list.length > jmp) {
-          base = jmp;
-          remaining = list.length - jmp;
+        if (jmp !== -1) {
+          if (list.length > jmp) {
+            base = jmp;
+            remaining = list.length - jmp;
+          } else {
+            base = 0;
+            remaining = list.length;
+          }
+          pc = jmp;
+        } else if (cancel) {
+          break;
         } else {
-          base = 0;
-          remaining = list.length;
+          pc++;
+          base++;
+          remaining--;
         }
-        pc = jmp;
-      } else if (cancel) {
-        break;
       } else {
         pc++;
         base++;
         remaining--;
       }
-    } else {
-      pc++;
-      base++;
-      remaining--;
+      if (wait) {
+        const w: Promise<void> = wait;
+        wait = null;
+        void w.then(() => (host.resume ? host.resume(run) : run()));
+        return;
+      }
     }
-  }
+  };
+  run();
   return executed;
+}
+
+function byteAt(a: MacroAction, offset: number): number {
+  return a.data[offset] ?? 0;
+}
+
+function u16At(a: MacroAction, offset: number): number {
+  return byteAt(a, offset) | (byteAt(a, offset + 1) << 8);
+}
+
+function i16At(a: MacroAction, offset: number): number {
+  return (u16At(a, offset) << 16) >> 16;
+}
+
+function i32At(a: MacroAction, offset: number): number {
+  return u16At(a, offset) | (u16At(a, offset + 2) << 16);
+}
+
+function cStringAt(a: MacroAction, offset: number, length: number): string {
+  let s = '';
+  for (let i = offset; i < offset + length; i++) {
+    const c = byteAt(a, i);
+    if (!c) break;
+    s += String.fromCharCode(c);
+  }
+  return s;
+}
+
+export interface MacroSound {
+  bit16: number;
+  volume: number;
+  soundid: number;
+  freq: number;
+  startLoop: number;
+  endLoop: number;
+  offset: number;
+  filename: string;
+}
+
+export function soundParams(a: MacroAction): MacroSound {
+  return {
+    bit16: byteAt(a, 3),
+    volume: byteAt(a, 4),
+    soundid: byteAt(a, 5),
+    freq: u16At(a, 6),
+    startLoop: i32At(a, 8),
+    endLoop: i32At(a, 12),
+    offset: i32At(a, 16),
+    filename: cStringAt(a, 20, 12),
+  };
+}
+
+export interface MacroSendAction {
+  changeBits: number;
+  sector: number;
+  side: number;
+  action: number;
+  delay: number;
+}
+
+export function sendActionParams(a: MacroAction): MacroSendAction {
+  return { changeBits: byteAt(a, 3), sector: u16At(a, 4), side: u16At(a, 6), action: u16At(a, 8), delay: byteAt(a, 10) };
+}
+
+export interface MacroFireball {
+  xpos: number;
+  ypos: number;
+  zpos: number;
+  speed: number;
+  item: number;
+}
+
+export function fireballParams(a: MacroAction): MacroFireball {
+  return { xpos: i16At(a, 4), ypos: i16At(a, 6), zpos: i16At(a, 8), speed: i16At(a, 10), item: i16At(a, 12) };
+}
+
+export interface MacroLoadLevel {
+  startPos: number;
+  dir: number;
+  name: string;
+}
+
+export function loadLevelParams(a: MacroAction): MacroLoadLevel {
+  return { startPos: i16At(a, 4), dir: byteAt(a, 6), name: cStringAt(a, 7, 13) };
+}
+
+export function dropItemParam(a: MacroAction): number {
+  return i16At(a, 4);
+}
+
+export interface MacroCodelock {
+  znak: number;
+  string: number[];
+  codenum: number;
+}
+
+export function codelockParams(a: MacroAction): MacroCodelock {
+  const string: number[] = [];
+  for (let i = 0; i < 8; i++) string.push(byteAt(a, 4 + i));
+  return { znak: byteAt(a, 3), string, codenum: byteAt(a, 12) };
+}
+
+export function cancelActionParams(a: MacroAction): { sector: number; dir: number } {
+  return { sector: i16At(a, 4), dir: i16At(a, 6) };
+}
+
+export function lockParams(a: MacroAction): { keyId: number; thiefLevel: number } {
+  return { keyId: i16At(a, 4), thiefLevel: i16At(a, 6) };
+}
+
+export function swapParams(a: MacroAction): { sector1: number; sector2: number } {
+  return { sector1: i16At(a, 4), sector2: i16At(a, 6) };
+}
+
+export interface MacroWound {
+  pflags: number;
+  minor: number;
+  major: number;
+}
+
+export function woundParams(a: MacroAction): MacroWound {
+  return { pflags: byteAt(a, 3), minor: i16At(a, 4), major: i16At(a, 6) };
+}
+
+export function uniqueItemBytes(a: MacroAction): Uint8Array {
+  return a.data.subarray(4);
+}
+
+export interface MacroGlobalEvent {
+  event: number;
+  sector: number;
+  side: number;
+  cancel: number;
+  param: number;
+}
+
+export function globalEventParams(a: MacroAction): MacroGlobalEvent {
+  return { event: byteAt(a, 3), sector: u16At(a, 4), side: byteAt(a, 6), cancel: byteAt(a, 7), param: i32At(a, 8) };
+}
+
+export function decodeLock(memory: Uint8Array, znak: number, string: readonly number[]): boolean {
+  memory.copyWithin(0, 1, 8);
+  memory[7] = znak;
+  if (!string[0]) return true;
+  let ends = 0;
+  for (let i = 0; i < 8; i++, ends++) if (!string[ends]) break;
+  ends--;
+  let endm = 7;
+  while (ends >= 0) {
+    if (string[ends] !== memory[endm]) break;
+    ends--;
+    endm--;
+  }
+  return ends >= 0;
+}
+
+export function afterPending(pending: () => Promise<void> | null, cont: () => void): void {
+  const p = pending();
+  if (!p) {
+    cont();
+    return;
+  }
+  void p.then(() => afterPending(pending, cont));
 }

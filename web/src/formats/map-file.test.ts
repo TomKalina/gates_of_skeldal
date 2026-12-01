@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { A_OPEN_CLOSE, mapTransitionAt, parseMapFile, placedItemsAt, popFloorItemGroup, pushFloorItemGroup, sideAt, textTriggerAt, toggleDoor, touchTextTriggerAt, SD_APPLY_2ND, SD_HAS_NICHE, SD_PLAY_IMPS, SD_PRIM_ANIM, SD_PRIM_FORV, SD_PRIM_VIS, SD_SEC_FORV, type DungeonMap, type MapSide } from './map-file';
+import { A_OPEN_CLOSE, mapTransitionAt, parseMapFile, parseNiches, placedItemsAt, popFloorItemGroup, pushFloorItemGroup, sanitizeMap, sideAt, textTriggerAt, toggleDoor, touchTextTriggerAt, SD_APPLY_2ND, SD_HAS_NICHE, SD_PLAY_IMPS, SD_PRIM_ANIM, SD_PRIM_FORV, SD_PRIM_VIS, SD_SEC_FORV, type DungeonMap, type MapSide } from './map-file';
 
 // Builds a synthetic .MAP buffer following the real block layout (tag +
 // type + size + ignored int32 + payload) — no copyrighted map data involved.
@@ -162,7 +162,7 @@ describe('parseMapFile', () => {
     expect(map.mapName).toBe('Test Map');
     expect(map.startSector).toBe(0);
     expect(map.startDirection).toBe(2);
-    expect(map.sectors).toEqual([{ floor: 3, ceil: 4, sectorType: 1, stepNext: [0, 0, 0, 0], shaded: false }]);
+    expect(map.sectors).toEqual([{ floor: 3, ceil: 4, sectorType: 1, flags: 0, sectorTag: 0, action: 0, sideTag: 0, x: 0, y: 0, stepNext: [0, 0, 0, 0], shaded: false }]);
     expect(map.mainTextures).toEqual(['WALL01.PCX', 'WALL02.PCX']);
     expect(map.floorTextures).toEqual(['FLOOR01.PCX']);
   });
@@ -277,8 +277,8 @@ describe('parseMapFile', () => {
 
   it('exposes sides indexed by sector*4+direction via sideAt', () => {
     const map = parseMapFile(buildMapBuffer());
-    expect(sideAt(map, 0, 0)).toEqual({ prim: 1, sec: 0, oblouk: 0, sectorTag: 0, sideTag: 0, flags: 0, primAnim: 0, secAnim: 0, action: 0 });
-    expect(sideAt(map, 0, 1)).toEqual({ prim: 2, sec: 0, oblouk: 0, sectorTag: 0, sideTag: 0, flags: SD_PLAY_IMPS | SD_PRIM_VIS, primAnim: 0, secAnim: 0, action: 0 });
+    expect(sideAt(map, 0, 0)).toEqual({ prim: 1, sec: 0, oblouk: 0, sectorTag: 0, sideTag: 0, xsec: 0, ysec: 0, flags: 0, primAnim: 0, secAnim: 0, action: 0, lclip: 0 });
+    expect(sideAt(map, 0, 1)).toEqual({ prim: 2, sec: 0, oblouk: 0, sectorTag: 0, sideTag: 0, xsec: 0, ysec: 0, flags: SD_PLAY_IMPS | SD_PRIM_VIS, primAnim: 0, secAnim: 0, action: 0, lclip: 0 });
   });
 
   it('parses sideTag (byte 3) and sectorTag (u16 LE at byte 4) — a_touch\'s real action-redirect target, not necessarily the side itself', () => {
@@ -518,5 +518,63 @@ describe('toggleDoor', () => {
     // into since stepNext[1] loops back to the same sector/side pattern —
     // this test mainly guards against always-mirroring regressions.
     expect((sideAt(map, 0, 1)?.flags ?? 0) & SD_SEC_FORV).toBe(SD_SEC_FORV);
+  });
+});
+
+describe('parseNiches', () => {
+  it('reads TVYKLENEK records with zero-terminated items', () => {
+    const view = new DataView(new ArrayBuffer(64));
+    [18, 3, 340, 134, 80, 60, 68, 5].forEach((v, i) => view.setInt16(i * 2, v, true));
+    const niches = parseNiches(view);
+    expect(niches).toHaveLength(2);
+    expect(niches[0]).toEqual({ sector: 18, dir: 3, xpos: 340, ypos: 134, xs: 80, ys: 60, items: [68, 5] });
+    expect(niches[1]!.items).toEqual([]);
+  });
+});
+
+describe('sanitizeMap', () => {
+  it('clamps out-of-range links, floors, ceilings and wall indices like sanitize_map', () => {
+    const side = (prim: number, sec: number, oblouk: number, primAnim: number, secAnim: number): MapSide => ({ prim, sec, flags: 0, primAnim, secAnim, oblouk, action: 0, sectorTag: 0, sideTag: 0 });
+    const map = blankMap(new Map());
+    map.sectors = [
+      { floor: 9, ceil: 9, sectorType: 0, stepNext: [9, 0, 0, 0], shaded: false },
+      { floor: 3, ceil: 2, sectorType: 1, stepNext: [0, 3, 2, 0], shaded: false },
+    ];
+    map.sides = [side(9, 9, 9, 0, 0), side(4, 1, 3, 0, 0), side(2, 1, 1, 0x02, 0x13), side(0, 0, 0, 0, 0), ...Array.from({ length: 4 }, () => side(9, 0, 0, 0, 0))];
+    map.floorTextures = ['a', 'b'];
+    map.ceilTextures = ['a', 'b'];
+    map.mainTextures = ['a', 'b', 'c'];
+    map.leftTextures = ['a', 'b', 'c'];
+    map.rightTextures = ['a', 'b', 'c', 'd'];
+    map.archLeftTextures = ['a', 'b'];
+    map.archRightTextures = ['a', 'b'];
+    sanitizeMap(map);
+    expect(map.sectors[0]).toMatchObject({ floor: 9, ceil: 9, stepNext: [9, 0, 0, 0] });
+    expect(map.sectors[1]).toMatchObject({ floor: 0, ceil: 2, stepNext: [0, 1, 2, 0] });
+    expect(map.sides[0]).toMatchObject({ prim: 9, sec: 9, oblouk: 9 });
+    expect(map.sides[1]).toMatchObject({ prim: 0, sec: 1, oblouk: 0 });
+    expect(map.sides[2]).toMatchObject({ primAnim: 1, secAnim: 0 });
+    expect(map.sides[4]!.prim).toBe(0);
+  });
+});
+
+describe('A_MOBSND', () => {
+  function mapWith(chunks: Uint8Array[]): DungeonMap {
+    const all = [block(0x800a, mapGlobalPayload(0, 0, 'M')), block(0x8002, sectorPayload(0, 0, [0, 0, 0, 0])), ...chunks, block(0x8000, new Uint8Array(0))];
+    const buffer = new Uint8Array(all.reduce((n, c) => n + c.length, 0));
+    let o = 0;
+    for (const c of all) {
+      buffer.set(c, o);
+      o += c.length;
+    }
+    return parseMapFile(buffer.buffer);
+  }
+
+  it('keeps empty entries in place and records whether it came before A_MAPMOBS', () => {
+    const before = mapWith([block(0x8012, nulSeparated(['A.WAV', '', 'B.WAV'])), block(0x800f, new Uint8Array(0))]);
+    expect(before.mobSounds).toEqual(['A.WAV', '', 'B.WAV']);
+    expect(before.mobSoundsFirst).toBe(true);
+    const after = mapWith([block(0x800f, new Uint8Array(0)), block(0x8012, nulSeparated(['A.WAV']))]);
+    expect(after.mobSoundsFirst).toBe(false);
   });
 });

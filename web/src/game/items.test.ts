@@ -22,6 +22,8 @@ function makeItem(name: string): Uint8Array {
   v.setUint16(190, 1, true);
   v.setUint16(192, 2, true);
   v.setInt8(194, -1);
+  v.setInt8(195, -2);
+  v.setInt8(196, -1);
   return b;
 }
 
@@ -44,7 +46,9 @@ describe('parseItems', () => {
       typZbrane: 2,
       sound: 9,
       cena: 1 + 2 * 65536,
-      weaponAttack: -1,
+      weaponAttack: 255,
+      hitpos: 254,
+      shiftup: 255,
     });
     expect(it0?.zmeny[0]).toBe(5);
     expect(it0?.zmeny[23]).toBe(-3);

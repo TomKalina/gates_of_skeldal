@@ -1,3 +1,5 @@
+import { kamenickyToUnicode } from '../formats/enc-file';
+
 export const TITEM_SIZE = 222;
 
 export const ItemType = {
@@ -63,13 +65,9 @@ export interface ItemDef {
 }
 
 function cString(bytes: Uint8Array, offset: number, len: number): string {
-  let out = '';
-  for (let i = 0; i < len; i++) {
-    const c = bytes[offset + i] ?? 0;
-    if (c === 0) break;
-    out += String.fromCharCode(c);
-  }
-  return out;
+  let end = offset;
+  while (end < offset + len && end < bytes.length && bytes[end] !== 0) end++;
+  return kamenickyToUnicode(bytes.subarray(offset, end));
 }
 
 function shorts(view: DataView, offset: number, count: number): number[] {
@@ -82,7 +80,7 @@ export function parseItem(bytes: Uint8Array, base = 0): ItemDef {
   const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const s = (o: number): number => v.getInt16(base + o, true);
   const u = (o: number): number => v.getUint16(base + o, true);
-  const c = (o: number): number => v.getInt8(base + o);
+  const c = (o: number): number => v.getUint8(base + o);
   return {
     jmeno: cString(bytes, base, 32),
     popis: cString(bytes, base + 32, 32),
