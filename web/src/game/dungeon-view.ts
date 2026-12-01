@@ -40,7 +40,7 @@ import { addMagicAction } from './battle';
 import { areaCast, askWho, cast, createMagicState, getRuneEnable, getRuneName, getSpellColor, getSpellInfo, kouzlaAnm, kouzlaKola, loadSpells, magicTimers, mobCast, removeAllMobSpells, saveSpells, thingCast as magicThingCast, unaffectDemon, type FlySpec, type Magic, type MagicHost, type SavedSpell } from './magic';
 import { drawPowerBar, drawRuneBar, drawSpellDef, extractByMask, powerRowAt, runeMaskAt, RUNE_PANEL, type RuneAssets } from './rune-bar';
 import { getSpellTeleport, getSpellTrack } from './spells';
-import { checkNewLevel, demonDeath, playerCheckDeath, playerEvents, playerHit } from './fighters';
+import { checkNewLevel, demonDeath, playerCheckDeath, playerEvents, playerHit, SPL_DEMON, SPL_STONED } from './fighters';
 import { addSpecTexture, checkNext, labyrinthFindPath, mobHit, refreshMobMap } from './mob-world';
 import { tracePath } from './fly';
 import { globEvents, postavyTeleportEffect } from './map-script';
@@ -1647,7 +1647,7 @@ export function runDungeonView(
       const character = party[selected];
       if (character) {
         const items = world.items ?? [];
-        drawInventoryScreen(ctx, { character, vls: computeVlastnosti(character, items, selected), items, statsMode, info }, inventoryAssets);
+        drawInventoryScreen(ctx, { character, vls: computeVlastnosti(character, items, selected), items, statsMode: statsMode || demonOrStoned(character, selected), info }, inventoryAssets);
         if (plusPressed && inventoryAssets.sheetFonts) drawPlusPressed(ctx, inventoryAssets.sheetFonts, plusPressed);
       }
       drawTopBar();
@@ -3151,6 +3151,14 @@ export function runDungeonView(
     else if (sound) playAtChannel(sound, sound === 'PUT_INV.WAV' ? 0 : 1);
   }
 
+  function characterIsDemon(c: Character): boolean {
+    return ((c.stareVls?.[VLS.KOUZLA] ?? 0) & SPL_DEMON) !== 0;
+  }
+
+  function demonOrStoned(c: Character, i: number): boolean {
+    return characterIsDemon(c) || ((computeVlastnosti(c, world.items ?? [], i)[VLS.KOUZLA] ?? 0) & SPL_STONED) !== 0;
+  }
+
   function neprezbrojit(): boolean {
     return battle !== null && (battle.phase !== 'armor' || battle.movingPlayer !== selected);
   }
@@ -3194,7 +3202,7 @@ export function runDungeonView(
       case 'flute': {
         bottDrawFletna();
         const member = party[selected];
-        if (!member || !heldItem) break;
+        if (!member || !heldItem || characterIsDemon(member)) break;
         const { character, leftover } = depositItems(member, heldItem, items, neprezbrojit());
         party = party.map((m, i) => (i === selected ? character : m));
         heldItem = leftover.length > 0 ? [...leftover] : null;
@@ -3226,7 +3234,7 @@ export function runDungeonView(
 
   function ulozSip(fastKey: boolean): void {
     const character = party[selected];
-    if (!character) return;
+    if (!character || characterIsDemon(character)) return;
     applyInventory(ulozSipAction(character, heldItem, world.items ?? [], fastKey, { neprezbrojit: neprezbrojit() }));
   }
 
@@ -3265,7 +3273,7 @@ export function runDungeonView(
     const character = party[selected];
     const slot = partySlotAt(x, y);
     if (e.button === 2) {
-      if (slot !== null && heldItem) {
+      if (slot !== null && heldItem && !characterIsDemon(party[slot]!)) {
         const { character: member, leftover } = depositItems(party[slot]!, heldItem, items, neprezbrojit());
         party = party.map((m, idx) => (idx === slot ? member : m));
         heldItem = leftover.length > 0 ? [...leftover] : null;
@@ -3274,15 +3282,15 @@ export function runDungeonView(
       }
     } else if (e.button === 0 && character) {
       if (rectContains(BAG_RECT, x, y)) {
-        if (statsMode) vlsClick(x, y);
+        if (statsMode || demonOrStoned(character, selected)) vlsClick(x, y);
         else applyInventory(bagClick(character, heldItem, bagSlotAt(x - INV_X, y - INV_Y), items, selected, world.combinations ? { combinations: world.combinations } : {}), 'PUT_INV.WAV');
       } else if (RING_RECTS.some((r) => rectContains(r, x, y))) {
-        if (!neprezbrojit()) applyInventory(ringClick(character, heldItem, RING_RECTS.findIndex((r) => rectContains(r, x, y)), items, selected));
+        if (!neprezbrojit() && !demonOrStoned(character, selected)) applyInventory(ringClick(character, heldItem, RING_RECTS.findIndex((r) => rectContains(r, x, y)), items, selected));
       } else if (rectContains(QUIVER_RECT, x, y)) {
         ulozSip(e.ctrlKey);
       } else if (rectContains(HUMAN_RECT, x, y)) {
         const pointed = heldItem ? null : wornSlotAt(character, items, inventoryAssets, x, y);
-        if (!neprezbrojit()) applyInventory(humanClick(character, heldItem, x - HUMAN_RECT.x, pointed, items, selected, { flute: specials.flute }), 'OBLECI.WAV');
+        if (!neprezbrojit() && !demonOrStoned(character, selected)) applyInventory(humanClick(character, heldItem, x - HUMAN_RECT.x, pointed, items, selected, { flute: specials.flute }), 'OBLECI.WAV');
       } else if (rectContains(SWAP_DESK_RECT, x, y)) {
         statsMode = !statsMode;
       } else if (slot !== null && slot !== selected) {
@@ -3558,6 +3566,7 @@ export function runDungeonView(
       if (!encounter && (party[slot]!.sektor ?? state.sector) !== state.sector) return;
       if (consumeHeld(slot)) return;
       const member = party[slot]!;
+      if (characterIsDemon(member)) return;
       const { character, leftover } = depositItems(member, heldItem, world.items ?? [], neprezbrojit());
       party = party.map((m, idx) => (idx === slot ? character : m));
       heldItem = leftover.length > 0 ? [...leftover] : null;
@@ -4439,7 +4448,7 @@ export function runDungeonView(
     placePicked: () => {
       if (!heldItem) return;
       for (let i = 0; i < party.length && heldItem; i++) {
-        if (party[i]!.sektor !== state.sector) continue;
+        if (party[i]!.sektor !== state.sector || characterIsDemon(party[i]!)) continue;
         const { character, leftover } = depositItems(party[i]!, heldItem);
         if (leftover.length === 0) {
           party = party.map((m, idx) => (idx === i ? character : m));
@@ -5707,7 +5716,7 @@ export function runDungeonView(
 
   function putToSelected(member: number): boolean {
     const m = party[member];
-    if (!m || !heldItem) return false;
+    if (!m || !heldItem || characterIsDemon(m)) return false;
     const { character, leftover } = depositItems(m, heldItem, world.items ?? [], neprezbrojit());
     party = party.map((p, i) => (i === member ? character : p));
     heldItem = leftover.length > 0 ? [...leftover] : null;
