@@ -68,7 +68,7 @@ import { drawMessageBox, messageButtonAt, messageKey, openMessageWin, type Messa
 import { callDialog, caseClick, createDialog, darkScreenRegen, darkScreenTime, dialogCont, dialogKey, doDialog, exitDialog, loadDialogInfo, resumeAskWho, saveDialogInfo, type Dialog, type DialogData, type DialogHost, type DialogStop } from './dialogs';
 import { createBackPic, dialogTextAt, drawDialogScreen, type DialogAssets } from './dialog-screen';
 import { blockBack, blockNext, buyItem, getSellPrice, haggleResult, keeperPrice, loadSavedShops, makeOffer, productIndex, rebuildKeepersItems, rerollAllShops, saveShops, sellItem, shopPriceSuffix, SHOP_SLOTS, type HaggleResult, type Shop } from './shops';
-import { displayKeepersItems, drawHaggle, haggleButtonAt, haggleCursorTick, haggleKey, HAGGLE_CANCEL, HAGGLE_INPUT, keeperHoverAt, keeperSlotAt, openHaggle, showBuble, SHOP_BLOCK_BACK, SHOP_BLOCK_NEXT, SHOP_KEEPER_LEFT, SHOP_KEEPER_RECT, SHOP_PICTURE_X, SHOP_PICTURE_Y, type HaggleWindow, type ShopAssets } from './shop-screen';
+import { displayKeepersItems, drawHaggle, haggleButtonAt, inputLineCursorTick, haggleKey, HAGGLE_CANCEL, HAGGLE_INPUT, keeperHoverAt, keeperSlotAt, openHaggle, showBuble, SHOP_BLOCK_BACK, SHOP_BLOCK_NEXT, SHOP_KEEPER_LEFT, SHOP_KEEPER_RECT, SHOP_PICTURE_X, SHOP_PICTURE_Y, type HaggleWindow, type ShopAssets } from './shop-screen';
 import { drawBag, drawInfoBox } from './inventory-view';
 import { HODINA, maxHlad, maxZizen } from './inventory';
 import { WEAPON_SKILL } from './fighters';
@@ -709,6 +709,7 @@ export function runDungeonView(
   let askSave: { dlg: AskSaveDialog; todel: string | null } | null = null;
   let loadGameTime = Math.trunc(performance.now() / 1000);
   let lastHoldAt = 0;
+  let lastAskTickAt = 0;
 
   let resolveResult!: (value?: 'endgame') => void;
   const result = new Promise<void | 'endgame'>((resolve) => {
@@ -4089,6 +4090,12 @@ export function runDungeonView(
         lastHoldAt = now;
         if (saveLoadHoldTick(saveLoad)) draw();
       }
+      const askTicks = Math.floor((now - lastAskTickAt) / ((25 * settings.timerspeed) / TIMERSPEED));
+      if (!askSave) lastAskTickAt = now;
+      else if (askTicks > 0) {
+        lastAskTickAt = now;
+        if (inputLineCursorTick(askSave.dlg, askTicks)) draw();
+      }
       return;
     }
     syncSoundView();
@@ -4122,7 +4129,7 @@ export function runDungeonView(
       const ticks = Math.floor((now - lastDialogTickAt) / timerMs);
       if (ticks > 0) {
         lastDialogTickAt = now;
-        if (shopUi?.haggle && haggleCursorTick(shopUi.haggle.win, ticks)) draw();
+        if (shopUi?.haggle && inputLineCursorTick(shopUi.haggle.win, ticks)) draw();
         dialogTick(now, ticks);
       }
       return;

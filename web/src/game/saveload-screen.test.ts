@@ -121,8 +121,10 @@ describe('save/load screen', () => {
 
   it('edits the name like input_line', () => {
     const d = openAskSave('Les 01:02', 100, true);
+    expect(d.cursorOn).toBe(false);
     inputLineKey(d, 'A', font, 270);
     expect(d.text).toBe('A');
+    expect(d.cursorOn).toBe(true);
     inputLineKey(d, 'b', font, 270);
     inputLineKey(d, 'ArrowLeft', font, 270);
     inputLineKey(d, 'Backspace', font, 270);

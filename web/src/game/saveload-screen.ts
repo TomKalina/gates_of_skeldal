@@ -354,10 +354,11 @@ export interface AskSaveDialog {
   len: number;
   allowRemove: boolean;
   pressed: number | null;
+  cursorOn: boolean;
 }
 
 export function openAskSave(name: string, nameSize: number, allowRemove: boolean): AskSaveDialog {
-  return { text: name, cursor: 0, start: 0, clear: true, len: nameSize - 1, allowRemove, pressed: null };
+  return { text: name, cursor: 0, start: 0, clear: true, len: nameSize - 1, allowRemove, pressed: null, cursorOn: false };
 }
 
 function charWidth(font: BitmapFont, ch: string): number {
@@ -418,6 +419,7 @@ export function inputLineKey(d: AskSaveDialog, key: string, font: BitmapFont, xs
   d.text = chars.join('');
   if (!d.cursor) d.start = 0;
   cursorTick(d, font, xs);
+  d.cursorOn = true;
   d.clear = false;
 }
 
@@ -462,13 +464,15 @@ export function drawAskSave(ctx: CanvasRenderingContext2D, d: AskSaveDialog, bol
     const w = charWidth(bold, chars[i] ?? '');
     cx += w === 0 ? 1 : w;
   }
-  const img = ctx.getImageData(cx, inp.y, 1, inp.ys);
-  for (let i = 0; i < img.data.length; i += 4) {
-    img.data[i] = 255 - img.data[i]!;
-    img.data[i + 1] = 255 - img.data[i + 1]!;
-    img.data[i + 2] = 255 - img.data[i + 2]!;
+  if (d.cursorOn) {
+    const img = ctx.getImageData(cx, inp.y, 1, inp.ys);
+    for (let i = 0; i < img.data.length; i += 4) {
+      img.data[i] = 255 - img.data[i]!;
+      img.data[i + 1] = 255 - img.data[i + 1]!;
+      img.data[i + 2] = 255 - img.data[i + 2]!;
+    }
+    ctx.putImageData(img, cx, inp.y);
   }
-  ctx.putImageData(img, cx, inp.y);
   guiButton(ctx, ASK_CANCEL, texty(239), d.pressed === ASK_CANCEL.id, bold, white);
   guiButton(ctx, ASK_OK, texty(80), d.pressed === ASK_OK.id, bold, white);
   if (d.allowRemove) guiButton(ctx, ASK_REMOVE, texty(172), d.pressed === ASK_REMOVE.id, bold, white);

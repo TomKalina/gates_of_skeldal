@@ -202,7 +202,7 @@ export function openHaggle(cena: number): HaggleWindow {
   return { cena, text: '', cursor: 0, clear: true, pressed: null, cursorOn: false };
 }
 
-export function haggleCursorTick(h: HaggleWindow, ticks: number): boolean {
+export function inputLineCursorTick(h: { cursorOn: boolean }, ticks: number): boolean {
   let changed = false;
   for (let i = 0; i < ticks; i++) {
     if (cursorTick--) continue;
