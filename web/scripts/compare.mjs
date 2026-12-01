@@ -58,11 +58,17 @@ const DEFAULT_POSITIONS = [
   'endtext:TITLES:100:1',
   'chargen:CHARGEN:0',
   'chargen1:CHARGEN:1',
+  'texten:LESPRED.MAP:18:0:text:en',
+  'setupen:LESPRED.MAP:18:0:setup:en',
+  'booken:LESPRED.MAP:18:0:book:en',
+  'dialogen:CAREDBAR.MAP:127:2:dialog:en',
+  'chargenen:CHARGEN:0:0:-:en',
 ];
 
 function parsePosition(spec) {
-  const [name, map, sector, dir, mode] = spec.split(':');
-  return { spec, name, map, sector, dir: dir ?? '0', automap: mode === 'map', runes: mode === 'runes', screen: mode && mode !== 'map' && mode !== 'runes' ? mode : null };
+  const [name, map, sector, dir, rawMode, lang] = spec.split(':');
+  const mode = rawMode === '-' ? undefined : rawMode;
+  return { spec: lang ? spec.split(':').slice(0, rawMode === '-' ? 4 : 5).join(':') : spec, name, map, sector, dir: dir ?? '0', automap: mode === 'map', runes: mode === 'runes', screen: mode && mode !== 'map' && mode !== 'runes' ? mode : null, lang };
 }
 
 function newestDump() {
@@ -81,7 +87,7 @@ function captureNative(pos) {
   if (pos.automap) env.SKELDAL_SNAP_AUTOMAP = '1';
   if (pos.runes) env.SKELDAL_SNAP_RUNES = '1';
   if (pos.screen) env.SKELDAL_SNAP_SCREEN = pos.screen;
-  execFileSync(NATIVE_BIN, ['-f', NATIVE_INI], { env, stdio: 'ignore', timeout: 60000 });
+  execFileSync(NATIVE_BIN, ['-f', NATIVE_INI, ...(pos.lang ? ['-l', pos.lang] : [])], { env, stdio: 'ignore', timeout: 60000 });
   const dump = newestDump();
   if (!dump || dump === before) throw new Error(`native produced no dump for ${pos.name}`);
   const target = path.join(OUT_DIR, `native-${pos.name}.bmp`);
@@ -92,7 +98,7 @@ function captureNative(pos) {
 function captureWeb(pos) {
   const target = path.join(OUT_DIR, `web-${pos.name}.png`);
   rmSync(target, { force: true });
-  const url = `${DEV_URL}?snap=${encodeURIComponent(pos.spec)}`;
+  const url = `${DEV_URL}?snap=${encodeURIComponent(pos.spec)}${pos.lang ? `&lang=${encodeURIComponent(pos.lang)}` : ''}`;
   execFileSync(
     CHROME,
     ['--headless=new', '--no-first-run', `--user-data-dir=${path.join(OUT_DIR, 'chrome-profile')}`, `--window-size=${WIDTH},${HEIGHT}`, '--virtual-time-budget=30000', '--dump-dom', url],
