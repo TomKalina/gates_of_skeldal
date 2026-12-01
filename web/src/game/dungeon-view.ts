@@ -1428,7 +1428,8 @@ export function runDungeonView(
   let runeUi: RuneUi | null = null;
   let runeName: string | null = null;
   let runeInfo: string | null = null;
-  let teleportPick: { marked: Uint8Array; view: AutomapView; done: (sector: number) => void } | null = null;
+  let teleportPick: { marked: Uint8Array; view: AutomapView; keyExit: boolean; done: (sector: number) => void } | null = null;
+  let teleportMapOpen = false;
   let battlePress: { d: number } | null = null;
   const BATTLE_YELLOW = fontColors(rgb555(31, 31, 0));
   const PRG_COLORS = fontColors(rgb555(0, 31, 31));
@@ -4820,10 +4821,11 @@ export function runDungeonView(
   });
   const mapKeyboardP = keyProc((c) => {
     if (teleportPick) {
-      const view = teleportPick.view;
+      const pick = teleportPick;
+      const view = pick.view;
       const before = automapView;
       automapView = view;
-      mapKeyboard(c, view, () => undefined);
+      mapKeyboard(c, view, () => teleportMapKeyExit(pick));
       automapView = before;
     } else if (automapView) mapKeyboard(c, automapView, () => closeAutomap());
   });
@@ -6062,8 +6064,10 @@ export function runDungeonView(
     closeRunes();
     if (ui.battle) {
       if (battle) addMagicAction(battle, ui.data1, ui.data2);
+      unwireTeleportMap();
       syncFighters();
     } else {
+      unwireTeleportMap();
       magicState.teleportTarget = ui.data2;
       withMagic((g) => {
         const p = g.host.party()[ui.caster];
@@ -6192,7 +6196,7 @@ export function runDungeonView(
       draw();
       return;
     }
-    withTeleportTarget(ui, () => {
+    withTeleportTarget(ui, true, () => {
       if (who === 1) ui.data1 += (ui.caster + 1) << 9;
       finishRune(ui);
     });
@@ -6221,13 +6225,13 @@ export function runDungeonView(
   function chooseWho(ui: RuneUi, i: number): void {
     const m = party[i];
     if (!m || !canSelectPlayer(m, ui.deathPlay, ui.farPlay)) return;
-    withTeleportTarget(ui, () => {
+    withTeleportTarget(ui, false, () => {
       ui.data1 += (i + 1) << 9;
       finishRune(ui);
     });
   }
 
-  function withTeleportTarget(ui: RuneUi, next: () => void): void {
+  function withTeleportTarget(ui: RuneUi, armed: boolean, next: () => void): void {
     if (!magicData || !getSpellTeleport(magicData.spells, ui.data1 & 511) || !chrome.automap) {
       next();
       return;
@@ -6246,14 +6250,21 @@ export function runDungeonView(
       }
     }
     marked[0] = 0;
-    teleportPick = {
+    teleportMapOpen = true;
+    const pick: NonNullable<typeof teleportPick> = {
       marked,
       view: initialAutomapView(state.map, state.sector),
+      keyExit: false,
       done: (sector) => {
         teleportPick = null;
         syncKeyboardWiring();
         if (!sector) {
+          unwireTeleportMap();
           closeRunes();
+          if (pick.keyExit && armed && !ui.battle) {
+            ui.data2 = 0;
+            finishRune(ui);
+          }
           draw();
           return;
         }
@@ -6261,8 +6272,30 @@ export function runDungeonView(
         next();
       },
     };
+    teleportPick = pick;
     syncKeyboardWiring();
     draw();
+  }
+
+  function unwireTeleportMap(): void {
+    if (!teleportMapOpen) return;
+    teleportMapOpen = false;
+    if (script) {
+      globEvent(script, MAGLOB_AFTERMAPOPEN, state.sector, state.direction);
+      afterScriptEvent();
+    }
+  }
+
+  function teleportMapKeyExit(pick: NonNullable<typeof teleportPick>): void {
+    pick.keyExit = true;
+    unwireTeleportMap();
+    const ui = runeUi;
+    if (!ui) return;
+    muteAllTracks();
+    ui.mode = 'runes';
+    ui.shown = false;
+    addDelaier(ui);
+    syncKeyboardWiring();
   }
 
   function onTeleportPickMouseDown(e: MouseEvent, x: number, y: number): void {
