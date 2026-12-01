@@ -95,6 +95,25 @@ describe('EventTree', () => {
     expect(seen).toEqual(['opener', 'outer', 'tail', 'outer']);
   });
 
+  it('resumes the rest of the poll after the rest of the nested event', () => {
+    const t = new EventTree<EvMsg>();
+    const seen: string[] = [];
+    t.add(6, () => seen.push('keyboard'));
+    t.add(6, () => seen.push('timer'));
+    t.add(6, () => t.send({ msg: 11 }));
+    t.add(11, () => seen.push('older mouse'));
+    t.add(11, () => {
+      seen.push('opener');
+      t.escape(() => seen.push('tail'));
+    });
+    t.add(4, () => seen.push('idle'));
+    t.send({ msg: 6 });
+    expect(seen).toEqual(['opener']);
+    t.terminate();
+    t.poll({ msg: 4 });
+    expect(seen).toEqual(['opener', 'idle', 'tail', 'older mouse', 'timer', 'keyboard', 'idle']);
+  });
+
   it('runs the outer tail too when the resumed event terminates it', () => {
     const t = new EventTree<EvMsg>();
     const seen: string[] = [];

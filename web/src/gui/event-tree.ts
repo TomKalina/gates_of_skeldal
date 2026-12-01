@@ -1,4 +1,5 @@
 export const E_IDLE = 4;
+export const E_WATCH = 6;
 export const E_KEYBOARD = 10;
 export const E_MOUSE = 11;
 export const E_TIMER = 12;
@@ -77,7 +78,10 @@ export class EventTree<M extends EvMsg> {
       point.proc(cpy);
       this.current = saved;
       if (this.loops.length > depth) {
-        this.loops[depth]!.resume = () => {
+        const loop = this.loops[depth]!;
+        const inner = loop.resume;
+        loop.resume = () => {
+          inner?.();
           const next = this.finish(list, point, cpy);
           if (cpy.msg !== -1) this.run(list, msg, next);
         };

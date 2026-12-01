@@ -78,7 +78,7 @@ import { createKeyboardDevice, getBiosCode, keyboardDevice, SDL_SCANCODE_DOWN, S
 import { getCapslockState, getShiftKeyState, updateKeyState } from '../platform/input-context';
 import { isJoystickUsed } from '../platform/joystick';
 import { applyBytes, Gui, MS_EVENT_MOUSE_LPRESS as GUI_LPRESS, MS_EVENT_MOUSE_LRELEASE as GUI_LRELEASE, MS_EVENT_MOUSE_MOVE as GUI_MOVE, MS_EVENT_MOUSE_MPRESS as GUI_MPRESS, MS_EVENT_MOUSE_MRELEASE as GUI_MRELEASE, MS_EVENT_MOUSE_RPRESS as GUI_RPRESS, MS_EVENT_MOUSE_RRELEASE as GUI_RRELEASE, type GuiEventProc, type GuiMsg, type GuiWindow, type MsEvent } from '../gui/gui';
-import { E_KEYBOARD as GUI_E_KEYBOARD, E_MOUSE as GUI_E_MOUSE, E_TIMER as GUI_E_TIMER, type EvProc } from '../gui/event-tree';
+import { E_IDLE as GUI_E_IDLE, E_KEYBOARD as GUI_E_KEYBOARD, E_MOUSE as GUI_E_MOUSE, E_TIMER as GUI_E_TIMER, E_WATCH as GUI_E_WATCH, type EvProc } from '../gui/event-tree';
 import { BOTT_Y, drawBottText, MSG_DELAY } from './status-line';
 import { callDialog, caseClick, createDialog, darkScreenRegen, darkScreenTime, dialogCont, dialogKey, doDialog, exitDialog, loadDialogInfo, resumeAskWho, saveDialogInfo, type Dialog, type DialogData, type DialogHost, type DialogStop } from './dialogs';
 import { createBackPic, dialogTextAt, drawDialogScreen, type DialogAssets } from './dialog-screen';
@@ -300,6 +300,7 @@ export interface DungeonViewHandle {
   dispose(): void;
   snapshot?(screen: string): Promise<void>;
   tick?(): void;
+  poll?(): void;
 }
 
 // engine1.h: VIEW_SIZE_X/Y, minus the real top status bar (TOPBAR.PCX, 16px)
@@ -1668,6 +1669,7 @@ export function runDungeonView(
   }
 
   function programmingKeyboard(c: number, b: Battle): void {
+    keyboardQueue.length = 0;
     const scan = c >> 8;
     switch (scan) {
       case 1:
@@ -1866,7 +1868,47 @@ export function runDungeonView(
   function onMouseUp(e: MouseEvent): void {
     if (video) return;
     const type = e.button === 0 ? GUI_LRELEASE : e.button === 2 ? GUI_RRELEASE : GUI_MRELEASE;
-    guiSend({ msg: GUI_E_MOUSE, ms: msEventOf(e, type), dom: e });
+    queueMouse({ msg: GUI_E_MOUSE, ms: msEventOf(e, type), dom: e });
+  }
+
+  const mouseQueue: GameMsg[] = [];
+  const keyboardQueue: number[] = [];
+
+  function queueMouse(m: GameMsg): void {
+    const last = mouseQueue[mouseQueue.length - 1];
+    if (last && last.ms?.eventType === GUI_MOVE && m.ms?.eventType === GUI_MOVE) mouseQueue[mouseQueue.length - 1] = m;
+    else mouseQueue.push(m);
+  }
+
+  function msIdleEvent(m: GuiMsg): void {
+    if (m.msg !== GUI_E_WATCH) return;
+    gui.tree.zavora()();
+    const ev = mouseQueue.shift();
+    if (ev) guiSend(ev);
+  }
+
+  function userTimerProc(m: GuiMsg): void {
+    if (m.msg !== GUI_E_WATCH) return;
+    gui.tree.zavora()();
+    const elapsedTicks = userTimer(timers, currentTimerValue(performance.now()), TIMERSPEED);
+    if (elapsedTicks) eTimer(elapsedTicks);
+  }
+
+  function keyboardDeviceProc(m: GuiMsg): void {
+    if (m.msg !== GUI_E_WATCH) return;
+    gui.tree.zavora()();
+    if (!keyboardQueue.length) return;
+    const key = keyboardDevice(keyboardState, keyboardQueue.shift()!, getCapslockState());
+    if (key !== null) sendKey(key);
+  }
+
+  function gameIdleProc(m: GuiMsg): void {
+    if (m.msg !== GUI_E_IDLE) return;
+    const timerValue = currentTimerValue(performance.now());
+    dialogAnimResume(timerValue);
+    jadroIdle();
+    dialogAnimResume(timerValue);
+    dialogDarkCheck(timerValue);
   }
 
   type GameMsg = GuiMsg & { dom?: MouseEvent | KeyboardEvent };
@@ -1961,6 +2003,10 @@ export function runDungeonView(
     syncMouseProc(shopMouseEventWired(), shopMouseEventProc);
   }
 
+  gui.tree.add(GUI_E_IDLE, gameIdleProc);
+  gui.tree.add(GUI_E_WATCH, keyboardDeviceProc);
+  gui.tree.add(GUI_E_WATCH, userTimerProc);
+  gui.tree.add(GUI_E_WATCH, msIdleEvent);
   gui.tree.add(GUI_E_MOUSE, msClickerProc);
   gui.tree.add(GUI_E_MOUSE, updownScrollHoldProc);
 
@@ -3879,7 +3925,7 @@ export function runDungeonView(
   function onMouseDown(e: MouseEvent): void {
     if (video || teleEffect || virSpin || liana) return;
     const type = e.button === 0 ? GUI_LPRESS : e.button === 2 ? GUI_RPRESS : GUI_MPRESS;
-    guiSend({ msg: GUI_E_MOUSE, ms: msEventOf(e, type), dom: e });
+    queueMouse({ msg: GUI_E_MOUSE, ms: msEventOf(e, type), dom: e });
   }
 
   function routeMouseDown(e: MouseEvent): void {
@@ -4465,7 +4511,7 @@ export function runDungeonView(
   }
 
   function onMouseMove(e: MouseEvent): void {
-    guiSend({ msg: GUI_E_MOUSE, ms: msEventOf(e, GUI_MOVE), dom: e });
+    queueMouse({ msg: GUI_E_MOUSE, ms: msEventOf(e, GUI_MOVE), dom: e });
   }
 
   function routeMouseMove(e: MouseEvent): void {
@@ -4679,8 +4725,7 @@ export function runDungeonView(
     const raw = keyboardCode(e);
     if (!raw) return;
     e.preventDefault();
-    const key = keyboardDevice(keyboardState, raw, getCapslockState());
-    if (key !== null) sendKey(key);
+    keyboardQueue.push(raw);
   }
 
   function onKeyup(e: KeyboardEvent): void {
@@ -4690,8 +4735,8 @@ export function runDungeonView(
   function onWheel(e: WheelEvent): void {
     e.preventDefault();
     if (video || teleEffect || virSpin || liana) return;
-    if (e.deltaY < 0) sendKey(getBiosCode(SDL_SCANCODE_UP, false, false));
-    else if (e.deltaY > 0) sendKey(getBiosCode(SDL_SCANCODE_DOWN, false, false));
+    if (e.deltaY < 0) keyboardQueue.push(getBiosCode(SDL_SCANCODE_UP, false, false));
+    else if (e.deltaY > 0) keyboardQueue.push(getBiosCode(SDL_SCANCODE_DOWN, false, false));
   }
 
   function sendKey(key: number): void {
@@ -4798,6 +4843,7 @@ export function runDungeonView(
 
   function gameKeyboard(c: number): void {
     if (script?.passZavora) return;
+    keyboardQueue.length = 0;
     if (battle?.phase === 'moving' && presunBlocked(c, battle)) return;
     const scan = c >> 8;
     switch (scan) {
@@ -5007,17 +5053,13 @@ export function runDungeonView(
 
   function pollEvents(): void {
     if (video || battle?.fear || viewTransition || (liana && liana.phase >= 1)) return;
-    const timerValue = currentTimerValue(performance.now());
-    const elapsedTicks = userTimer(timers, timerValue, TIMERSPEED);
     if (!saveLoad) syncSoundView();
     syncMainWiring();
     syncKeyboardWiring();
-    if (elapsedTicks) eTimer(elapsedTicks);
-    dialogAnimResume(timerValue);
-    jadroIdle();
-    dialogAnimResume(timerValue);
-    dialogDarkCheck(timerValue);
-    if (!guiDepth) gui.poll();
+    guiDepth++;
+    gui.tree.send({ msg: GUI_E_WATCH });
+    gui.poll();
+    guiDepth--;
   }
 
   function currentTimerValue(now: number): number {
@@ -7165,5 +7207,5 @@ export function runDungeonView(
     });
   }
 
-  return { result, dispose, snapshot, tick: sceneTick };
+  return { result, dispose, snapshot, tick: sceneTick, poll: pollEvents };
 }
