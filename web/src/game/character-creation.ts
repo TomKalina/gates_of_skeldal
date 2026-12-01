@@ -17,7 +17,8 @@ import {
   type PartyRoster,
   type PrimaryStat,
 } from './party';
-import { canvasRectToClientRect, clientToCanvasPoint } from '../platform/canvas-transform';
+import { clientToCanvasPoint } from '../platform/canvas-transform';
+import { typeTextKey, typeTextStart } from '../gui/type-text';
 import { faceThumbnail as sharedFaceThumbnail, imageDataToCanvas } from './portraits';
 import { hotspotAt, type HotspotMask } from '../gui/hotspot-mask';
 import { drawAlignedText, drawBitmapText, fontColors, rgb555, textWidth, transBar, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
@@ -38,14 +39,9 @@ const FACE_GRID = { x: 294, y: 35, step: 40, hitWidth: 27, height: 37 };
 const WHEEL_RECT = { x: 344, y: 114, width: 236, height: 243 };
 const PEARL_CENTER = { x: 455, y: 234 };
 const PANEL = { x: 0, y: 378, width: 640, height: 102 };
-// chargen.c's edit_name() calls add_task(16384, type_text_v2,
-// postavy[cur_edited].jmeno, 120, 2, 104, ...), but the black field actually
-// drawn in the topbar art is a different rect — measured by decoding
-// TOPBAR_P.PCX directly and scanning for the black box's exact pixel
-// bounds (not estimated from a screenshot): x:[117,226] (width 110),
-// spanning the full 16px bar height.
-const NAME_INPUT_RECT = { x: 117, y: 0, width: 110, height: 16 };
 
+const NAME_MAX_SIZE = 104;
+const NAME_MAX_CHARS = 14;
 const BUTTON_HEIGHT = 18;
 const BUTTONS_X = 520;
 // Labels and stacked order match the real b_texty[0..3] captured from a
@@ -191,8 +187,6 @@ export function redrawSvitekDisables(roster: PartyRoster, bonus: number, delMode
 
 export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: CharacterCreationAssets = {}): CharacterCreationHandle {
   const canvas = ctx.canvas;
-  const root = canvas.parentElement;
-  if (!root) throw new Error('canvas must be attached to a parent element');
 
   let roster: PartyRoster = createEmptyRoster();
   let mode: 'select' | 'review' = 'select';
@@ -219,18 +213,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     resolveResult = resolve;
   });
 
-  const nameInput = document.createElement('input');
-  nameInput.type = 'text';
-  nameInput.maxLength = 14;
-  nameInput.style.position = 'absolute';
-  nameInput.style.font = '11px monospace';
-  nameInput.style.padding = '0 2px';
-  nameInput.style.background = '#000';
-  nameInput.style.color = '#eee84c';
-  nameInput.style.border = 'none';
-  nameInput.style.caretColor = '#eee84c';
-  if (assets.fonts) nameInput.style.opacity = '0';
-  root.appendChild(nameInput);
+  let nameEdit = typeTextStart('');
 
   function currentRanges(): AttributeRanges {
     return computeAttributeRanges(angleDeg, radius);
@@ -241,14 +224,6 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     for (const member of roster) if (member) used.add(member.portraitIndex);
     if (selectedPortrait !== null) used.add(selectedPortrait);
     return used;
-  }
-
-  function positionNameInput(): void {
-    const rect = canvasRectToClientRect(canvas, NAME_INPUT_RECT.x, NAME_INPUT_RECT.y, NAME_INPUT_RECT.width, NAME_INPUT_RECT.height);
-    nameInput.style.left = `${rect.left}px`;
-    nameInput.style.top = `${rect.top}px`;
-    nameInput.style.width = `${rect.width}px`;
-    nameInput.style.height = `${rect.height}px`;
   }
 
   // The reference never changes the button frame/border color by state —
@@ -306,9 +281,9 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
   function drawNameField(font: BitmapFont): void {
     ctx.fillStyle = '#000';
     ctx.fillRect(NAME_FIELD.x, NAME_FIELD.y, NAME_FIELD.width, NAME_FIELD.height);
-    const text = nameInput.value;
+    const text = nameEdit.text;
     drawBitmapText(ctx, font, text, NAME_FIELD.x, NAME_FIELD.y, NAME_COLORS);
-    const cursor = nameInput.selectionStart ?? text.length;
+    const cursor = nameEdit.pos;
     drawBitmapText(ctx, font, '_', NAME_FIELD.x + textWidth(font, text.slice(0, cursor)), NAME_FIELD.y + 3, NAME_COLORS);
   }
 
@@ -632,7 +607,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     ctx.fillStyle = '#ccc';
     ctx.font = '11px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(nameInput.value.slice(0, 10), boxX + ROSTER_BOX.width / 2, stripY + 2);
+    ctx.fillText(nameEdit.buffer.slice(0, 10), boxX + ROSTER_BOX.width / 2, stripY + 2);
     ctx.textAlign = 'left';
   }
 
@@ -697,10 +672,6 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     const canErase = !(bDisables & 4);
     drawButtons([canAccept, canStart, canErase, true]);
     if (box && assets.bold) drawMessageBox(ctx, box.box, { font: assets.bold, ...(assets.wintxtr ? { texture: assets.wintxtr } : {}) });
-
-    // The reference keeps the typed name visible in the topbar on the
-    // review/stat-sheet page too (e.g. "Sir Rogen_") — it's never hidden.
-    positionNameInput();
   }
 
   function barSlots(): number[] {
@@ -713,7 +684,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     return barSlots().map((i) => {
       const m = roster[i];
       if (m && !(mode === 'select' && i === curEdited)) return { name: m.name, portraitIndex: m.portraitIndex, group: 1, fill: CHARGEN_BAR_FILL };
-      return { name: nameInput.value, portraitIndex: selectedPortrait ?? -1, group: 1, fill: CHARGEN_BAR_FILL };
+      return { name: nameEdit.buffer, portraitIndex: selectedPortrait ?? -1, group: 1, fill: CHARGEN_BAR_FILL };
     });
   }
 
@@ -743,9 +714,8 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     if (usedPortraitSet().has(portrait)) return;
     selectedPortrait = portrait;
     bDisables = 0x6;
-    if (!wasEnter) nameInput.value = texty(160 + slot);
+    if (!wasEnter) nameEdit = typeTextStart(texty(160 + slot));
     statusText = '';
-    nameInput.focus();
     draw();
   }
 
@@ -754,7 +724,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     angleDeg = saveValues[curEdited]!.angle;
     radius = saveValues[curEdited]!.radius;
     selectedPortrait = null;
-    nameInput.value = '';
+    nameEdit = typeTextStart('');
     bDisables = 0x7;
     wasEnter = false;
     draw();
@@ -774,7 +744,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     if (selectedPortrait === null) return;
     saveValues[curEdited] = { angle: angleDeg, radius };
     statusText = '';
-    roster = withMember(roster, curEdited, createCharacter(nameInput.value, selectedPortrait, currentRanges()));
+    roster = withMember(roster, curEdited, createCharacter(nameEdit.buffer, selectedPortrait, currentRanges()));
     mode = 'review';
     bDisables = 0x7;
     redrawSvitek();
@@ -844,7 +814,19 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     });
   }
 
+  function syncEditedName(): void {
+    const m = edited();
+    if (m) roster = withMember(roster, curEdited, { ...m, name: nameEdit.buffer });
+  }
+
+  function stopEditName(): void {
+    nameEdit.buffer = nameEdit.text;
+    syncEditedName();
+    nameEdit = typeTextStart(nameEdit.buffer);
+  }
+
   function confirm(text: string, done: (yes: boolean) => void): void {
+    stopEditName();
     if (!assets.bold) {
       done(window.confirm(text));
       return;
@@ -867,7 +849,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     const member = slot === undefined ? null : roster[slot];
     if (slot === undefined || !member) return;
     curEdited = slot;
-    nameInput.value = member.name;
+    nameEdit = typeTextStart(member.name);
     draw();
     if (!delMode) return;
     confirm(texty(117, 'Opravdu si přeješ vymazat vybranou postavu?'), (yes) => {
@@ -975,19 +957,18 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
       }
       return;
     }
+    const font = assets.fonts?.font6;
+    if (typeTextKey(nameEdit, e.code === 'NumpadEnter' ? 'Enter' : e.key, e.ctrlKey, (t) => (font ? textWidth(font, t) : t.length * 6), NAME_MAX_SIZE, NAME_MAX_CHARS) === 'ok') syncEditedName();
+    if (e.key.length === 1 || e.key === 'Tab' || e.key === 'Backspace') e.preventDefault();
     if (e.code === 'Escape') cancel();
     else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && mode === 'select') {
       wasEnter = true;
       draw();
-    }
+    } else draw();
   }
 
   function onContextMenu(e: MouseEvent): void {
     e.preventDefault();
-  }
-
-  function onWindowResize(): void {
-    positionNameInput();
   }
 
   function dispose(): void {
@@ -997,8 +978,6 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     window.removeEventListener('mousemove', onMouseMove);
     window.removeEventListener('mouseup', onMouseUp);
     window.removeEventListener('keydown', onKeydown);
-    window.removeEventListener('resize', onWindowResize);
-    nameInput.remove();
   }
 
   canvas.addEventListener('contextmenu', onContextMenu);
@@ -1006,13 +985,6 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
   window.addEventListener('mousemove', onMouseMove);
   window.addEventListener('mouseup', onMouseUp);
   window.addEventListener('keydown', onKeydown);
-  window.addEventListener('resize', onWindowResize);
-  nameInput.addEventListener('input', () => {
-    const m = edited();
-    if (m) roster = withMember(roster, curEdited, { ...m, name: nameInput.value });
-    draw();
-  });
-  nameInput.addEventListener('keyup', () => draw());
   const before = ctx.getImageData(0, 0, canvas.width, canvas.height);
   draw();
   const first = ctx.getImageData(0, 0, canvas.width, canvas.height);
