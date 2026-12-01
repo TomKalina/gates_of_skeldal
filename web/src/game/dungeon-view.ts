@@ -15,7 +15,7 @@ import { pumpTick } from '../platform/events';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
 import { loadMacros, MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroFireball, type MacroHost, type MacroLoadLevel, type MacroSound, type MacroTable } from './macros';
-import { aPass, aTouch, buildPlayerMap, callMacro, canStepSide, checkPlayersPlace, checkPostavyTeleport, createMapScript, destroyItems, doDelayActions, doItemsSpecs, emptyGlobalEvents, globEvent, MAGLOB_ONROUND, MAGLOB_ONSTEP, MAGLOB_ONTURN, MAX_SLEEP, moveLodka, popItem, postavyPropadnout, pushItem, recheckButton, S_LAVA, S_SCHODY, S_VIR, S_VODA, specialItems, startLevel, timerEvents, type GlobalEventDef, type MapScript, type MapScriptHost, type ScriptGlobals } from './map-script';
+import { aPass, aTouch, buildPlayerMap, callMacro, canStepSide, checkPlayersPlace, checkPostavyTeleport, createMapScript, destroyItems, doDelayActions, doItemsSpecs, emptyGlobalEvents, globEvent, MAGLOB_ONROUND, MAGLOB_ONSTEP, MAGLOB_ONTURN, MAX_SLEEP, moveLodka, popItem, postavyPropadnout, pushItem, recheckButton, S_DIRA, S_LAVA, S_SCHODY, S_VIR, S_VODA, specialItems, startLevel, timerEvents, type GlobalEventDef, type MapScript, type MapScriptHost, type ScriptGlobals } from './map-script';
 import { applyMobState, applyScriptState, capturePristine, deserializeStore, loadMapState, saveMapState, serializeStore, type MapStore, type Pristine } from './map-state';
 import { FLY_DESTROY, FLY_IN_FLY, FLY_NEDULEZITA, FLY_NEHMOTNA } from './fly';
 import { parseLegacyMobTable, parseMobPlacements, type Mob } from './mobs';
@@ -44,7 +44,7 @@ import { checkNewLevel, demonDeath, playerCheckDeath, playerEvents, playerHit, S
 import { addSpecTexture, checkNext, labyrinthFindPath, mobHit, refreshMobMap } from './mob-world';
 import { tracePath } from './fly';
 import { globEvents, postavyTeleportEffect } from './map-script';
-import { automappedOf, nicheTouchOffset } from '../engine/view3d';
+import { automappedOf, mapPos as view3dMapPos, nicheTouchOffset } from '../engine/view3d';
 import { klicovaniAnm, mgifPlay, openMgif, type MgifPlayer } from '../video/mgif-play';
 import { pushFloorItemGroup } from '../formats/map-file';
 import { putIndexed, type IndexedImage } from '../gui/primitives';
@@ -428,6 +428,14 @@ const RELATIVE_STEP_ARROWS: readonly ArrowButton[] = ['forward', 'strafeRight', 
 // SD_ITPUSH) this port doesn't model yet — see dungeon.ts's pickUpFloorItem
 // header comment — so only this near-sector rect is wired.
 const PICK_ITEM_REGION = { x: 0, y: 303, width: 639, height: 73 } as const;
+const PICK_ITEM_CLK = [
+  [1, 320, 303, 639, 376],
+  [0, 0, 303, 320, 376],
+  [3, 0, 200, 320, 340],
+  [2, 320, 200, 639, 340],
+] as const;
+const POSSX = [0, 1, 1, 0];
+const POSSY = [1, 1, 0, 0];
 
 const PARTY_BOX_GAP = 4;
 const PARTY_BOX_HEIGHT = BOTTOM_BAR_HEIGHT;
@@ -3446,7 +3454,7 @@ export function runDungeonView(
         draw();
         return;
       }
-      if (!(battle.phase === 'programming' && rectContains(PICK_ITEM_REGION, x, y))) return;
+      if (!(battle.phase === 'programming' && PICK_ITEM_CLK.some(([, x1, y1, x2, y2]) => x >= x1 && x <= x2 && y >= y1 && y <= y2))) return;
     }
     if (rectContains(TOPBAR_BUTTONS.map, x, y)) {
       openAutomap();
@@ -3490,7 +3498,16 @@ export function runDungeonView(
     // cursor pops the pile (see dungeon.ts's pickUpFloorItem); a second
     // click with something already held puts it back on the same pile,
     // matching pick_item_'s own branching.
-    if (rectContains(PICK_ITEM_REGION, x, y)) {
+    if (script && e.button === 0) {
+      for (const [id, x1, y1, x2, y2] of PICK_ITEM_CLK) {
+        if (x >= x1 && x <= x2 && y >= y1 && y <= y2 && pickItem(id, x, y)) {
+          afterScriptEvent();
+          draw();
+          return;
+        }
+      }
+    }
+    if (!script && rectContains(PICK_ITEM_REGION, x, y)) {
       const corner: 0 | 1 = x < PICK_ITEM_REGION.x + PICK_ITEM_REGION.width / 2 ? 0 : 1;
       if (heldItem) {
         if (script) pushItem(script, state.sector, (corner + state.direction) & 3, heldItem);
@@ -3675,6 +3692,79 @@ export function runDungeonView(
     heldItem = null;
     afterScriptEvent();
     return true;
+  }
+
+  function getItemTop(cely: number, posx: number, posy: number, height: number | null, index: number): number {
+    const [rx, ry] = ITEMS_INDEX_TAB[7 - (index & 7)]!;
+    const p = view3dMapPos(0, cely, 42 * posx + 42 + rx, 72 * posy + ry, 0);
+    return height !== null ? p.y - Math.trunc((height * p.scale) / 320) + VIEWPORT.y : p.y + VIEWPORT.y;
+  }
+
+  function visibleItems(place: readonly number[]): number {
+    return place.filter((c) => c > 0).length;
+  }
+
+  function checkPick(sect: number, id: number, idd: number, y: number): boolean {
+    const place = state.map.placedItems.get(sect * 4 + idd);
+    if (!place) return false;
+    let min = 480;
+    place.forEach((c, i) => {
+      if (c <= 0) return;
+      const tex = world.items?.[c - 1]?.vzhled ? textures.raster?.item.get(c) : undefined;
+      const rest = visibleItems(place.slice(i));
+      const d = tex ? getItemTop(id > 1 ? 1 : 0, POSSX[id]!, POSSY[id]!, tex.height, rest - 1) : getItemTop(id > 1 ? 1 : 0, POSSX[id]!, POSSY[id]!, null, rest) - 32;
+      if (d < min) min = d;
+    });
+    return y > min;
+  }
+
+  function getTopOfNext(sect: number, id: number): number {
+    const next = state.map.sectors[sect]?.stepNext[state.direction] ?? 0;
+    if (!next) return 0;
+    const id2 = 3 - id;
+    const idd = (id2 + state.direction) & 3;
+    const cnt = Math.max(0, visibleItems(state.map.placedItems.get(next * 4 + idd) ?? []) - 1);
+    return getItemTop(1, POSSX[id2]!, POSSY[id2]!, null, cnt);
+  }
+
+  function pickItem(id: number, xa: number, ya: number): boolean {
+    if (!script) return false;
+    let sect = state.sector;
+    if (id > 1) {
+      sect = state.map.sectors[state.sector]?.stepNext[state.direction] ?? 0;
+      const side = state.map.sides[state.sector * 4 + state.direction];
+      if (side && side.flags & SD_THING_IMPS && !(side.oblouk & SD_ITPUSH)) return false;
+    }
+    const idd = (id + state.direction) & 3;
+    if (heldItem) {
+      if (state.map.sectors[sect]?.sectorType === S_DIRA) {
+        const ctx = flyContext();
+        if (ctx) {
+          const fly = throwFly(ctx, heldItem, xa, ya, false, selected + 1);
+          fly.speed = 0;
+          fly.sector = sect;
+          fly.xpos = -32;
+          fly.velocity = 0;
+          fly.flags &= ~FLY_NEHMOTNA;
+          heldItem = null;
+        }
+        return false;
+      }
+      if (id > 1 || ya >= getTopOfNext(sect, id)) {
+        pushItem(script, sect, idd, heldItem);
+        heldItem = null;
+        return true;
+      }
+      return false;
+    }
+    if (id > 1 || checkPick(sect, id, idd, ya)) {
+      const popped = popItem(script, sect, idd);
+      if (popped) {
+        heldItem = popped;
+        doItemsSpecs(script);
+      }
+    }
+    return heldItem !== null;
   }
 
   function clkTouchArea(): { x1: number; y1: number; x2: number; y2: number } | null {
