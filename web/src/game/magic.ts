@@ -181,6 +181,7 @@ export interface MagicHost {
   code: Uint8Array;
   items: () => readonly ItemDef[];
   map: () => DungeonMap;
+  levelFname?: () => string;
   rnd: (max: number) => number;
   party: () => Fighter[];
   viewSector: () => number;
@@ -932,7 +933,7 @@ function spellTeleportSector(g: Magic, cil: number, owner: number): void {
   cil--;
   const f = member(g, cil);
   if (tl.map) {
-    if (tl.map.toUpperCase() !== g.host.map().mapName.toUpperCase()) {
+    if (tl.map.toUpperCase() !== (g.host.levelFname?.() ?? '').toUpperCase()) {
       if (cil !== owner) return;
       g.host.teleportParty(0, 0, 0, true);
       g.host.loadLevel(tl.map.slice(0, 12), tl.sector, tl.dir);

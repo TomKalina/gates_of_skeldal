@@ -25,7 +25,7 @@ import { decodeIcon, iconLibName } from './game/item-icons';
 import { orientWallTextures } from './game/wall-textures';
 import { decodeRunningSumCipher, kamenickyToUnicode, parseEncFile, parseStringList } from './formats/enc-file';
 import { decodePcx, flipImageDataHorizontally, pcxToImageData } from './codecs/pcx';
-import { getAllSavegames, getCurrentCampaign, getSavegameName, loadGameFile, loadSettingsInto, memoryStorage, migrateLegacySave, readSaveFile, restoreGlobals, setSaveStorage, type DungeonSave } from './game/save';
+import { getAllSavegames, getCurrentCampaign, getSavegameName, loadGameFile, loadSettingsInto, memoryStorage, migrateLegacySave, readSaveFile, restoreGlobals, setSaveFolder, setSaveStorage, type DungeonSave } from './game/save';
 import { runLoadMenu } from './game/saveload-screen';
 import { parseCombItems } from './game/inventory';
 import { createScriptGlobals } from './game/map-script';
@@ -46,6 +46,9 @@ import { anySave } from './game/save';
 import { imageToScreen, playAnimation } from './video/video-player';
 import { konecHry, runTitles, type TitlesEnv } from './game/titles';
 import { bar32 } from './gui/primitives';
+import { fnv1aHash, langLoad, langPatchStringTable, langReplacePathIfExists, noLang, stringTableFind, type LangSource } from './game/lang';
+import { advPatchConfig, adventureSaveFolder, configurePathtable, DEFAULT_MAP, readConfig, type PathsSection, type PathTable } from './game/advconfig';
+import { chainDDLArchives } from './formats/ddl-archive';
 
 const soundDevice = new SoundDevice();
 const musicLoader = createMusicLoader(async (name) => {
@@ -55,7 +58,9 @@ const musicLoader = createMusicLoader(async (name) => {
 let soundSystem: SoundSystem | null = null;
 let dungeonSessions = 0;
 
-const START_MAP = 'LESPRED.MAP'; // skeldal.c: default_map, the real new-game starting map
+let START_MAP = DEFAULT_MAP;
+let lang: LangSource = noLang();
+let pathTable: PathTable = configurePathtable(new Map());
 
 function getAppRoot(): HTMLElement {
   const el = document.getElementById('app');
@@ -109,12 +114,41 @@ function showLoadPrompt(): Promise<void> {
 }
 
 async function getArchive(): Promise<DDLArchive> {
+  const patches: DDLArchive[] = [];
+  if (pathTable.patchFile) {
+    const patch = await fetchDevData(pathTable.patchFile);
+    if (!patch) throw new Error(`Can't open resource file (adv_patch): ${pathTable.patchFile}`);
+    patches.push(openDDLArchive(patch.slice().buffer));
+  }
+  const gfx = await langReplacePathIfExists(lang, 'gfx.ddl');
+  if (gfx) patches.push(openDDLArchive(gfx.slice().buffer));
   const auto = await tryAutoLoadDDL();
-  if (auto) return openDDLArchive(auto);
+  if (auto) return chainDDLArchives([...patches, openDDLArchive(auto)]);
 
   await showLoadPrompt();
   const file = await pickDDLFile();
-  return openDDLArchive(await file.arrayBuffer());
+  return chainDDLArchives([...patches, openDDLArchive(await file.arrayBuffer())]);
+}
+
+async function configureStart(query: URLSearchParams): Promise<boolean> {
+  const adventurePath = query.get('adv');
+  const langPath = query.get('lang');
+  if (adventurePath) {
+    const adv = await fetchDevData(adventurePath);
+    if (!adv) {
+      showPlaceholder(createScreenCanvas(app), `Failed to open adventure configuration: ${adventurePath}`);
+      return false;
+    }
+    const sec: PathsSection = new Map();
+    advPatchConfig(sec, readConfig(new TextDecoder('latin1').decode(adv)));
+    pathTable = configurePathtable(sec);
+    START_MAP = pathTable.defaultMap;
+    setSaveFolder(adventureSaveFolder(adventurePath));
+  } else if (langPath) {
+    const folder = `lang/${langPath}`;
+    lang = { folder, fetch: fetchDevData };
+  }
+  return true;
 }
 
 function decodeIfPresent(archive: DDLArchive, name: string, transparentIndex?: number): ImageData | undefined {
@@ -649,9 +683,9 @@ async function fetchDevData(name: string): Promise<Uint8Array | null> {
 async function loadVideoTitles(name: string): Promise<ReadonlyMap<number, string> | null> {
   const base = name.toUpperCase().replace(/\.[^.]*$/, '');
   const txt = await fetchDevData(`video/${base}.TXT`);
-  if (txt) return parseStringList(kamenickyToUnicode(txt));
-  const enc = await fetchDevData(`video/${base}.ENC`);
-  return enc ? parseStringList(kamenickyToUnicode(decodeRunningSumCipher(enc))) : null;
+  const enc = txt ? null : await fetchDevData(`video/${base}.ENC`);
+  const bytes = txt ?? (enc ? decodeRunningSumCipher(enc) : null);
+  return bytes ? langPatchStringTable(parseStringList(kamenickyToUnicode(bytes)), lang, 'intro', '') : null;
 }
 
 async function playMovieSeq(ctx: CanvasRenderingContext2D, name: string, posy: number, titles?: { list: ReadonlyMap<number, string> | null; font: Uint8Array | null }): Promise<void> {
@@ -677,17 +711,27 @@ function titlesEnv(ctx: CanvasRenderingContext2D, archive: DDLArchive): TitlesEn
 }
 
 async function loadTitleText(name: string): Promise<Uint8Array | null> {
+  const upper = name.toUpperCase();
+  const langFile = await langReplacePathIfExists(lang, upper === 'TITULKY.TXT' ? 'end_titles.txt' : upper === 'ENDTEXT.TXT' ? 'epilog.txt' : name);
+  if (langFile) return langFile;
   const enc = await fetchDevData(name.toUpperCase().replace(/\.[^.]*$/, '.ENC'));
   return enc ? decodeRunningSumCipher(enc) : null;
 }
 
-async function loadSystemTexts(): Promise<ReadonlyMap<number, string>> {
+let systemTexts: Promise<ReadonlyMap<number, string>> | null = null;
+
+async function readSystemTexts(): Promise<ReadonlyMap<number, string>> {
   try {
     const res = await fetch('/dev-data/POPISY.ENC');
-    return res.ok ? patchStringTable(parseEncFile(await res.arrayBuffer())) : new Map();
+    return res.ok ? langPatchStringTable(patchStringTable(parseEncFile(await res.arrayBuffer())), lang, 'ui.csv', '') : new Map();
   } catch {
     return new Map();
   }
+}
+
+function loadSystemTexts(): Promise<ReadonlyMap<number, string>> {
+  systemTexts ??= readSystemTexts();
+  return systemTexts;
 }
 
 // game/inv.c's inventory screen (Phase D2a: chrome + open/close only, see
@@ -786,12 +830,44 @@ function encFileNameFor(mapName: string): string {
 
 async function loadLevelTexts(mapName: string): Promise<ReadonlyMap<number, string>> {
   const buffer = await tryAutoLoadMap(encFileNameFor(mapName));
-  return buffer ? parseEncFile(buffer) : new Map();
+  return buffer ? langPatchStringTable(parseEncFile(buffer), lang, mapName, 'map_') : new Map();
 }
 
-function loadMagicData(archive: DDLArchive, data: Uint8Array, demons: readonly Character[]): MagicData {
+async function parseTranslatedMap(buffer: ArrayBuffer, mapFile: string): Promise<DungeonMap> {
+  const map = parseMapFile(buffer);
+  const rplc = stringTableFind(await mapNames(), fnv1aHash(mapFile));
+  return rplc !== null ? { ...map, mapName: rplc.slice(0, 29) } : map;
+}
+
+let mapNamesTable: Promise<ReadonlyMap<number, string> | null> | null = null;
+
+function mapNames(): Promise<ReadonlyMap<number, string> | null> {
+  mapNamesTable ??= langLoad(lang, 'mapnames.csv');
+  return mapNamesTable;
+}
+
+async function translateItems(items: ItemDef[]): Promise<void> {
+  if (lang.folder === null) return;
+  const table = await langLoad(lang, 'items.csv');
+  if (!table) return;
+  items.forEach((item, i) => {
+    const trn = stringTableFind(table, i);
+    if (trn === null) return;
+    const sep = trn.indexOf('\n');
+    if (sep !== -1) {
+      item.popis = trn.slice(sep + 1).replace(/\s+$/, '').slice(0, 30);
+      item.jmeno = trn.slice(0, sep).replace(/\s+$/, '').slice(0, 30);
+    } else {
+      item.jmeno = trn.slice(0, 30);
+    }
+  });
+}
+
+function loadMagicData(archive: DDLArchive, data: Uint8Array, demons: readonly Character[], spellNames: ReadonlyMap<number, string> | null): MagicData {
   const count = countLegacySpells(new DataView(data.buffer, data.byteOffset, data.byteLength));
   const names = Array.from({ length: count }, (_, i) => {
+    const newName = stringTableFind(spellNames, i);
+    if (newName !== null) return newName.slice(0, 26);
     const b = i * SPELL_RECORD_SIZE + 26;
     let end = b;
     while (end < b + 27 && data[end]) end++;
@@ -806,6 +882,10 @@ function bookFiles(): BookFiles {
     get: (name) => {
       const key = name.toUpperCase().replace(/\.[^.]*$/, '') + '.ENC';
       let file = cache.get(key);
+      if (!file && key === 'KNIHA.ENC' && lang.folder !== null) {
+        file = langReplacePathIfExists(lang, 'book.txt').then((data) => data ?? tryAutoLoadMap(key).then((buffer) => (buffer ? decodeRunningSumCipher(new Uint8Array(buffer)) : null)));
+        cache.set(key, file);
+      }
       if (!file) {
         file = tryAutoLoadMap(key).then((buffer) => (buffer ? decodeRunningSumCipher(new Uint8Array(buffer)) : null));
         cache.set(key, file);
@@ -851,6 +931,7 @@ async function enterDungeon(
   if (!mapBuffer) return false;
   const itemsBuffer = await tryAutoLoadMap('ITEMS.DAT');
   const itemsFile = itemsBuffer ? parseItemsFile(itemsBuffer) : null;
+  if (itemsFile) await translateItems(itemsFile.items as ItemDef[]);
   const itemAppearance = itemsFile?.itemAppearance ?? [];
   const itemShiftups = (itemsFile?.items ?? []).map((it) => it.shiftup);
   const enemyBuffer = await tryAutoLoadMap('ENEMY.DAT');
@@ -866,7 +947,7 @@ async function enterDungeon(
   const loadMap: MapLoader = async (mapName) => {
     const buffer = await tryAutoLoadMap(mapName);
     if (!buffer) return null;
-    const nextMap = parseMapFile(buffer);
+    const nextMap = await parseTranslatedMap(buffer, mapName);
     return {
       map: nextMap,
       textures: loadDungeonTextures(archive, nextMap, itemAppearance, enemyTemplates, itemsFile?.flightTextures ?? [], itemShiftups),
@@ -874,10 +955,11 @@ async function enterDungeon(
     };
   };
 
-  const map = parseMapFile(mapBuffer);
+  const map = await parseTranslatedMap(mapBuffer, mapName);
   const textures = loadDungeonTextures(archive, map, itemAppearance, enemyTemplates, itemsFile?.flightTextures ?? [], itemShiftups);
   const levelTexts = await loadLevelTexts(mapName);
   const inventoryAssets = loadInventoryAssets(archive, itemsFile);
+  if (inventoryAssets.sheetFonts) inventoryAssets.sheetFonts.texts = await loadSystemTexts();
   const globals = createScriptGlobals();
   globals.flags.set((save?.script?.flags ?? []).slice(0, globals.flags.length));
   const book = new Book();
@@ -902,15 +984,15 @@ async function enterDungeon(
   const postavyText = postavyBuffer ? kamenickyToUnicode(new Uint8Array(postavyBuffer)) : '';
   if (!save) globals.runes.set(allRunes ? [0x7f, 0x7f, 0x7f, 0x7f, 0x7f] : parsePostavyRunes(postavyText));
   const templates = postavyText ? parsePostavyDat(postavyText, itemsFile?.items ?? []) : [];
-  const magic = kouzlaBuffer ? loadMagicData(archive, new Uint8Array(kouzlaBuffer), templates) : undefined;
+  const magic = kouzlaBuffer ? loadMagicData(archive, new Uint8Array(kouzlaBuffer), templates, await langLoad(lang, 'spells.csv')) : undefined;
   scriptWorld.templates = templates;
   const [dialogsBuffer, shopsBuffer] = await Promise.all([tryAutoLoadMap('DIALOGY.DAT'), tryAutoLoadMap('SHOPS.DAT')]);
   if (dialogsBuffer) {
-    scriptWorld.dialogs = parseDialogData(new Uint8Array(dialogsBuffer));
+    scriptWorld.dialogs = parseDialogData(new Uint8Array(dialogsBuffer), await langLoad(lang, 'dialogs.csv'));
     loadDialogInfo(scriptWorld.dialogs, save?.script?.dialog);
   }
   if (shopsBuffer) {
-    scriptWorld.shops = parseShops(shopsBuffer);
+    scriptWorld.shops = parseShops(shopsBuffer, (await langLoad(lang, 'shops.dat')) ?? undefined);
     loadSavedShops(scriptWorld.shops, save?.script?.shops);
   }
   const itemCountOrgn = itemsFile?.items.length ?? 0;
@@ -1027,6 +1109,7 @@ async function runSpecialSnapshot(ctx: CanvasRenderingContext2D, archive: DDLArc
 }
 
 async function boot(): Promise<void> {
+  if (!(await configureStart(new URLSearchParams(location.search)))) return;
   migrateLegacySave();
   const archive = await getArchive();
   const menuAssets = loadMenuAssets(archive);

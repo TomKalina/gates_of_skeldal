@@ -22,9 +22,11 @@ export interface Paragraph {
 export interface DialogData {
   paragraphs: Paragraph[];
   code: Uint8Array;
+  codeOffset?: number;
+  strtable?: ReadonlyMap<number, string> | null;
 }
 
-export function parseDialogData(buf: Uint8Array): DialogData {
+export function parseDialogData(buf: Uint8Array, strtable: ReadonlyMap<number, string> | null = null): DialogData {
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   const count = dv.getInt32(0, true);
   const paragraphs: Paragraph[] = [];
@@ -39,7 +41,7 @@ export function parseDialogData(buf: Uint8Array): DialogData {
       position: dv.getInt32(off + 4, true),
     });
   }
-  return { paragraphs, code: buf.subarray(8 + count * 8) };
+  return { paragraphs, code: buf.subarray(8 + count * 8), codeOffset: 8 + count * 8, strtable };
 }
 
 export function findParagraph(data: DialogData, num: number, localPgf = 0): Paragraph {
@@ -351,12 +353,13 @@ export function dialogGetString(d: Dialog, host: DialogHost): string {
   const code = d.data.code;
   if (code[d.pc] === P_STRING) {
     d.pc++;
+    const base = d.data.codeOffset ?? 0;
     let end = code.indexOf(0, d.pc);
-    let s = transferText(d, decodeDialogText(d, code.subarray(d.pc, end)));
+    let s = transferText(d, d.data.strtable?.get(base + d.pc) ?? decodeDialogText(d, code.subarray(d.pc, end)));
     d.pc = end + 1;
     while (code[d.pc] === P_STRING) {
       end = code.indexOf(0, d.pc + 1);
-      s += transferText(d, decodeDialogText(d, code.subarray(d.pc, end)));
+      s += transferText(d, d.data.strtable?.get(base + d.pc) ?? decodeDialogText(d, code.subarray(d.pc, end)));
       d.pc = end + 1;
     }
     return s;

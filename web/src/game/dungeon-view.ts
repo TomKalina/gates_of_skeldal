@@ -3069,7 +3069,7 @@ export function runDungeonView(
     return {
       title: price !== null ? `${it.jmeno} (${price})` : it.jmeno,
       description: it.popis,
-      requirements: itemRequirements(items, Math.abs(id)),
+      requirements: itemRequirements(items, Math.abs(id), texty),
       warn: !canWear(computeVlastnosti(character, items, selected), items, Math.abs(id)),
     };
   }
@@ -3507,7 +3507,6 @@ export function runDungeonView(
       const { character, leftover } = depositItems(member, heldItem, world.items ?? [], neprezbrojit());
       party = party.map((m, idx) => (idx === slot ? character : m));
       heldItem = leftover.length > 0 ? [...leftover] : null;
-      statusText = leftover.length > 0 ? 'Batoh je plný.' : 'Vloženo do batohu.';
       draw();
       return;
     }
@@ -4630,6 +4629,7 @@ export function runDungeonView(
         code: magicData.code,
         items: () => world.items ?? [],
         map: () => state.map,
+        levelFname: () => scriptWorld?.fileName ?? '',
         rnd: (n) => (mobWorld ? mobWorld.rnd(n) : n > 0 ? Math.floor(Math.random() * n) : 0),
         party: () => magicFighters,
         viewSector: () => state.sector,
@@ -5778,7 +5778,7 @@ export function runDungeonView(
         info = {
           title: `${it.jmeno} (${keeperPrice(su.shop, su.pos[i]!)})`,
           description: it.popis,
-          requirements: itemRequirements(items, j + 1),
+          requirements: itemRequirements(items, j + 1, texty),
           warn: !canWear(computeVlastnosti(character, items, selected), items, j + 1),
         };
       }

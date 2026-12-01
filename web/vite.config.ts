@@ -76,6 +76,21 @@ const ALLOWED_DEV_MAPS = new Set([
   'SHOPS.DAT',
 ]);
 
+const ALLOWED_DEV_LANG = new Set([
+  'book.txt',
+  'dialogs.csv',
+  'end_titles.txt',
+  'epilog.txt',
+  'gfx.ddl',
+  'intro.csv',
+  'items.csv',
+  'mapnames.csv',
+  'shops.csv',
+  'spells.csv',
+  'ui.csv',
+  ...['BILA_VEZ', 'JESKYNE', 'LESDRIAD', 'LESPRED', 'LESZA', 'NEVIDITE', 'PODZEMI', 'PRISTAV', 'SKELDAL', 'SKRETI', 'SOPKA', 'VET_HORA'].map((m) => `map_${m}.csv`),
+]);
+
 const ALLOWED_DEV_MUSIC = new Set(Array.from({ length: 13 }, (_, i) => `TRACK${String(i + 1).padStart(2, '0')}.MUS`));
 
 function serveLocalGameData(): Plugin {
@@ -87,6 +102,8 @@ function serveLocalGameData(): Plugin {
         const reqPath = decodeURIComponent((req.url ?? '').replace(/^\//, ''));
         const mapsMatch = /^maps\/([^/]+)$/.exec(reqPath);
         const musicMatch = /^music\/([^/]+)$/.exec(reqPath);
+        const langMatch = /^lang\/(\w+)\/([^/]+)$/.exec(reqPath);
+        const advMatch = /^[\w-]+\.(adv|ddl)$/i.exec(reqPath);
 
         let filePath: string;
         if (ALLOWED_DEV_ASSETS.has(reqPath)) {
@@ -95,6 +112,10 @@ function serveLocalGameData(): Plugin {
           filePath = path.resolve(import.meta.dirname, '..', 'data', 'maps', mapsMatch[1]!);
         } else if (musicMatch && ALLOWED_DEV_MUSIC.has(musicMatch[1]!)) {
           filePath = path.resolve(import.meta.dirname, '..', 'data', 'music', musicMatch[1]!);
+        } else if (langMatch && ALLOWED_DEV_LANG.has(langMatch[2]!)) {
+          filePath = path.resolve(import.meta.dirname, '..', 'lang', langMatch[1]!, langMatch[2]!);
+        } else if (advMatch) {
+          filePath = path.resolve(import.meta.dirname, '..', 'data', reqPath);
         } else {
           next();
           return;

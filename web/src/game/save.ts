@@ -71,7 +71,7 @@ export function writeSave(save: DungeonSave): void {
 export const SAVE_NAME_SIZE = 32;
 export const AUTOSAVE_SUFFIX = '-autosave';
 const GM_GAMESPEED_MASK = 0x1f;
-const FILE_PREFIX = 'skeldal:';
+let FILE_PREFIX = 'skeldal:';
 
 export type SavedSettings = Omit<GameSettings, 'gvolume'>;
 
@@ -98,6 +98,10 @@ let currentCampaign = 0;
 
 export function saveStorage(): SaveStorage {
   return storage ?? localStorage;
+}
+
+export function setSaveFolder(folder: string): void {
+  FILE_PREFIX = `skeldal:${folder}/`;
 }
 
 export function setSaveStorage(s: SaveStorage | null): void {

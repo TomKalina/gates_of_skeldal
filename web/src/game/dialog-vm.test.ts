@@ -239,3 +239,16 @@ describe('do_dialog', () => {
     expect(copy.paragraphs[0]!.visited).toBe(false);
   });
 });
+
+describe('dialogs.csv string table', () => {
+  it('looks strings up by their file offset, continuations by the marker offset', async () => {
+    const { dialogGetString } = await import('./dialogs');
+    const raw = build([{ num: 0, code: [...S('Ahoj'), ...S(' svete')] }]);
+    const head = 8 + 8;
+    const translated = parseDialogData(new Uint8Array([...new Uint8Array(raw.code.buffer, 0, head), ...raw.code]), new Map([[head + 1, 'Hello'], [head + 7, ' world']]));
+    const d = createDialog(translated, new Uint8Array(32));
+    expect(dialogGetString(d, host([]))).toBe('Hello\u0001 svete');
+    const d2 = createDialog(parseDialogData(new Uint8Array([...new Uint8Array(raw.code.buffer, 0, head), ...raw.code]), new Map([[head + 6, ' world']])), new Uint8Array(32));
+    expect(dialogGetString(d2, host([]))).toBe('Ahoj world');
+  });
+});
