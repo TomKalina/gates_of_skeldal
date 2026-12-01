@@ -13,6 +13,7 @@ import { barEmpty, drawPartyBar, faceFrameForLives, partySlotRect, type PartyBar
 import { BG_BLEND, drawAlignedText, drawGlyphs16, fontColors, rgb555, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
 import { stepAllAnimations } from './animation';
 import { pumpTick } from '../platform/events';
+import { clkMainView, findInClickMap, gameClkMap, msClicker, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_MOVE, MS_EVENT_MOUSE_RPRESS, type ClkProc, type GameProc } from './click-map';
 import { addToTimer, createTimerTree, deleteFromTimer, holdTimer, timming, TM_BOTT_MESSAGE, TM_FAST_TIMER, TM_FLY, TM_REGEN, TM_SCENE, userTimer } from '../platform/timer-tree';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
@@ -296,6 +297,8 @@ export interface DungeonViewHandle {
 const TOPBAR_HEIGHT = 16;
 const BOTTOM_BAR_HEIGHT = 102;
 const VIEWPORT = { x: 0, y: TOPBAR_HEIGHT + 1, width: VIEW_WIDTH, height: VIEW_HEIGHT };
+const CLK_MAIN_VIEW = clkMainView(H_MS_DEFAULT);
+const GAME_CLK_MAP = gameClkMap(H_MS_DEFAULT);
 const TOPBAR_CLK = [
   [337, 0, 357, 14],
   [291, 0, 313, 14],
@@ -2852,6 +2855,38 @@ export function runDungeonView(
     return c;
   }
 
+  const gameClkProcs: Partial<Record<GameProc, ClkProc>> = {
+    clk_group_all: () => {
+      groupAllNow();
+      draw();
+      return true;
+    },
+    go_map: () => {
+      openAutomap();
+      return true;
+    },
+    go_book: () => {
+      goBook();
+      return true;
+    },
+    game_setup: () => {
+      gameSetup();
+      return true;
+    },
+    konec: () => {
+      konec();
+      return true;
+    },
+    clk_saveload: (id) => {
+      clkSaveload(id);
+      return true;
+    },
+    clk_sleep: () => {
+      clkSleep();
+      return true;
+    },
+  };
+
   function cursorRegion(x: number, y: number): number | null {
     const inside = (r: readonly number[]) => x >= r[0]! && x <= r[2]! && y >= r[1]! && y <= r[3]!;
     if (saveLoad) return SAVELOAD_ZARE.some((r) => inside(saveLoad?.mode === 1 ? [r[0] + 274, r[1], r[2] + 274, r[3]] : r)) ? H_MS_ZARE : H_MS_DEFAULT;
@@ -2860,7 +2895,8 @@ export function runDungeonView(
     if (battle?.phase === 'moving') return ARROWS_CLK.some(inside) || TOPBAR_CLK.slice(3, 6).some(inside) ? H_MS_DEFAULT : null;
     if (battle) return TOPBAR_CLK.slice(0, 6).some(inside) ? H_MS_DEFAULT : null;
     if (dialogUi || shopUi || setup || globalMap) return null;
-    return ARROWS_CLK.some(inside) || TOPBAR_CLK.some(inside) ? H_MS_DEFAULT : null;
+    const r = msClicker(Math.floor(x), Math.floor(y), MS_EVENT_MOUSE_MOVE, CLK_MAIN_VIEW, GAME_CLK_MAP, -1);
+    return r.cursor === -1 ? null : r.cursor;
   }
 
   function playTimeNow(): number {
@@ -3472,7 +3508,7 @@ export function runDungeonView(
       }
       if (!(battle.phase === 'programming' && PICK_ITEM_CLK.some(([, x1, y1, x2, y2]) => x >= x1 && x <= x2 && y >= y1 && y <= y2))) return;
     }
-    if (rectContains(TOPBAR_BUTTONS.map, x, y)) {
+    if (!script && rectContains(TOPBAR_BUTTONS.map, x, y)) {
       openAutomap();
       return;
     }
@@ -3480,30 +3516,31 @@ export function runDungeonView(
       if (!heldItem) spellCast = true;
       return;
     }
-
-    if (rectContains(TOPBAR_BUTTONS.konec, x, y)) {
-      konec();
-      return;
-    }
-    if (rectContains(TOPBAR_BUTTONS.nastaveni, x, y)) {
-      gameSetup();
-      return;
-    }
-    if (rectContains(TOPBAR_BUTTONS.sleep, x, y)) {
-      clkSleep();
-      return;
-    }
-    if (rectContains(TOPBAR_BUTTONS.book, x, y)) {
-      goBook();
-      return;
-    }
-    if (rectContains(TOPBAR_BUTTONS.uloz, x, y)) {
-      clkSaveload(1);
-      return;
-    }
-    if (rectContains(TOPBAR_BUTTONS.obnov, x, y)) {
-      clkSaveload(0);
-      return;
+    if (!script) {
+      if (rectContains(TOPBAR_BUTTONS.konec, x, y)) {
+        konec();
+        return;
+      }
+      if (rectContains(TOPBAR_BUTTONS.nastaveni, x, y)) {
+        gameSetup();
+        return;
+      }
+      if (rectContains(TOPBAR_BUTTONS.sleep, x, y)) {
+        clkSleep();
+        return;
+      }
+      if (rectContains(TOPBAR_BUTTONS.book, x, y)) {
+        goBook();
+        return;
+      }
+      if (rectContains(TOPBAR_BUTTONS.uloz, x, y)) {
+        clkSaveload(1);
+        return;
+      }
+      if (rectContains(TOPBAR_BUTTONS.obnov, x, y)) {
+        clkSaveload(0);
+        return;
+      }
     }
     // Nastavení and the icon cells have no system to open yet.
     if (ending) return;
@@ -3649,7 +3686,10 @@ export function runDungeonView(
       }
     }
 
-    if (!encounter && e.button === 0 && rectContains({ x: 499, y: 379, width: 20, height: 12 }, x, y)) {
+    if (script) {
+      const mask = e.button === 0 ? MS_EVENT_MOUSE_LPRESS : e.button === 2 ? MS_EVENT_MOUSE_RPRESS : 0;
+      if (findInClickMap(Math.floor(x), Math.floor(y), GAME_CLK_MAP, mask, gameClkProcs).evtype !== mask) return;
+    } else if (!encounter && e.button === 0 && rectContains({ x: 499, y: 379, width: 20, height: 12 }, x, y)) {
       groupAllNow();
       draw();
       return;
