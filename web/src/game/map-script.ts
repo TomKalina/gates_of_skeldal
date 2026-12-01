@@ -443,8 +443,8 @@ function execMacro(s: MapScript, z: MacroAction, side: number, flags: number): b
     }
     case MA.PLAYA: {
       const p = loadLevelParams(z);
+      s.cancelPass = false;
       const wait = s.host.playAnim?.(p.name, p.dir);
-      if (wait) s.cancelPass = true;
       return wait ? { wait } : undefined;
     }
     case MA.CHFLG: {

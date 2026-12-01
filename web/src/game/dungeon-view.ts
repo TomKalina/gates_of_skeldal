@@ -14,7 +14,7 @@ import { stepAllAnimations } from './animation';
 import { pumpTick } from '../platform/events';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
-import { loadMacros, MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroFireball, type MacroHost, type MacroLoadLevel, type MacroSound, type MacroTable } from './macros';
+import { afterPending, loadMacros, MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroFireball, type MacroHost, type MacroLoadLevel, type MacroSound, type MacroTable } from './macros';
 import { aPass, aTouch, buildPlayerMap, callMacro, canStepSide, checkPlayersPlace, checkPostavyTeleport, createMapScript, destroyItems, doDelayActions, doItemsSpecs, emptyGlobalEvents, globEvent, MAGLOB_ONROUND, MAGLOB_ONSTEP, MAGLOB_ONTURN, MAX_SLEEP, moveLodka, popItem, postavyPropadnout, pushItem, recheckButton, S_DIRA, S_LAVA, S_SCHODY, S_VIR, S_VODA, specialItems, startLevel, timerEvents, type GlobalEventDef, type MapScript, type MapScriptHost, type ScriptGlobals } from './map-script';
 import { applyMobState, applyScriptState, capturePristine, deserializeStore, loadMapState, saveMapState, serializeStore, type MapStore, type Pristine } from './map-state';
 import { FLY_DESTROY, FLY_IN_FLY, FLY_NEDULEZITA, FLY_NEHMOTNA } from './fly';
@@ -690,21 +690,26 @@ export function runDungeonView(
       const sid = sect * 4 + dir;
       const nsect = state.map.sectors[sect]?.stepNext[dir] ?? 0;
       if (mw.mobMap[nsect]) return;
-      callMacro(script, sid, MC.EXIT);
-      if ((state.map.sides[sid]?.flags ?? 0) & SD_PLAY_IMPS) {
-        callMacro(script, sid, MC.PASSFAIL);
-        buildPlayerMap(script);
-        return;
-      }
-      callMacro(script, sid, MC.PASSSUC);
-      h.sektor = nsect;
-      state = { ...state, sector: nsect };
-      checkPostavyTeleport(script);
-      buildPlayerMap(script);
-      recheckButton(script, nsect, true);
-      recheckButton(script, sect, true);
-      draw();
-      startViewTransition('walk', -1);
+      const s = script;
+      callMacro(s, sid, MC.EXIT);
+      afterVideo(() => {
+        if ((state.map.sides[sid]?.flags ?? 0) & SD_PLAY_IMPS) {
+          callMacro(s, sid, MC.PASSFAIL);
+          buildPlayerMap(s);
+          return;
+        }
+        callMacro(s, sid, MC.PASSSUC);
+        afterVideo(() => {
+          h.sektor = nsect;
+          state = { ...state, sector: nsect };
+          checkPostavyTeleport(s);
+          buildPlayerMap(s);
+          recheckButton(s, nsect, true);
+          recheckButton(s, sect, true);
+          draw();
+          startViewTransition('walk', -1);
+        });
+      });
     };
     mw.spectxtr = (sector) => addSpecTexture(mw, sector, 14, 1, 0, 'telep');
     mw.killPlayersAt = (sector) => withParty((fighters) => {
@@ -4764,8 +4769,19 @@ export function runDungeonView(
     const sid = state.sector * 4 + drs;
     const sect = state.sector;
     callMacro(s, sid, MC.EXIT);
-    let nopass = !canStepSide(s, sid);
-    callMacro(s, sid, nopass ? MC.PASSFAIL : MC.PASSSUC);
+    afterVideo(() => {
+      const nopass = !canStepSide(s, sid);
+      callMacro(s, sid, nopass ? MC.PASSFAIL : MC.PASSSUC);
+      afterVideo(() => scriptStepWalk(s, smer, drs, sect, nopass));
+    });
+  }
+
+  function afterVideo(cont: () => void): void {
+    afterPending(() => video, cont);
+  }
+
+  function scriptStepWalk(s: MapScript, smer: number, drs: number, sect: number, nopassIn: boolean): void {
+    let nopass = nopassIn;
     let canGo = true;
     if (battle && battle.phase === 'moving') {
       if (!moverCanStep(battle)) nopass = true;
@@ -4777,11 +4793,24 @@ export function runDungeonView(
       return;
     }
     if (forceStartDialog) s.cancelPass = true;
-    if (s.cancelPass || !globEvent(s, MAGLOB_ONSTEP, state.sector, state.direction)) {
+    if (s.cancelPass) {
       afterScriptEvent();
       draw();
       return;
     }
+    globEvent(s, MAGLOB_ONSTEP, state.sector, state.direction);
+    afterVideo(() => {
+      if (s.globals.events[MAGLOB_ONSTEP]?.cancel) {
+        afterScriptEvent();
+        draw();
+        return;
+      }
+      scriptStepMove(s, smer, drs, sect, nopass);
+    });
+  }
+
+  function scriptStepMove(s: MapScript, smer: number, drs: number, sect: number, nopassIn: boolean): void {
+    let nopass = nopassIn;
     if (magicState.halucination) doHalucinace();
     let nsect: number;
     if (state.sector !== sect) {
@@ -4834,6 +4863,10 @@ export function runDungeonView(
       if (mobWorld && !battle) calcMobs(mobWorld);
       scriptCalcGame();
     }
+    afterVideo(() => scriptStepEnd(s, smer, sect, nopass, before));
+  }
+
+  function scriptStepEnd(s: MapScript, smer: number, sect: number, nopass: boolean, before: number): void {
     if (!s.cancelPass && !nopass) startViewTransition(smer % 2 === 0 ? 'walk' : 'turn', smer === 0 || smer === 1 ? 1 : -1);
     const z = postavyPropadnout(s, state.sector);
     if (z !== state.sector) setViewPos(z, state.direction);

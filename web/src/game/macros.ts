@@ -367,3 +367,12 @@ export function decodeLock(memory: Uint8Array, znak: number, string: readonly nu
   }
   return ends >= 0;
 }
+
+export function afterPending(pending: () => Promise<void> | null, cont: () => void): void {
+  const p = pending();
+  if (!p) {
+    cont();
+    return;
+  }
+  void p.then(() => afterPending(pending, cont));
+}

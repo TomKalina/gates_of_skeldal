@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeLock, loadLevelParams, MA, MC, loadMacros, runMacros, sendActionParams, soundParams, textIndex, twoParms, type MacroHost } from './macros';
+import { afterPending, decodeLock, loadLevelParams, MA, MC, loadMacros, runMacros, sendActionParams, soundParams, textIndex, twoParms, type MacroHost } from './macros';
 
 function gen(action: number, flags: number, cancel = false, once = false): number[] {
   const b0 = action | (cancel ? 0x40 : 0) | (once ? 0x80 : 0);
@@ -85,6 +85,31 @@ describe('runMacros', () => {
     await Promise.resolve();
     expect(h.log).toEqual([1, -MA.PLAYA, 2]);
     expect(resumed).toEqual(['in', 'out']);
+  });
+
+  it('runs the caller continuation after the video and the resumed list', async () => {
+    const t = loadMacros(file([[4, [[...gen(MA.PLAYA, 1), ...new Array<number>(20).fill(0)], text(MA.TEXTG, 1, 2)]]]));
+    let release!: () => void;
+    let video: Promise<void> | null = new Promise<void>((r) => (release = r)).then(() => {
+      video = null;
+    });
+    const h = host();
+    const wait = video;
+    h.exec = (a) => (a.action === MA.PLAYA ? (h.log.push(-MA.PLAYA), { wait }) : void h.log.push(textIndex(a)));
+    runMacros(t, new Uint8Array(t.count), 4, 1, h);
+    afterPending(() => video, () => h.log.push(99));
+    expect(h.log).toEqual([-MA.PLAYA]);
+    release();
+    await wait;
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h.log).toEqual([-MA.PLAYA, 2, 99]);
+  });
+
+  it('runs the continuation at once without a video', () => {
+    const log: number[] = [];
+    afterPending(() => null, () => log.push(1));
+    expect(log).toEqual([1]);
   });
 
   it('respects once and cancel', () => {
