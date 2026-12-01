@@ -14,7 +14,7 @@ import { BG_BLEND, drawAlignedText, drawGlyphs16, fontColors, rgb555, type Bitma
 import { stepAllAnimations } from './animation';
 import { pumpTick } from '../platform/events';
 import { clkDialog, clkDlgWho, clkEndGame, clkGlobMap, clkInvView, clkKniha, clkLoad, clkLoadError, clkMainView, clkMapView, clkPower, clkSave, clkSetup, clkShop, clkTeleportView, mapDisabled, messageWin, clkPresun, clkRunes, clkSouboje, findInClickMap, gameClkMap, H_SIPKY_J, H_SIPKY_S, H_SIPKY_SV, H_SIPKY_SZ, H_SIPKY_V, H_SIPKY_Z, msClicker, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_MOVE, MS_EVENT_MOUSE_RPRESS, type ClkEntry, type ClkProc, type DialogProc, type DlgWhoProc, type EndGameProc, type GameProc, type GlobMapProc, type InvViewProc, type KnihaProc, type MainViewProc, type MapViewProc, type SaveLoadProc, type SetupProc, type ShopProc, type TeleportViewProc, type PowerProc, type PresunProc, type RunesProc, type SoubojeProc } from './click-map';
-import { addToTimer, createTimerTree, deleteFromTimer, findTimer, holdTimer, timming, TM_BOTT_MESSAGE, TM_CHECKBOX, TM_CLEAR_ZASAHY, TM_FAST_TIMER, TM_FLETNA, TM_FLY, TM_REGEN, TM_SCENE, TM_SCENE2, TM_VZPLANUTI, userTimer } from '../platform/timer-tree';
+import { addToTimer, createTimerTree, deleteFromTimer, findTimer, holdTimer, timming, TM_BOTT_MESSAGE, TM_CHECKBOX, TM_CLEAR_ZASAHY, TM_DELAIER, TM_FAST_TIMER, TM_FLETNA, TM_FLY, TM_REGEN, TM_SCENE, TM_SCENE2, TM_VZPLANUTI, userTimer } from '../platform/timer-tree';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
 import { afterPending, loadMacros, MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroFireball, type MacroHost, type MacroLoadLevel, type MacroSound, type MacroTable } from './macros';
@@ -42,7 +42,7 @@ import type { SpellDef } from './spells';
 import { addMagicAction } from './battle';
 import { LIANA_HOLD_MS, LIANA_ROTATE_MS, lianaPhase, otocObrazPodleMatice } from './liana';
 import { areaCast, askWho, cast, createMagicState, getRuneEnable, getRuneName, getSpellColor, getSpellInfo, kouzlaAnm, kouzlaKola, loadSpells, magicTimers, mobCast, removeAllMobSpells, saveSpells, thingCast as magicThingCast, unaffectDemon, type FlySpec, type Magic, type MagicHost, type SavedSpell } from './magic';
-import { drawPowerBar, drawRuneBar, drawSpellDef, extractByMask, powerRowAt, runeMaskAt, RUNE_PANEL, type RuneAssets } from './rune-bar';
+import { drawPowerBar, drawRuneBar, drawSpellDef, extractByMask, fillRune, powerRowAt, runeMaskAt, RUNE_PANEL, type RuneAssets } from './rune-bar';
 import { getSpellTeleport, getSpellTrack } from './spells';
 import { checkNewLevel, demonDeath, EX_BAG_EXTENDED, playerCheckDeath, playerEvents, playerHit, SPL_DEMON, SPL_STONED } from './fighters';
 import { addSpecTexture, checkNext, labyrinthFindPath, mobHit, refreshMobMap } from './mob-world';
@@ -284,6 +284,8 @@ interface RuneUi {
   powersInfo: (string | null)[];
   deathPlay: boolean;
   farPlay: boolean;
+  shown: boolean;
+  filled: number;
 }
 
 export interface DungeonViewHandle {
@@ -4740,7 +4742,7 @@ export function runDungeonView(
   const GAMESPEED = TICK_MS / 25;
   let globalAnimCounter = 0;
   const timers = createTimerTree();
-  type SceneProc = 'main' | 'rune' | 'programming' | 'core' | 'presun' | 'roundEnd';
+  type SceneProc = 'main' | 'rune' | 'power' | 'programming' | 'core' | 'presun' | 'roundEnd';
   let mainWired: SceneProc | null = null;
   let regenWired = false;
 
@@ -4788,7 +4790,7 @@ export function runDungeonView(
 
   function syncMainWiring(): void {
     const open = !world.mobControl?.paused && !liana && !inventoryOpen && !automapView && !globalMap && !bookOpen && !setup && !saveLoad && !dialogUi && !shopUi && !sleeping;
-    const wired = open ? (runeUi ? 'rune' : battle ? battleScene(battle) : 'main') : null;
+    const wired = open ? (runeUi ? (runeUi.mode === 'runes' ? 'rune' : 'power') : battle ? battleScene(battle) : 'main') : null;
     if (wired !== mainWired) {
       mainWired = wired;
       deleteFromTimer(timers, TM_FLY);
@@ -4797,7 +4799,7 @@ export function runDungeonView(
       if (wired === 'main') {
         addToTimer(timers, TM_SCENE, GAMESPEED, -1, () => refreshScene());
         addToTimer(timers, TM_FLY, GAMESPEED, -1, () => tickFlies());
-      } else if (wired === 'rune') addToTimer(timers, TM_SCENE, GAMESPEED, -1, () => runeBarRedrawing());
+      } else if (wired === 'rune' || wired === 'power') addToTimer(timers, TM_SCENE, GAMESPEED, -1, () => runeBarRedrawing());
       else if (wired === 'programming') addToTimer(timers, TM_SCENE, GAMESPEED, -1, () => soubojeRedrawing());
       else if (wired === 'core') addToTimer(timers, TM_SCENE, battleSpeed(), -1, () => hratSoubojProc());
       else if (wired === 'presun') addToTimer(timers, TM_SCENE, GAMESPEED, -1, () => hratSoubojProc());
@@ -4850,11 +4852,16 @@ export function runDungeonView(
   }
 
   function sceneTick(): void {
+    if (runeUi) {
+      runeBarRedrawing();
+      return;
+    }
     tickFlies();
     refreshScene();
   }
 
   function runeBarRedrawing(): void {
+    if (runeUi) runeUi.shown = true;
     if (powerHighlight !== null) {
       powerHighlight = null;
       draw();
@@ -5740,10 +5747,21 @@ export function runDungeonView(
   function openRunes(caster: number, battleMode: boolean): void {
     if (!magicData || !chrome.runes) return;
     muteAllTracks();
-    runeUi = { mode: 'runes', caster, battle: battleMode, data1: 0, data2: 0, powers: [0, 1, 2], powersInfo: [null, null, null], deathPlay: false, farPlay: false };
+    const ui: RuneUi = { mode: 'runes', caster, battle: battleMode, data1: 0, data2: 0, powers: [0, 1, 2], powersInfo: [null, null, null], deathPlay: false, farPlay: false, shown: false, filled: 0 };
+    runeUi = ui;
     runeName = null;
     runeInfo = null;
+    addDelaier(ui);
     draw();
+  }
+
+  function addDelaier(ui: RuneUi): void {
+    deleteFromTimer(timers, TM_DELAIER);
+    addToTimer(timers, TM_DELAIER, 12, 1, () => {
+      if (runeUi !== ui) return;
+      ui.shown = true;
+      draw();
+    });
   }
 
   function wireFlyCasting(i: number): void {
@@ -5754,6 +5772,7 @@ export function runDungeonView(
 
   function closeRunes(): void {
     runeUi = null;
+    deleteFromTimer(timers, TM_DELAIER);
     recalcVolumes();
     runeName = null;
     runeInfo = null;
@@ -5792,6 +5811,7 @@ export function runDungeonView(
       if (c && cc >= 0 && runes & (1 << cc)) runeName = getRuneName(magicData.spells, (selZivel * 7 + cc) * 3);
       if (cc < 0) runeName = null;
       runeInfo = null;
+      ui.shown = true;
       draw();
       return;
     }
@@ -5824,6 +5844,9 @@ export function runDungeonView(
           else if (runes & (1 << cc)) {
             ui.data1 = (selZivel * 7 + cc) * 3;
             ui.mode = 'power';
+            ui.shown = false;
+            ui.filled = c;
+            addDelaier(ui);
             const p = casterStats(ui.caster);
             for (let i = 0; i < 3; i++) {
               ui.powers[i] = p ? getSpellColor(magicData.spells, p, ui.data1 + i) : 1;
@@ -5835,6 +5858,7 @@ export function runDungeonView(
         }
         if (cc < 0) runeName = null;
         runeInfo = null;
+        ui.shown = true;
         draw();
         return true;
       },
@@ -5875,6 +5899,7 @@ export function runDungeonView(
 
   function selectPower(ui: RuneUi, id: number): void {
     if (!magicData || ui.powers[id] === 1) return;
+    ui.shown = true;
     powerHighlight = id;
     ui.data1 -= ui.data1 % 3;
     ui.data1 += id;
@@ -6020,6 +6045,7 @@ export function runDungeonView(
         return;
     }
     e.preventDefault();
+    if (runeUi) runeUi.shown = true;
     draw();
   }
 
@@ -6044,8 +6070,13 @@ export function runDungeonView(
       drawAlignedText(ctx, chrome.battle.litt5, runeName, 580, 376, 1, 2, BATTLE_YELLOW);
       if (runeInfo) drawAlignedText(ctx, chrome.battle.litt5, runeInfo, 580, 362, 1, 2, BATTLE_YELLOW);
     }
-    if (ui.mode === 'runes') drawRuneBar(ctx, assets, selZivel, scriptWorld?.globals.runes[selZivel] ?? 0, (strnum) => runeEnabled(ui.caster, strnum));
-    else drawPowerBar(ctx, assets, ui.powers, powerHighlight);
+    if (ui.mode === 'runes') {
+      if (ui.shown) drawRuneBar(ctx, assets, selZivel, scriptWorld?.globals.runes[selZivel] ?? 0, (strnum) => runeEnabled(ui.caster, strnum));
+    } else if (ui.shown) drawPowerBar(ctx, assets, ui.powers, powerHighlight);
+    else {
+      drawRuneBar(ctx, assets, selZivel, scriptWorld?.globals.runes[selZivel] ?? 0, (strnum) => runeEnabled(ui.caster, strnum));
+      fillRune(ctx, assets.mask, ui.filled);
+    }
   }
 
   let dialogVm: Dialog | null = null;

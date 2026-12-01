@@ -1082,7 +1082,7 @@ async function runSnapshot(ctx: CanvasRenderingContext2D, archive: DDLArchive, c
       ctx.canvas.dispatchEvent(new MouseEvent('mousedown', { button: 0, clientX: left + 90 * scale, clientY: top + 430 * scale }));
     }
     void Promise.resolve(ready).then(() => {
-      for (let i = snapshotTicks(snap.screen); i > 0; i--) view.tick?.();
+      for (let i = snapshotTicks(snap.screen) + (snap.runes ? 1 : 0); i > 0; i--) view.tick?.();
       return uploadSnapshot(ctx.canvas, snap.name);
     }).then(() => {
       mobControl.frozen = false;
