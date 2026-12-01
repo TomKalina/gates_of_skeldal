@@ -1596,6 +1596,7 @@ export function runDungeonView(
       withMagic((g) => magicThingCast(g, spell, p.index, state.sector, victim, noanim));
     };
     startBattle(battle);
+    syncKeyboardWiring();
     battleView();
     recalcVolumes();
     heldItem = null;
@@ -1624,6 +1625,7 @@ export function runDungeonView(
     if (!battle) return;
     battlePress = { d };
     addPcAction(battle, d);
+    syncKeyboardWiring();
     if (d === AC.START) battlePress = { d };
     battleView();
     syncFighters();
@@ -1631,6 +1633,7 @@ export function runDungeonView(
   }
 
   function battleStep(result: StepResult): void {
+    syncKeyboardWiring();
     if (!battle || !mobWorld) return;
     battleView();
     syncFighters();
@@ -1644,11 +1647,13 @@ export function runDungeonView(
       else {
         ending = 'defeat';
         battle = null;
+        syncKeyboardWiring();
       }
       return;
     }
     if (result.ended) {
       battle = null;
+      syncKeyboardWiring();
       if (mobWorld) delete mobWorld.combat;
       if (script) buildPlayerMap(script);
       recalcVolumes();
@@ -1664,6 +1669,7 @@ export function runDungeonView(
   function konecPresunu(c: number, b: Battle): boolean {
     if (c >> 8 !== 28 || script?.passZavora) return false;
     endMoving(b);
+    syncKeyboardWiring();
     draw();
     return true;
   }
@@ -1843,10 +1849,12 @@ export function runDungeonView(
     });
     m = { win, done, outer: messageBox };
     messageBox = m;
+    syncKeyboardWiring();
   }
 
   function closeMessage(m: MessageState, id: number): void {
     messageBox = m.outer;
+    syncKeyboardWiring();
     recalcVolumes();
     draw();
     m.done(id);
@@ -1917,7 +1925,6 @@ export function runDungeonView(
 
   function guiSend(m: GameMsg): void {
     syncMouseWiring();
-    syncKeyboardWiring();
     guiDepth++;
     gui.tree.send(m);
     guiDepth--;
@@ -2066,6 +2073,7 @@ export function runDungeonView(
       exitSetupAction: () => exitSetup(),
     });
     setup = { win };
+    syncKeyboardWiring();
     draw();
     addToTimer(timers, TM_CHECKBOX, 4, -1, () => {
       if (setup) animateCheckbox(gui, 10, 130, 10);
@@ -2078,6 +2086,7 @@ export function runDungeonView(
     deleteFromTimer(timers, TM_CHECKBOX);
     gui.closeCurrent();
     setup = null;
+    syncKeyboardWiring();
     recalcVolumes();
     if (battle) battle.autoattack = settings.autoattack;
     applySettings();
@@ -2147,6 +2156,7 @@ export function runDungeonView(
     soundSleepStart();
     autosave();
     sleeping = { state: st, text: '', wait: 0, broken: false };
+    syncKeyboardWiring();
     sleepRun();
   }
 
@@ -2177,6 +2187,7 @@ export function runDungeonView(
     }
     const done = sleeping.done;
     sleeping = null;
+    syncKeyboardWiring();
     soundSleepEnd();
     endSleep(host);
     afterScriptEvent();
@@ -2220,12 +2231,14 @@ export function runDungeonView(
     scriptWorld.bookPage = page;
     muteAllTracks();
     bookOpen = true;
+    syncKeyboardWiring();
     draw();
   }
 
   function exitBook(): void {
     if (!bookOpen) return;
     bookOpen = false;
+    syncKeyboardWiring();
     recalcVolumes();
     if (script) globEvent(script, MAGLOB_AFTERBOOK, state.sector, state.direction);
     afterScriptEvent();
@@ -2320,6 +2333,7 @@ export function runDungeonView(
   function showAutomap(): void {
     muteAllTracks();
     automapView = initialAutomapView(state.map, state.sector);
+    syncKeyboardWiring();
     automapCtx = { map: state.map, sector: state.sector, direction: state.direction, another: false, notes: mapNotes, disables: !battle && enableGlmap() ? 6 : 7 };
     globalMap = null;
     statusText = '';
@@ -2332,6 +2346,7 @@ export function runDungeonView(
     automapCtx = null;
     noteEdit = null;
     globalMap = null;
+    syncKeyboardWiring();
     recalcVolumes();
     if (!another && script) {
       globEvent(script, MAGLOB_AFTERMAPOPEN, state.sector, state.direction);
@@ -2409,6 +2424,7 @@ export function runDungeonView(
     if (automapCtx?.another) {
       automapView = null;
       automapCtx = null;
+      syncKeyboardWiring();
     }
     switch (id) {
       case 0:
@@ -2433,6 +2449,7 @@ export function runDungeonView(
   function backToGame(): void {
     if (automapView) closeAutomap();
     globalMap = null;
+    syncKeyboardWiring();
     draw();
   }
 
@@ -2444,9 +2461,11 @@ export function runDungeonView(
     const id = hledejPoznamku(ac.notes, font, xa, ya, automapView.depth, origin);
     if (id === -1) {
       noteEdit = { x: (xa & ~7) + 2, y: (ya & ~7) - 4, text: '', save: '' };
+      syncKeyboardWiring();
     } else if (id !== -2) {
       const n = ac.notes[id]!;
       noteEdit = { x: n.x + 320 - origin.mapXr, y: n.y + 197 - origin.mapYr, text: n.text, save: n.text };
+      syncKeyboardWiring();
       ac.notes.splice(id, 1);
     }
     draw();
@@ -2456,6 +2475,7 @@ export function runDungeonView(
     const edit = noteEdit;
     const ac = automapCtx;
     noteEdit = null;
+    syncKeyboardWiring();
     if (edit && ac && automapView) saveTextToMap(ac.notes, edit.x, edit.y, automapView.depth, restore ? edit.save : edit.text, automapOrigin(ac.map, ac.sector, automapView));
     draw();
   }
@@ -2645,6 +2665,7 @@ export function runDungeonView(
       return;
     }
     globalMap = { result, selectMode: false, hover: null };
+    syncKeyboardWiring();
     draw();
   }
 
@@ -2754,6 +2775,7 @@ export function runDungeonView(
     const saved = loadMapState(sw.store, mapfile.toUpperCase(), loaded.map);
     globalMap = null;
     automapView = initialAutomapView(loaded.map, c);
+    syncKeyboardWiring();
     automapCtx = { map: loaded.map, sector: c, direction: 0, another: true, notes: (saved?.notes ?? []).map((n) => ({ ...n })), disables: 4 };
     draw();
   }
@@ -2932,6 +2954,7 @@ export function runDungeonView(
     if (battle) konecKola(battle);
     else konecKolaOutside();
     battle = null;
+    syncKeyboardWiring();
     if (mobWorld) {
       for (const m of mobWorld.mobs) if (m.vlajky & MOB_LIVE_FLAG) m.vlajky &= ~MOB_IN_BATTLE;
       mobWorld.battle = false;
@@ -2946,6 +2969,7 @@ export function runDungeonView(
       return;
     }
     endGame = { phase: 'dead', wait: 0, hover: -1 };
+    syncKeyboardWiring();
     if (script) {
       buildPlayerMap(script);
       globEvent(script, MAGLOB_ONDEADALL, state.sector, state.direction);
@@ -3428,6 +3452,7 @@ export function runDungeonView(
     if (!scriptWorld || !save.fileName || levelLoading) return false;
     if (battle) konecKola(battle);
     battle = null;
+    syncKeyboardWiring();
     const restored = deserializeStore(save.script?.store);
     scriptWorld.store.maps = restored.maps;
     scriptWorld.store.leaving = restored.leaving;
@@ -3458,6 +3483,7 @@ export function runDungeonView(
     inventoryOpen = false;
     automapView = null;
     globalMap = null;
+    syncKeyboardWiring();
     levelLoading = true;
     void enterLevel({ name: save.fileName, startPos: save.sector, dir: save.direction }, false).finally(() => {
       levelLoading = false;
@@ -3477,6 +3503,7 @@ export function runDungeonView(
     const list = getAllSavegames(getCurrentCampaign(), (mode & 1) === 1).map((e) => ({ file: e.file, name: getSavegameName(e.file, texty(75)), autosave: e.autosave }));
     muteAllTracks();
     saveLoad = openSaveLoad(mode, list, texty(75));
+    syncKeyboardWiring();
     draw();
   }
 
@@ -3493,6 +3520,7 @@ export function runDungeonView(
 
   function closeSaveLoad(): void {
     saveLoad = null;
+    syncKeyboardWiring();
     recalcVolumes();
     draw();
   }
@@ -3525,6 +3553,7 @@ export function runDungeonView(
       }
     };
     askSave = a;
+    syncKeyboardWiring();
     a.win = askSaveWindow(gui, chrome.bold, chrome.wintxtr, texty, name, 100, todel !== null);
     gui.gotoControl(10);
     gui.tree.add(GUI_E_KEYBOARD, saveDialogKeyboards);
@@ -3544,6 +3573,7 @@ export function runDungeonView(
 
   function finishAskSave(a: AskSaveState, r: number, name: string): void {
     askSave = a.outer;
+    syncKeyboardWiring();
     if (r === 1) {
       saveGameNow(getSaveGameSlotId(), name, false);
       if (a.todel) removeSaveFile(a.todel);
@@ -3837,6 +3867,7 @@ export function runDungeonView(
     muteAllTracks();
     selected = index;
     inventoryOpen = true;
+    syncKeyboardWiring();
     if (member.bonusPoints !== 0 && !heldItem) statsMode = true;
     info = null;
   }
@@ -3846,11 +3877,13 @@ export function runDungeonView(
     if (inventoryOpen) closeInventory();
     if (automapView && automapCtx) closeAutomap();
     if (globalMap) globalMap = null;
+    syncKeyboardWiring();
     if (saveLoad && !endGame) closeSaveLoad();
   }
 
   function closeInventory(): void {
     inventoryOpen = false;
+    syncKeyboardWiring();
     if (shopUi) wireShopStatsMode();
     recalcVolumes();
     info = null;
@@ -3866,6 +3899,7 @@ export function runDungeonView(
         recalcFighter(f, world.items ?? []);
       });
       if (battle) endMoving(battle);
+      syncKeyboardWiring();
     }
   }
 
@@ -5061,7 +5095,6 @@ export function runDungeonView(
     if (video || battle?.fear || viewTransition || (liana && liana.phase >= 1)) return;
     if (!saveLoad) syncSoundView();
     syncMainWiring();
-    syncKeyboardWiring();
     guiDepth++;
     gui.tree.send({ msg: GUI_E_WATCH });
     gui.poll();
@@ -5179,6 +5212,7 @@ export function runDungeonView(
       return;
     }
     if (endGame) endGame.wait += TICK_MS / 25;
+    syncKeyboardWiring();
     if (teleEffect) {
       if (!spellAnim) return;
       redrawScene();
@@ -5481,6 +5515,7 @@ export function runDungeonView(
     textures = loaded.textures;
     levelTexts = loaded.levelTexts;
     battle = null;
+    syncKeyboardWiring();
     enterMapGroups(fileName);
     mobWorld = createMobWorld();
     if (mobWorld) attachMagicHooks(mobWorld);
@@ -5745,6 +5780,7 @@ export function runDungeonView(
         loadLevel: (name, sector, dir) => {
           if (script) script.pendingLevel = { name, startPos: sector, dir };
           battle = null;
+          syncKeyboardWiring();
           if (mobWorld) delete mobWorld.combat;
         },
         chveni: (n) => {
@@ -5981,6 +6017,7 @@ export function runDungeonView(
     muteAllTracks();
     const ui: RuneUi = { mode: 'runes', caster, battle: battleMode, data1: 0, data2: 0, powers: [0, 1, 2], powersInfo: [null, null, null], deathPlay: false, farPlay: false, shown: false, filled: 0 };
     runeUi = ui;
+    syncKeyboardWiring();
     runeName = null;
     runeInfo = null;
     addDelaier(ui);
@@ -6004,6 +6041,7 @@ export function runDungeonView(
 
   function closeRunes(): void {
     runeUi = null;
+    syncKeyboardWiring();
     deleteFromTimer(timers, TM_DELAIER);
     recalcVolumes();
     runeName = null;
@@ -6076,6 +6114,7 @@ export function runDungeonView(
           else if (runes & (1 << cc)) {
             ui.data1 = (selZivel * 7 + cc) * 3;
             ui.mode = 'power';
+            syncKeyboardWiring();
             ui.shown = false;
             ui.filled = c;
             addDelaier(ui);
@@ -6202,6 +6241,7 @@ export function runDungeonView(
       view: initialAutomapView(state.map, state.sector),
       done: (sector) => {
         teleportPick = null;
+        syncKeyboardWiring();
         if (!sector) {
           closeRunes();
           draw();
@@ -6211,6 +6251,7 @@ export function runDungeonView(
         next();
       },
     };
+    syncKeyboardWiring();
     draw();
   }
 
@@ -6496,6 +6537,7 @@ export function runDungeonView(
     muteAllTracks();
     scriptHost.placePicked();
     dialogUi = { mode: 'text', p1: 0, until: 0, gtime: 0, backPic, anim: null };
+    syncKeyboardWiring();
     dialogStep(() => callDialog(vm, dialogHost, entr, mob, dialogMobFlags(mob)));
   }
 
@@ -6525,6 +6567,7 @@ export function runDungeonView(
         }
         soundSleepStart();
         sleeping = { state: st, text: '', wait: 0, broken: false, done: () => dialogStep(() => doDialog(dialogVm!, dialogHost)) };
+        syncKeyboardWiring();
         sleepRun();
         break;
       }
@@ -6540,6 +6583,7 @@ export function runDungeonView(
     if (!vm) return;
     const shopId = exitDialog(vm, dialogMobFlags(vm.mob));
     dialogUi = null;
+    syncKeyboardWiring();
     recalcVolumes();
     if (shopId !== -1 && !battle) enterShop(shopId);
     draw();
@@ -6705,6 +6749,7 @@ export function runDungeonView(
     statsMode = false;
     curShop = shop;
     shopUi = { shop, topItem: 0, map: [], pos: [], curOwner: heldItem ? 1 : 0, sector: state.sector, bubble: null, haggle: null };
+    syncKeyboardWiring();
     rebuildKeepers();
     wireShopStatsMode();
     if (script) script.cancelPass = true;
@@ -6717,6 +6762,7 @@ export function runDungeonView(
     if (!su) return;
     if (su.curOwner === -1) heldItem = null;
     shopUi = null;
+    syncKeyboardWiring();
     statsMode = oldStatsMode;
     recalcVolumes();
     info = null;
@@ -6755,6 +6801,7 @@ export function runDungeonView(
     const win = smlouvatWindow(gui, chrome.bold, chrome.wintxtr, texty, cena, smlouvatEnter, isJoystickUsed());
     const hg = { win, args: { cena, puvod, pocet, posledni, money: scriptWorld?.globals.money ?? 0, mode }, done };
     su.haggle = hg;
+    syncKeyboardWiring();
     gui.gotoControl(10);
     gui.tree.add(GUI_E_KEYBOARD, keyProc);
     gui.escape(() => {
@@ -6774,6 +6821,7 @@ export function runDungeonView(
   function finishHaggle(su: NonNullable<typeof shopUi>, hg: NonNullable<NonNullable<typeof shopUi>['haggle']>, r: HaggleResult): void {
     gui.closeCurrent();
     if (su.haggle === hg) su.haggle = null;
+    syncKeyboardWiring();
     draw();
     hg.done(r);
   }
@@ -7074,6 +7122,7 @@ export function runDungeonView(
   window.addEventListener('keydown', onKeydown);
   window.addEventListener('keyup', onKeyup);
   canvas.addEventListener('wheel', onWheel, { passive: false });
+  syncKeyboardWiring();
   draw();
   enterGame();
   animationFrameId = requestAnimationFrame(tickLoop);
