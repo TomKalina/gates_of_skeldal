@@ -478,15 +478,18 @@ export function bagSlotAt(xr: number, yr: number): number {
   return Math.floor(xr / 55) + 6 * Math.floor(yr / 60);
 }
 
-const REQUIREMENT_TEXTS = ['Síla: ', 'Magie: ', 'Pohyb: ', 'Obrat: '];
+const REQUIREMENT_TEXTS = ['Síla: %2d', 'Magie: %2d', 'Pohyb: %2d', 'Obrat: %2d'];
 
-export function itemRequirements(items: readonly ItemDef[], id: number): string | null {
+export function itemRequirements(items: readonly ItemDef[], id: number, texty?: (n: number) => string): string | null {
   const it = item(items, id);
   if (!it) return null;
-  const parts: string[] = [];
+  let s = '';
   for (let i = 0; i < 4; i++) {
     const q = it.podminky[i] ?? 0;
-    if (q) parts.push(REQUIREMENT_TEXTS[i] + String(q).padStart(2, ' '));
+    if (q) {
+      s += (texty?.(200 + i) || REQUIREMENT_TEXTS[i]!).replace(/%(\d*)d/, (_m, w: string) => String(q).padStart(Number(w || 0), ' '));
+      if (i !== 3) s += ' ';
+    }
   }
-  return parts.length > 0 ? parts.join(' ') : null;
+  return s ? s : null;
 }

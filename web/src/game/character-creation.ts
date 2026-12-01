@@ -284,11 +284,16 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     // shows these as ranges, not the pending character's exact rolled
     // stats — those only appear in the parchment stat sheet.
     const ranges = currentRanges();
+    const range = (n: number, fallback: string, low: number, high: number): string => {
+      const v = [low, high];
+      let k = 0;
+      return texty(n, fallback).replace(/%d/g, () => String(v[k++] ?? 0));
+    };
     const labels: [string, number][] = [
-      [`SÍLA: ${ranges.strengthLow}-${ranges.strengthHigh}`, 230],
-      [`U.MAG: ${ranges.magicLow}-${ranges.magicHigh}`, 330],
-      [`POHYB: ${ranges.speedLow}-${ranges.speedHigh}`, 430],
-      [`OBRAT: ${ranges.dexterityLow}-${ranges.dexterityHigh}`, 530],
+      [range(2, 'SÍLA: %d-%d', ranges.strengthLow, ranges.strengthHigh), 230],
+      [range(3, 'U.MAG: %d-%d', ranges.magicLow, ranges.magicHigh), 330],
+      [range(4, 'POHYB: %d-%d', ranges.speedLow, ranges.speedHigh), 430],
+      [range(5, 'OBRAT: %d-%d', ranges.dexterityLow, ranges.dexterityHigh), 530],
     ];
     const fonts = assets.fonts;
     for (const [text, x] of labels) {
@@ -464,7 +469,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
   function drawReviewPage(character: Character): void {
     if (assets.svitek) ctx.putImageData(assets.svitek, DESK.x, DESK.y);
     if (assets.fonts) {
-      drawStatsSheet(ctx, { text: assets.fonts.font7, symbols: assets.fonts.symbols }, character);
+      drawStatsSheet(ctx, { text: assets.fonts.font7, symbols: assets.fonts.symbols, ...(assets.texts ? { texts: assets.texts } : {}) }, character);
       return;
     }
     if (!assets.svitek) {
@@ -577,7 +582,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
   }
 
   function bonusButtonRects(character: Character): Partial<Record<PrimaryStat, { x: number; y: number; width: number; height: number }>> {
-    if (assets.fonts) return plusButtonRects({ text: assets.fonts.font7, symbols: assets.fonts.symbols }, character);
+    if (assets.fonts) return plusButtonRects({ text: assets.fonts.font7, symbols: assets.fonts.symbols, ...(assets.texts ? { texts: assets.texts } : {}) }, character);
     const rects: Partial<Record<PrimaryStat, { x: number; y: number; width: number; height: number }>> = {};
     for (const row of computeLeftRows(character)) {
       if (row.stat) rects[row.stat] = bonusButtonRect(row);
@@ -727,7 +732,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
         const source = imageDataToCanvas(assets.buttonPanelDisabled);
         ctx.drawImage(source, 0, row.y, source.width, row.height, BUTTON_DISABLED_ORIGIN.x, BUTTON_DISABLED_ORIGIN.y + row.y, source.width, row.height);
       }
-      drawAlignedText(ctx, font, BUTTONS[key].label, BUTTON_PANEL.x + 50, BUTTON_PANEL.y + 27 + i * 19, 1, 2, on ? BUTTON_ON_COLORS : BUTTON_OFF_COLORS);
+      drawAlignedText(ctx, font, texty(170 + i, BUTTONS[key].label), BUTTON_PANEL.x + 50, BUTTON_PANEL.y + 27 + i * 19, 1, 2, on ? BUTTON_ON_COLORS : BUTTON_OFF_COLORS);
     });
   }
 

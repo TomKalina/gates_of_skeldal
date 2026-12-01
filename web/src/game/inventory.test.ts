@@ -202,8 +202,9 @@ describe('ringClick and swapBackpack', () => {
 
 describe('itemRequirements', () => {
   it('formats requirements like texty 200-203', () => {
-    expect(itemRequirements(items, AXE)).toBe('Síla: 10');
+    expect(itemRequirements(items, AXE)).toBe('Síla: 10 ');
     expect(itemRequirements(items, SWORD)).toBeNull();
+    expect(itemRequirements(items, AXE, (n) => (n === 200 ? 'STRENGTH: %2d' : ''))).toBe('STRENGTH: 10 ');
   });
 });
 

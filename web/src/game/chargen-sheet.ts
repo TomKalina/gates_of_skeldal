@@ -21,27 +21,28 @@ const WATER_COLOR = rgb555(14, 17, 18);
 export interface SheetFonts {
   text: BitmapFont;
   symbols: BitmapFont;
+  texts?: ReadonlyMap<number, string>;
 }
 
 interface SheetEntry {
   col: number;
   line: number;
-  text: (c: Character, v: readonly number[]) => string;
+  text: (c: Character, v: readonly number[], texts?: ReadonlyMap<number, string>) => string;
   align: Align;
   label?: boolean;
   bonus?: boolean;
 }
 
-const PRIMARY: readonly { line: number; stat: PrimaryStat; vls: number; label: string }[] = [
-  { line: 12, stat: 'strength', vls: VLS.SILA, label: 'Síla' },
-  { line: 14, stat: 'magic', vls: VLS.SMAGIE, label: 'Umění magie' },
-  { line: 16, stat: 'speed', vls: VLS.POHYB, label: 'Pohyblivost' },
-  { line: 18, stat: 'dexterity', vls: VLS.OBRAT, label: 'Obratnost' },
+const PRIMARY: readonly { line: number; stat: PrimaryStat; vls: number; label: string; index: number }[] = [
+  { line: 12, stat: 'strength', vls: VLS.SILA, label: 'Síla', index: 10 },
+  { line: 14, stat: 'magic', vls: VLS.SMAGIE, label: 'Umění magie', index: 11 },
+  { line: 16, stat: 'speed', vls: VLS.POHYB, label: 'Pohyblivost', index: 12 },
+  { line: 18, stat: 'dexterity', vls: VLS.OBRAT, label: 'Obratnost', index: 13 },
 ];
 
 const value = (fn: (c: Character, v: readonly number[]) => string | number) => (c: Character, v: readonly number[]) => String(fn(c, v));
-const fixed = (text: string) => () => text;
-const label = (col: number, line: number, text: string, bonus = false): SheetEntry => ({ col, line, text: fixed(text), align: 0, label: true, bonus });
+const fixed = (index: number, text: string) => (_c: Character, _v: readonly number[], texts?: ReadonlyMap<number, string>) => texts?.get(index) ?? text;
+const label = (col: number, line: number, index: number, text: string, bonus = false): SheetEntry => ({ col, line, text: fixed(index, text), align: 0, label: true, bonus });
 const right = (col: number, line: number, text: (c: Character, v: readonly number[]) => string, bonus = false): SheetEntry => ({ col, line, text, align: 2, bonus });
 
 const WEAPONS = ['Meč:', 'Sekera:', 'Kladivo:', 'Hůl:', 'Dýka:', 'Střelné:', 'Specialní:'];
@@ -54,26 +55,26 @@ const SCRIPT: readonly SheetEntry[] = [
   right(15, 9, value((c, v) => `${c.kondice ?? v[VLS.KONDIC]}/${v[VLS.KONDIC]}`)),
   right(15, 20, value((c) => c.bonusPoints)),
   ...WEAPONS.map((_, i) => right(15, 25 + i * 2, value((c) => c.bonusZbrani?.[i] ?? 0))),
-  label(0, 0, 'Úroveň'),
-  label(0, 2, 'Zk.'),
+  label(0, 0, 31, 'Úroveň'),
+  label(0, 2, 30, 'Zk.'),
   right(15, 0, value((c) => c.level)),
   right(30, 2, value((c) => `${c.exp} [${c.level < PLAYER_MAX_LEVEL ? LEVEL_MAP[c.level - 1]! - c.exp : 0}]`)),
-  label(0, 5, 'Životy'),
-  label(0, 7, 'Mana'),
-  label(0, 9, 'Kondice'),
-  ...PRIMARY.map((p) => label(0, p.line, p.label, true)),
-  label(0, 20, 'Bonus'),
-  label(0, 23, 'Bonusy zbraní:'),
-  ...WEAPONS.map((w, i) => label(0, 25 + i * 2, w)),
+  label(0, 5, 14, 'Životy'),
+  label(0, 7, 16, 'Mana'),
+  label(0, 9, 15, 'Kondice'),
+  ...PRIMARY.map((p) => label(0, p.line, p.index, p.label, true)),
+  label(0, 20, 19, 'Bonus'),
+  label(0, 23, 90, 'Bonusy zbraní:'),
+  ...WEAPONS.map((w, i) => label(0, 25 + i * 2, 91 + i, w)),
   right(30, 5, value((_, v) => `${v[VLS.UTOK_L]}-${v[VLS.UTOK_H]}`)),
   right(30, 7, value((_, v) => `${v[VLS.OBRAN_L]}-${v[VLS.OBRAN_H]}`)),
   right(30, 9, value((_, v) => Math.floor(v[VLS.POHYB]! / AP_MULTIPLIER))),
-  label(17, 5, 'Útok'),
-  label(17, 7, 'Obrana'),
-  label(17, 9, 'Akce'),
+  label(17, 5, 18, 'Útok'),
+  label(17, 7, 17, 'Obrana'),
+  label(17, 9, 20, 'Akce'),
   ...RESISTANCES.map((_, i) => right(30, 14 + i * 2, value((_c, v) => v[VLS.OHEN + i]!))),
-  label(17, 12, 'Ochrany:'),
-  ...RESISTANCES.map((r, i) => label(17, 14 + i * 2, r)),
+  label(17, 12, 21, 'Ochrany:'),
+  ...RESISTANCES.map((r, i) => label(17, 14 + i * 2, 22 + i, r)),
 ];
 
 function entryColor(entry: SheetEntry, character: Character): number {
@@ -114,10 +115,10 @@ function entryPosition(col: number, line: number): { x: number; y: number } {
 export function drawStatsSheet(ctx: CanvasRenderingContext2D, fonts: SheetFonts, character: Character, vls: readonly number[] = baseVlastnosti(character)): void {
   for (const entry of SCRIPT) {
     const { x, y } = entryPosition(entry.col, entry.line);
-    drawAlignedText(ctx, fonts.text, entry.text(character, vls), x, y, entry.align, 0, fontColors(entryColor(entry, character)));
+    drawAlignedText(ctx, fonts.text, entry.text(character, vls, fonts.texts), x, y, entry.align, 0, fontColors(entryColor(entry, character)));
   }
-  percentBar(ctx, fonts.text, SHEET_ORIGIN.x + 140, SHEET_ORIGIN.y + 170, character.jidlo ?? maxHlad(vls), maxHlad(vls), FOOD_COLOR, 'Jídlo');
-  percentBar(ctx, fonts.text, SHEET_ORIGIN.x + 140, SHEET_ORIGIN.y + 210, character.voda ?? maxZizen(vls), maxZizen(vls), WATER_COLOR, 'Voda');
+  percentBar(ctx, fonts.text, SHEET_ORIGIN.x + 140, SHEET_ORIGIN.y + 170, character.jidlo ?? maxHlad(vls), maxHlad(vls), FOOD_COLOR, fonts.texts?.get(69) ?? 'Jídlo');
+  percentBar(ctx, fonts.text, SHEET_ORIGIN.x + 140, SHEET_ORIGIN.y + 210, character.voda ?? maxZizen(vls), maxZizen(vls), WATER_COLOR, fonts.texts?.get(70) ?? 'Voda');
   const rects = plusButtonRects(fonts, character);
   for (const p of PRIMARY) {
     const rect = rects[p.stat];
