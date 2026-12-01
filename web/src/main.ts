@@ -5,7 +5,7 @@ import { attachMouseCursor, H_MS_DEFAULT, H_MS_SOUBOJ, H_MS_WHO, H_MS_ZARE, mous
 import { pickDDLFile } from './platform/asset-source';
 import { LOGO_FRAMES, rozdily, runMainMenu, type MainMenuAssets } from './game/main-menu';
 import { runCharacterCreation, type CharacterCreationAssets, type ChargenFonts } from './game/character-creation';
-import { parseBitmapFont } from './gfx/bitmap-font';
+import { drawAlignedText, fontColors, parseBitmapFont } from './gfx/bitmap-font';
 import { runDungeonView, type ArrowButton, type DungeonChromeAssets, type DungeonTextureSet, type DungeonViewHandle, type BookFiles, type HumanSprites, type IndexedSprite, type MagicData, type MapLoader, type ScriptWorld } from './game/dungeon-view';
 import type { ItemDef } from './game/items';
 import type { InventoryAssets } from './game/inventory-view';
@@ -46,13 +46,13 @@ import { decodeHiPicture } from './game/dialog-screen';
 import { anySave } from './game/save';
 import { imageToScreen, playAnimation } from './video/video-player';
 import { konecHry, runTitles, type TitlesEnv } from './game/titles';
-import { bar32 } from './gui/primitives';
+import { bar32, zalamovani } from './gui/primitives';
 import { fnv1aHash, langLoad, langPatchStringTable, langReplacePathIfExists, noLang, stringTableFind, type LangSource } from './game/lang';
 import { advPatchConfig, adventureSaveFolder, configurePathtable, DEFAULT_MAP, readConfig, type PathsSection, type PathTable } from './game/advconfig';
 import { chainDDLArchives } from './formats/ddl-archive';
 import { hasMacroAction, loadLevelTargets, loadMacros, MA, musicTextIndexes } from './game/macros';
 import { iniGetBoolean } from './platform/ini';
-import { attachJoystick, joystickConfig } from './platform/joystick';
+import { attachJoystick, isJoystickEnabled, isJoystickUsed, joystickConfig } from './platform/joystick';
 
 const soundDevice = new SoundDevice();
 const musicLoader = createMusicLoader(async (name) => {
@@ -740,6 +740,37 @@ async function readSystemTexts(): Promise<ReadonlyMap<number, string>> {
   }
 }
 
+function showLoadingPicture(ctx: CanvasRenderingContext2D, archive: DDLArchive): void {
+  const raw = archive.extract('LOADING.HI');
+  const image = raw ? decodeHiPicture(raw) : undefined;
+  if (image) ctx.putImageData(image, 0, 0);
+}
+
+async function showJoystickInfo(ctx: CanvasRenderingContext2D, archive: DDLArchive): Promise<void> {
+  const raw = archive.extract('SADA16.FON');
+  if (raw) {
+    const font = parseBitmapFont(raw);
+    const prompt = (await loadSystemTexts()).get(0) ?? '';
+    let y = 100;
+    for (const line of zalamovani(font, prompt, 560).lines) {
+      drawAlignedText(ctx, font, line, 320, y, 1, 1, fontColors(0x7fff));
+      y += 20;
+    }
+  }
+  let key = false;
+  const onKey = (e: KeyboardEvent): void => {
+    e.preventDefault();
+    key = true;
+  };
+  window.addEventListener('keydown', onKey);
+  for (let i = 0; i < 100; ++i) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    if (isJoystickUsed()) break;
+    if (key) break;
+  }
+  window.removeEventListener('keydown', onKey);
+}
+
 function loadSystemTexts(): Promise<ReadonlyMap<number, string>> {
   systemTexts ??= readSystemTexts();
   return systemTexts;
@@ -1175,12 +1206,15 @@ async function boot(): Promise<void> {
 
   attachMouseCursor(ctx.canvas);
   const controller = new URLSearchParams(location.search);
-  attachJoystick(ctx.canvas, joystickConfig((key) => controller.get(`controller.${key}`)));
+  const joyCfg = joystickConfig((key) => controller.get(`controller.${key}`));
+  showLoadingPicture(ctx, archive);
+  attachJoystick(ctx.canvas, joyCfg);
   for (const [id, name] of [[H_MS_DEFAULT, 'MSC_SIP.PCX'], [H_MS_SOUBOJ, 'MSC_X.PCX'], [H_MS_WHO, 'MSC_WHO.PCX'], [H_MS_ZARE, 'MSC_ZARE.PCX']] as const) {
     const image = decodeIfPresent(archive, name, 0);
     if (image) registerCursor(id, imageDataToCanvas(image));
   }
   mouseSetDefault(H_MS_DEFAULT);
+  if (isJoystickEnabled(joyCfg)) await showJoystickInfo(ctx, archive);
 
   const snap = import.meta.env.DEV ? parseSnapshotParam(new URLSearchParams(location.search).get('snap')) : null;
   if (snap && SPECIAL_SNAPSHOTS.includes(snap.mapName)) {

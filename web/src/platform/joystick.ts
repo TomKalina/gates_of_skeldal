@@ -321,6 +321,11 @@ export function sdlJoystickAxis(value: number | undefined): number {
   return Math.max(-32768, Math.min(32767, Math.round(value * 32767)));
 }
 
+export function isJoystickEnabled(cfg: JoystickConfig): boolean {
+  if (!cfg.enabled || typeof navigator === 'undefined' || !navigator.getGamepads) return false;
+  return navigator.getGamepads().some((g) => g);
+}
+
 export function attachJoystick(canvas: HTMLCanvasElement, cfg: JoystickConfig): void {
   if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
   const st = createJoystickState(cfg);

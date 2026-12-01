@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { adjustDeadzone, axisDynamic, buttonFromString, checkAxisDir, createJoystickState, generateJEvent, joystickConfig, joystickHandle, sdlJoystickAxis, sdlJoystickButton } from './joystick';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { adjustDeadzone, axisDynamic, buttonFromString, checkAxisDir, createJoystickState, generateJEvent, isJoystickEnabled, joystickConfig, joystickHandle, sdlJoystickAxis, sdlJoystickButton } from './joystick';
 
 const none = () => null;
 
@@ -106,5 +106,19 @@ describe('joystick_handle', () => {
     expect(sdlJoystickButton('', 6)).toBe(6);
     expect(sdlJoystickAxis(-1)).toBe(-32767);
     expect(sdlJoystickAxis(0.5)).toBe(16384);
+  });
+});
+
+describe('is_joystick_enabled', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('needs an exposed controller and the enabled mapping', () => {
+    vi.stubGlobal('navigator', { getGamepads: () => [null] });
+    expect(isJoystickEnabled(joystickConfig(none))).toBe(false);
+    vi.stubGlobal('navigator', { getGamepads: () => [null, {}] });
+    expect(isJoystickEnabled(joystickConfig(none))).toBe(true);
+    expect(isJoystickEnabled(joystickConfig((k) => (k === 'enabled' ? '0' : null)))).toBe(false);
   });
 });
