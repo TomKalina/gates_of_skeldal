@@ -518,6 +518,7 @@ export function runDungeonView(
   let inventoryOpen = false;
   let selected = 0;
   let statsMode = false;
+  let oldStatsMode = false;
   let info: InfoBox | null = null;
   // game/inv.c's picked_item — the group currently "on the cursor" after a
   // pick_item_ click, waiting to be dropped back on the floor (clicking the
@@ -3267,6 +3268,7 @@ export function runDungeonView(
     endGame = null;
     dialogUi = null;
     dialogVm = null;
+    if (shopUi) statsMode = oldStatsMode;
     shopUi = null;
     inventoryOpen = false;
     automapView = null;
@@ -3655,6 +3657,7 @@ export function runDungeonView(
 
   function closeInventory(): void {
     inventoryOpen = false;
+    if (shopUi) wireShopStatsMode();
     recalcVolumes();
     info = null;
     const fighters = mobWorld?.combat?.fighters;
@@ -6463,6 +6466,11 @@ export function runDungeonView(
     su.pos = r.pos;
   }
 
+  function wireShopStatsMode(): void {
+    oldStatsMode = statsMode;
+    statsMode = false;
+  }
+
   function enterShop(shopid: number): void {
     unaffectDemons();
     if (party.length === 0) return;
@@ -6475,6 +6483,7 @@ export function runDungeonView(
     curShop = shop;
     shopUi = { shop, topItem: 0, map: [], pos: [], curOwner: heldItem ? 1 : 0, sector: state.sector, bubble: null, haggle: null };
     rebuildKeepers();
+    wireShopStatsMode();
     if (script) script.cancelPass = true;
     info = null;
     draw();
@@ -6485,6 +6494,7 @@ export function runDungeonView(
     if (!su) return;
     if (su.curOwner === -1) heldItem = null;
     shopUi = null;
+    statsMode = oldStatsMode;
     recalcVolumes();
     info = null;
     draw();
@@ -6673,6 +6683,7 @@ export function runDungeonView(
       const j = selected;
       selected = slot;
       if (slot === j && su.curOwner > -1) {
+        statsMode = oldStatsMode;
         openInventory(slot);
         draw();
       } else draw();
