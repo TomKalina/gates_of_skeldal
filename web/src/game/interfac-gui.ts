@@ -107,9 +107,10 @@ export function message(gui: Gui, font: BitmapFont, tex: IndexedImage | undefine
   return win;
 }
 
-export function smlouvatWindow(gui: Gui, font: BitmapFont, tex: IndexedImage | undefined, texty: (n: number) => string, cena: number, inputEvent: GuiEventProc): GuiWindow {
+export function smlouvatWindow(gui: Gui, font: BitmapFont, tex: IndexedImage | undefined, texty: (n: number) => string, cena: number, inputEvent: GuiEventProc, joystick = false): GuiWindow {
+  const j = joystick ? 1 : 0;
   gui.setFont(font, fontColors(WHITE));
-  const w = addWindow(gui, 170, 130, 300, 100, H_WINTXTR, tex, 3, 20, 20);
+  const w = addWindow(gui, 170, 130, 300, 100 + j * 135, H_WINTXTR, tex, 3, 20, 20);
   gui.define(-1, 10, 15, 1, 1, 0, label, texty(241));
   gui.define(-1, 150, 15, 100, 13, 0, label, String(cena));
   gui.setFont(font, fontColors(MSG_COLOR1));
@@ -124,9 +125,43 @@ export function smlouvatWindow(gui: Gui, font: BitmapFont, tex: IndexedImage | u
   gui.define(30, 110, 20, 80, 20, 2, button, texty(230));
   gui.property(defBorder(5, BAR_COLOR), null, null, BAR_COLOR);
   gui.onControlChange(() => gui.terminateGui());
+  if (j) {
+    for (let i = 0; i < 9; ++i) {
+      const gx = (2 - (i % 3)) * 35;
+      const gy = Math.trunc(i / 3) * 35;
+      gui.define(41 + i, 50 + gx, 85 + gy, 30, 30, 2, button, String.fromCharCode(i + 49));
+      gui.property(defBorder(0, BAR_COLOR), null, null, BAR_COLOR);
+      gui.onControlChange(() => addNumber(gui));
+    }
+    gui.define(40, 85, 50, 30, 30, 2, button, '0');
+    gui.property(defBorder(0, BAR_COLOR), null, null, BAR_COLOR);
+    gui.onControlChange(() => addNumber(gui));
+    gui.define(50, 50, 50, 30, 30, 2, button, '<-');
+    gui.property(defBorder(0, BAR_COLOR), null, null, BAR_COLOR);
+    gui.onControlChange(() => removeNumber(gui));
+  }
   gui.redrawWindow();
   gui.setFont(font, fontColors(WHITE));
   return w;
+}
+
+function addNumberCb(gui: Gui, key: number): void {
+  if (gui.oAktual) gui.callEvent(gui.oAktual, { msg: E_KEYBOARD, key });
+}
+
+function addNumber(gui: Gui): void {
+  if (!gui.oAktual) return;
+  const n = gui.oAktual.id - 40;
+  gui.gotoControl(10);
+  addNumberCb(gui, 0x4f00);
+  addNumberCb(gui, n + 48);
+}
+
+function removeNumber(gui: Gui): void {
+  if (!gui.oAktual) return;
+  gui.gotoControl(10);
+  addNumberCb(gui, 0x4f00);
+  addNumberCb(gui, 8);
 }
 
 export function askSaveWindow(gui: Gui, font: BitmapFont, tex: IndexedImage | undefined, texty: (n: number) => string, name: string, nameSize: number, allowRemove: boolean): GuiWindow {

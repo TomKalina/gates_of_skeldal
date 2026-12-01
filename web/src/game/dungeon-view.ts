@@ -74,6 +74,7 @@ const EX_ALWAYS_MINIMAP = 256;
 import { changeTurnGui, changeZoomGui, defaultSettings, doSetupChange, newSetupWindow, TIMERSPEED, unwireSetupGui, type GameSettings, type SetupAssets } from './setup-screen';
 import { animateCheckbox, askSaveWindow, message as runMessage, smlouvatWindow } from './interfac-gui';
 import { keyboardCode } from '../gui/dom-input';
+import { isJoystickUsed } from '../platform/joystick';
 import { applyBytes, Gui, MS_EVENT_MOUSE_LPRESS as GUI_LPRESS, MS_EVENT_MOUSE_LRELEASE as GUI_LRELEASE, MS_EVENT_MOUSE_MOVE as GUI_MOVE, MS_EVENT_MOUSE_MPRESS as GUI_MPRESS, MS_EVENT_MOUSE_MRELEASE as GUI_MRELEASE, MS_EVENT_MOUSE_RPRESS as GUI_RPRESS, MS_EVENT_MOUSE_RRELEASE as GUI_RRELEASE, type GuiEventProc, type GuiMsg, type GuiWindow, type MsEvent } from '../gui/gui';
 import { E_KEYBOARD as GUI_E_KEYBOARD, E_MOUSE as GUI_E_MOUSE, E_TIMER as GUI_E_TIMER, type EvProc } from '../gui/event-tree';
 import { BOTT_Y, drawBottText, MSG_DELAY } from './status-line';
@@ -6584,7 +6585,7 @@ export function runDungeonView(
       }
     };
     const keyProc = (m: GuiMsg): void => smlouvatEnter(m, gui.oEnd);
-    const win = smlouvatWindow(gui, chrome.bold, chrome.wintxtr, texty, cena, smlouvatEnter);
+    const win = smlouvatWindow(gui, chrome.bold, chrome.wintxtr, texty, cena, smlouvatEnter, isJoystickUsed());
     const hg = { win, args: { cena, puvod, pocet, posledni, money: scriptWorld?.globals.money ?? 0, mode }, done };
     su.haggle = hg;
     gui.gotoControl(10);
