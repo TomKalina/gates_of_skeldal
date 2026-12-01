@@ -1409,7 +1409,7 @@ export function runDungeonView(
   let runeName: string | null = null;
   let runeInfo: string | null = null;
   let teleportPick: { marked: Uint8Array; view: AutomapView; done: (sector: number) => void } | null = null;
-  let battlePress: { d: number; until: number } | null = null;
+  let battlePress: { d: number } | null = null;
   const BATTLE_YELLOW = fontColors(rgb555(31, 31, 0));
   const PRG_COLORS = fontColors(rgb555(0, 31, 31));
   const MOVE_COLORS = fontColors(rgb555(31, 31, 16));
@@ -1470,7 +1470,7 @@ export function runDungeonView(
       if (image) ctx.drawImage(imageDataToCanvas(image), 0, 105 * blood.phase, 120, 102, 520, BOTTOM_BAR.y, 120, 102);
       drawAlignedText(ctx, assets.tiny, String(blood.amount), 580, BOTTOM_BAR.y + 51, 1, 1, fontColors(rgb555(31, 31, 31)));
     }
-    if (battlePress && assets.press && performance.now() < battlePress.until) {
+    if (battlePress && assets.press) {
       ctx.drawImage(imageDataToCanvas(assets.press), 0, (battlePress.d - 1) * 105, 120, 102, 520, BOTTOM_BAR.y, 120, 102);
     }
   }
@@ -1538,7 +1538,10 @@ export function runDungeonView(
     battle.autoattack = settings.autoattack;
     battle.enableSort = settings.enableSort;
     battle.clock = () => performance.now();
-    battle.redrawScene = bumpAnimCounter;
+    battle.redrawScene = () => {
+      battlePress = null;
+      bumpAnimCounter();
+    };
     battle.viewSwitched = () => holdTimer(timers, TM_SCENE, false);
     battle.battleSpeed = settings.fastBattle ? GAMESPEED_FASTBATTLE : 5;
     battle.weaponAnim = (anim, mirror) => {
@@ -1599,8 +1602,9 @@ export function runDungeonView(
 
   function pressBattleButton(d: number): void {
     if (!battle) return;
-    battlePress = { d, until: performance.now() + 150 };
+    battlePress = { d };
     addPcAction(battle, d);
+    if (d === AC.START) battlePress = { d };
     battleView();
     syncFighters();
     draw();
@@ -4888,6 +4892,7 @@ export function runDungeonView(
   }
 
   function redrawScene(): void {
+    battlePress = null;
     draw();
     bumpAnimCounter();
     magicFrame();
