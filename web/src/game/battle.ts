@@ -1,13 +1,13 @@
 import { vypocetZasahu } from './combat';
 import { calcFly, mobShoot, shootArrow, throwDagger, throwFly, type FlyContext } from './fly';
-import { getAp, playerCheckDeath, recalcFighter, selectWeapon, SPL_INVIS, SPL_STONED, weaponBonus, weightDefect, type Fighter, type HumAction } from './fighters';
-import { destroyItems, duplicItem } from './map-script';
+import { getAp, playerCheckDeath, recalcFighter, selectWeapon, SPL_FEAR, SPL_INVIS, SPL_STONED, weaponBonus, weightDefect, type Fighter, type HumAction } from './fighters';
+import { destroyItems, duplicItem, isTeleport, S_DIRA } from './map-script';
 import { pomalaRegeneracePostavy } from './survival';
 import { PO, VLS } from './inventory';
 import { ItemType, ItemPlace, type ItemDef } from './items';
 import { MOB_START } from './mobs';
 import { autoGroup as groupsAutoGroup, checkEndGame, onMap, sortGroups, vyberHrace, zmenSkupinu } from './groups';
-import { attackSector, chooseTarget, decideDirection, krokMoba, mobBattleAction, mobLive, MOB_IN_BATTLE, MOB_LIVE, MOB_WALK, testBattle, type MobWorld } from './mob-world';
+import { attackSector, chooseTarget, decideDirection, krokMoba, labyrinthFindPath, mobBattleAction, mobLive, MOB_IN_BATTLE, MOB_LIVE, MOB_WALK, testBattle, type MobWorld } from './mob-world';
 
 export const AC = { ATTACK: 1, MOVE: 2, CANCEL: 3, RUN: 4, ARMOR: 5, STAND: 6, MAGIC: 7, START: 8, THROW: 9 } as const;
 const AP_MULTIPLIER = 15;
@@ -47,6 +47,7 @@ export interface Battle {
   animFrames: number;
   pendingAttack: { p: Fighter; mob: number; chaos: number; bonus: number; ruka: number; it: ItemDef; hitpos: number } | null;
   onRoundEnd?: () => void;
+  buildPlayerMap?: () => void;
   onMagic?: () => void;
   castSpell?: (p: Fighter, data1: number, data2: number) => void;
   thingCast?: (spell: number, p: Fighter, victim: number | null, noanim: boolean) => void;
@@ -270,6 +271,7 @@ function usePohyblivost(b: Battle, index: number): void {
 }
 
 export function beginRound(b: Battle, prekvapeni: boolean): void {
+  b.buildPlayerMap?.();
   const { world } = b;
   const items = world.combat!.items;
   fighters(b).forEach((p, index) => {
@@ -465,7 +467,9 @@ function runPlayerAction(b: Battle, index: number): 'repeat' | 'done' {
   const action = p.program[p.cursor];
   if (action && (p.kondice || action.action === AC.STAND)) {
     const items = b.world.combat!.items;
-    if (b.groupFlee) {
+    if (p.vlastnosti[VLS.KOUZLA]! & SPL_FEAR && strachPostavy(b, p)) {
+      b.world.motion = true;
+    } else if (b.groupFlee) {
       b.groupFlee = false;
       groupFleeStart(b, p);
     } else switch (action.action) {
@@ -516,6 +520,43 @@ function runPlayerAction(b: Battle, index: number): 'repeat' | 'done' {
   p.cursor++;
   p.programovano--;
   return 'done';
+}
+
+export function strachPostavy(b: Battle, p: Fighter): boolean {
+  const world = b.world;
+  const map = world.map;
+  const wf = weightDefect(p, world.combat!.items) + 1;
+  prejdiNaPohled(b, p);
+  world.party.curGroup = p.groupnum;
+  b.selectPlayer = p.index;
+  world.combat!.selectPlayer = p.index;
+  let last = 0;
+  const valid = (sector: number): boolean => {
+    last = sector;
+    if (world.mobMap[sector]) return false;
+    const pp = map.sectors[sector]?.sectorType ?? 0;
+    if (pp === S_DIRA || isTeleport(pp)) return false;
+    for (let i = 0; i < 4; i++) {
+      const n = map.sectors[sector]?.stepNext[i] ?? 0;
+      if (n && world.mobMap[n]) return false;
+    }
+    return true;
+  };
+  labyrinthFindPath(world, p.sektor, 65535, SD_PLAY_IMPS, valid);
+  const cesta = labyrinthFindPath(world, p.sektor, last, SD_PLAY_IMPS, valid);
+  if (!cesta || !cesta.length) return false;
+  for (let i = 0; i < 6 && i < cesta.length && p.kondice; i++) {
+    let dir = 0;
+    while (dir < 4 && map.sectors[p.sektor]?.stepNext[dir] !== cesta[i]) dir++;
+    p.direction = dir;
+    p.sektor = cesta[i]!;
+    b.buildPlayerMap?.();
+    prejdiNaPohled(b, p);
+    p.kondice -= wf;
+  }
+  p.cursor += p.programovano - 1;
+  p.programovano = 1;
+  return true;
 }
 
 function flee(b: Battle, p: Fighter): void {
@@ -674,5 +715,6 @@ export function moverStepped(b: Battle): void {
   p.actions--;
   if (!b.hromadnyUtek) return;
   for (const h of fighters(b)) if (h.lives && onMap(h) && h.sektor === b.hromadnyUtek) h.sektor = p.sektor;
+  b.buildPlayerMap?.();
   b.hromadnyUtek = p.sektor;
 }

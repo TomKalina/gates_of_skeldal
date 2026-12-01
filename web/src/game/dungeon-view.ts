@@ -674,6 +674,28 @@ export function runDungeonView(
     mw.recheckButton = (sector) => {
       if (script) recheckButton(script, sector, true);
     };
+    mw.knockPlayer = (h, dir) => {
+      if (!script) return;
+      const sect = h.sektor;
+      const sid = sect * 4 + dir;
+      const nsect = state.map.sectors[sect]?.stepNext[dir] ?? 0;
+      if (mw.mobMap[nsect]) return;
+      callMacro(script, sid, MC.EXIT);
+      if ((state.map.sides[sid]?.flags ?? 0) & SD_PLAY_IMPS) {
+        callMacro(script, sid, MC.PASSFAIL);
+        buildPlayerMap(script);
+        return;
+      }
+      callMacro(script, sid, MC.PASSSUC);
+      h.sektor = nsect;
+      state = { ...state, sector: nsect };
+      checkPostavyTeleport(script);
+      buildPlayerMap(script);
+      recheckButton(script, nsect, true);
+      recheckButton(script, sect, true);
+      draw();
+      startViewTransition('walk', -1);
+    };
     mw.spectxtr = (sector) => addSpecTexture(mw, sector, 14, 1, 0, 'telep');
     mw.killPlayersAt = (sector) => withParty((fighters) => {
       for (const h of fighters) if (h.sektor === sector) playerHit(h, h.lives, battle !== null, worldItems());
@@ -1458,6 +1480,9 @@ export function runDungeonView(
     };
     battle.weaponRunning = () => spellAnim?.weapon === true;
     battle.onRoundEnd = battleRoundEnd;
+    battle.buildPlayerMap = () => {
+      if (script) buildPlayerMap(script);
+    };
     battle.onMagic = () => {
       if (battle) openRunes(battle.selectPlayer, true);
     };
@@ -1532,6 +1557,7 @@ export function runDungeonView(
     if (result.ended) {
       battle = null;
       if (mobWorld) delete mobWorld.combat;
+      if (script) buildPlayerMap(script);
       recalcVolumes();
       if (script) globEvent(script, MAGLOB_AFTERBATTLE, state.sector, state.direction);
       autosave();

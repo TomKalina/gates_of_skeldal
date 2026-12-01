@@ -93,6 +93,7 @@ export interface MobWorld {
   hlubinaLevel?: number;
   busy?: () => boolean;
   startDialog?: (dialog: number, mob: number) => void;
+  knockPlayer?: (h: Fighter, dir: number) => void;
   mobSave?: Map<number, { animCounter: number; animPhase: number; dir: number }>;
   mobEvent?: (p: Mob, event: number) => boolean;
   drops?: MobDrops;
@@ -1183,6 +1184,7 @@ export function mobsHit(world: MobWorld, p: Mob, hit?: (att: readonly number[], 
     mobHit(world, p, dostal);
     mobCheckDeath(world, world.mobs.indexOf(p), p);
   }
+  if (dostal && (p.vlastnosti[VLS_KOUZLA] ?? 0) & SPL_KNOCK) world.knockPlayer?.(h, p.dir);
   if ((p.vlastnosti[VLS_KOUZLA] ?? 0) & SPL_DRAIN) {
     p.lives += dostal;
     if (p.lives > p.vlastnosti[VLS_MAXHIT]!) p.lives = p.vlastnosti[VLS_MAXHIT]!;

@@ -248,3 +248,35 @@ describe('utek after battle', () => {
     expect(createFighter(c, 0, []).utek).toBe(7);
   });
 });
+
+describe('StrachPostavy', () => {
+  it('runs a feared member away from the monsters and uses up its program', async () => {
+    const { strachPostavy } = await import('./battle');
+    const { SPL_FEAR } = await import('./fighters');
+    const { VLS } = await import('./inventory');
+    const sectors: MapSector[] = [{ floor: 0, ceil: 0, sectorType: 0, stepNext: [0, 0, 0, 0], shaded: false }];
+    const sides: MapSide[] = [side(0), side(0), side(0), side(0)];
+    const n = 8;
+    for (let i = 1; i <= n; i++) {
+      sectors.push({ floor: 0, ceil: 0, sectorType: 1, stepNext: [i < n ? i + 1 : 0, 0, i > 1 ? i - 1 : 0, 0], shaded: false, x: 5, y: 20 - i, layer: 0 });
+      sides.push(side(i < n ? SD_TRANSPARENT : WALL), side(WALL), side(i > 1 ? SD_TRANSPARENT : WALL), side(WALL));
+    }
+    const map = { ...corridor(), sectors, sides };
+    const world = loadEnemies(map, [{ sector: 1, templateNumber: 0, dir: 0 }], [skret()], { sector: 3, direction: 2, members: 1 }, () => 0);
+    const f = createFighter({ ...hero('A', {}), sektor: 3, direction: 2 }, 0, []);
+    f.vlastnosti[VLS.KOUZLA] = SPL_FEAR;
+    world.combat = { fighters: [f], items: [], selectPlayer: 0, vybranaZbran: -1, log: [] };
+    const battle = createBattle(world);
+    let built = 0;
+    battle.buildPlayerMap = () => built++;
+    f.programovano = 2;
+    f.cursor = 0;
+    const kondice = f.kondice;
+    expect(strachPostavy(battle, f)).toBe(true);
+    expect(f.sektor).toBe(8);
+    expect(f.direction).toBe(0);
+    expect(built).toBe(5);
+    expect(f.kondice).toBe(kondice - 5);
+    expect([f.cursor, f.programovano]).toEqual([1, 1]);
+  });
+});
