@@ -13,6 +13,7 @@ import { barEmpty, drawPartyBar, faceFrameForLives, partySlotRect, type PartyBar
 import { BG_BLEND, drawAlignedText, drawGlyphs16, fontColors, rgb555, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
 import { stepAllAnimations } from './animation';
 import { pumpTick } from '../platform/events';
+import { addToTimer, createTimerTree, deleteFromTimer, holdTimer, timming, TM_BOTT_MESSAGE, TM_FAST_TIMER, TM_FLY, TM_REGEN, TM_SCENE, userTimer } from '../platform/timer-tree';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
 import { afterPending, loadMacros, MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroFireball, type MacroHost, type MacroLoadLevel, type MacroSound, type MacroTable } from './macros';
@@ -714,6 +715,7 @@ export function runDungeonView(
           recheckButton(s, nsect, true);
           recheckButton(s, sect, true);
           draw();
+          bumpAnimCounter();
           startViewTransition('walk', -1);
         });
       });
@@ -1494,6 +1496,8 @@ export function runDungeonView(
     battle.autoattack = settings.autoattack;
     battle.enableSort = settings.enableSort;
     battle.clock = () => performance.now();
+    battle.redrawScene = bumpAnimCounter;
+    battle.viewSwitched = () => holdTimer(timers, TM_SCENE, false);
     battle.battleSpeed = settings.fastBattle ? GAMESPEED_FASTBATTLE : 5;
     battle.weaponAnim = (anim, mirror) => {
       const name = world.weaponAnims?.[anim - 1];
@@ -4325,10 +4329,85 @@ export function runDungeonView(
   // event kernel's own per-tick broadcast (platform/events.ts's pumpTick,
   // Phase A1) alongside the animation step, per EXECUTION-PLAN.md's A3.
   const TICK_MS = 125;
+  const GAMESPEED = TICK_MS / 25;
   let globalAnimCounter = 0;
+  const timers = createTimerTree();
+  let mainWired: 'main' | 'rune' | null = null;
+  let regenWired = false;
+
+  function bumpAnimCounter(): void {
+    if (!world.mobControl?.frozen) globalAnimCounter = (globalAnimCounter + 1) & 0xff;
+  }
+
+  function chromeTick(): void {
+    if (inventoryOpen) return;
+    const compassMoved = stepCompass();
+    const arrowsMoved = stepArrows();
+    const shaken = stepChveni();
+    if (setup && ++setup.animTick >= 2) {
+      setup.animTick = 0;
+      if (animateCheckbox(setup.screen, 10, 130, 10)) draw();
+    }
+    if (compassMoved || arrowsMoved || shaken) draw();
+  }
+
+  function messageTick(): void {
+    if (bottRune && --bottRune.counter <= 0) {
+      bottRune = null;
+      draw();
+    }
+    fluteTimerTick(1);
+    if (statusText && statusText !== bott.text) {
+      bottDispText(bott, statusText);
+      bottRune = null;
+      fluteBar = false;
+    }
+    if (bottTimerTick(bott, 1)) {
+      statusText = '';
+      draw();
+    }
+  }
+
+  function enterGame(): void {
+    for (const id of [TM_FAST_TIMER, TM_BOTT_MESSAGE, TM_FLY, TM_SCENE, TM_REGEN]) deleteFromTimer(timers, id);
+    mainWired = null;
+    regenWired = false;
+    bumpAnimCounter();
+    syncMainWiring();
+    addToTimer(timers, TM_FAST_TIMER, CHROME_TICK_MS / 25, -1, () => chromeTick());
+    addToTimer(timers, TM_BOTT_MESSAGE, 1, -1, () => messageTick());
+  }
+
+  function rewireMain(): void {
+    deleteFromTimer(timers, TM_FLY);
+    deleteFromTimer(timers, TM_SCENE);
+    deleteFromTimer(timers, TM_REGEN);
+    mainWired = null;
+    regenWired = false;
+    syncMainWiring();
+  }
+
+  function syncMainWiring(): void {
+    const open = !world.mobControl?.paused && !inventoryOpen && !automapView && !globalMap && !bookOpen && !setup && !saveLoad && !dialogUi && !shopUi && !sleeping;
+    const wired = open ? (runeUi ? 'rune' : 'main') : null;
+    if (wired !== mainWired) {
+      mainWired = wired;
+      deleteFromTimer(timers, TM_FLY);
+      deleteFromTimer(timers, TM_SCENE);
+      if (wired === 'main') {
+        addToTimer(timers, TM_SCENE, GAMESPEED, -1, () => refreshScene());
+        addToTimer(timers, TM_FLY, GAMESPEED, -1, () => tickFlies());
+      } else if (wired === 'rune') addToTimer(timers, TM_SCENE, GAMESPEED, -1, () => runeBarRedrawing());
+    }
+    const regen = wired === 'main' && Boolean(scriptWorld && script) && !battle && !levelLoading && !ending && !endGame && !world.mobControl?.frozen;
+    if (regen !== regenWired) {
+      regenWired = regen;
+      if (regen) addToTimer(timers, TM_REGEN, REGEN_TIMER, -1, () => regenTimer());
+      else deleteFromTimer(timers, TM_REGEN);
+    }
+  }
   let animationFrameId = 0;
   let lastTickAt = 0;
-  let lastChromeTickAt = 0;
   let lastBattleAt = 0;
   let lastDialogTickAt = 0;
   const GAMESPEED_FASTBATTLE = 2;
@@ -4342,6 +4421,13 @@ export function runDungeonView(
       draw();
       return;
     }
+    if (viewTransition) {
+      syncSoundView();
+      draw();
+      return;
+    }
+    const timerMs = (25 * settings.timerspeed) / TIMERSPEED;
+    const elapsedTicks = userTimer(timers, Math.floor(now / timerMs), TIMERSPEED);
     if (saveLoad) {
       if (saveLoad.hold && now - lastHoldAt >= (25 * settings.timerspeed) / TIMERSPEED) {
         lastHoldAt = now;
@@ -4356,25 +4442,14 @@ export function runDungeonView(
       return;
     }
     syncSoundView();
-    if (viewTransition) draw();
-    if (now - lastChromeTickAt >= CHROME_TICK_MS && !inventoryOpen) {
-      lastChromeTickAt = now;
-      const compassMoved = stepCompass();
-      const arrowsMoved = stepArrows();
-      const shaken = stepChveni();
-      if (setup && ++setup.animTick >= 2) {
-        setup.animTick = 0;
-        if (animateCheckbox(setup.screen, 10, 130, 10)) draw();
-      }
-      if (compassMoved || arrowsMoved || shaken) draw();
-    }
-    const timerMs = (25 * settings.timerspeed) / TIMERSPEED;
     if (battle && settings.fastBattle && !dialogUi && !shopUi && now - lastBattleAt >= GAMESPEED_FASTBATTLE * timerMs) {
       lastBattleAt = now;
-      if (!world.mobControl?.frozen) globalAnimCounter = (globalAnimCounter + 1) & 0xff;
+      bumpAnimCounter();
       battleStep();
       draw();
     }
+    syncMainWiring();
+    if (elapsedTicks) timming(timers, elapsedTicks);
     if (sleeping) {
       const ticks = Math.floor((now - lastTickAt) / timerMs);
       if (ticks > 0) {
@@ -4393,33 +4468,32 @@ export function runDungeonView(
       return;
     }
     lastDialogTickAt = now;
-    if (world.mobControl?.paused) return;
-    if (now - lastTickAt < (TICK_MS * settings.timerspeed) / TIMERSPEED) return;
-    lastTickAt = now;
-    sceneTick();
   }
 
   function sceneTick(): void {
+    for (let i = 0; i < GAMESPEED; i++) messageTick();
+    tickFlies();
+    refreshScene();
+  }
+
+  function runeBarRedrawing(): void {
     if (powerHighlight !== null) {
       powerHighlight = null;
       draw();
     }
     if (stepFx()) draw();
-    if (bottRune && (bottRune.counter -= TICK_MS / 25) <= 0) {
-      bottRune = null;
+    bumpAnimCounter();
+    draw();
+    magicFrame();
+  }
+
+  function refreshScene(): void {
+    if (powerHighlight !== null) {
+      powerHighlight = null;
       draw();
     }
-    if (!world.mobControl?.frozen && !(battle && settings.fastBattle)) globalAnimCounter = (globalAnimCounter + 1) & 0xff;
-    fluteTimerTick(TICK_MS / 25);
-    if (statusText && statusText !== bott.text) {
-      bottDispText(bott, statusText);
-      bottRune = null;
-      fluteBar = false;
-    }
-    if (bottTimerTick(bott, TICK_MS / 25)) {
-      statusText = '';
-      draw();
-    }
+    if (stepFx()) draw();
+    if (!(battle && settings.fastBattle)) bumpAnimCounter();
     if (virSpin) {
       while (virSpin && !viewTransition) virTurn();
       return;
@@ -4432,10 +4506,8 @@ export function runDungeonView(
       magicFrame();
       return;
     }
-    regenTimer();
     pumpTick();
     let changed = world.mobControl?.frozen ? false : stepAllAnimations(state.map, animationMacros());
-    tickFlies();
     const calcScript = script && !battle && !world.mobControl?.frozen && !levelLoading ? script : null;
     if (battle) {
       if (!settings.fastBattle) battleStep();
@@ -4471,7 +4543,6 @@ export function runDungeonView(
   const scriptWorld = world.script;
   const specials = specialItems(world.items ?? []);
   let script: MapScript | null = null;
-  let regenCounter = REGEN_TIMER;
 
   function survivalContext(): SurvivalContext {
     return { effector: state.map.mapEffector ?? 0, battle: battle !== null, items: world.items ?? [] };
@@ -4494,13 +4565,7 @@ export function runDungeonView(
   }
 
   function regenTimer(): void {
-    if (!scriptWorld || !script || inventoryOpen || automapView || battle || levelLoading || ending || endGame || world.mobControl?.frozen) {
-      regenCounter = REGEN_TIMER;
-      return;
-    }
-    regenCounter -= TICK_MS / 25;
-    if (regenCounter > 0) return;
-    regenCounter = REGEN_TIMER;
+    if (!scriptWorld) return;
     realRegeneration(regenHost(scriptWorld.globals));
     afterScriptEvent();
   }
@@ -4621,7 +4686,13 @@ export function runDungeonView(
       return done;
     },
     fireball: scriptFireball,
+    redraw: () => {
+      draw();
+      bumpAnimCounter();
+      rewireMain();
+    },
     identify: (lines) => {
+      rewireMain();
       if (!chrome.ramecek || !chrome.bold) return;
       const ys = lines.length * 10 + 10;
       const x = 320 - 200;
@@ -4739,6 +4810,7 @@ export function runDungeonView(
     if (mobWorld) syncParty(mobWorld);
     recalcVolumes();
     draw();
+    enterGame();
     if (autosaveOnEnter) {
       autosave();
       autosaveOnEnter = false;
@@ -6250,6 +6322,7 @@ export function runDungeonView(
   canvas.addEventListener('contextmenu', onContextMenu);
   window.addEventListener('keydown', onKeydown);
   draw();
+  enterGame();
   animationFrameId = requestAnimationFrame(tickLoop);
 
   async function snapshot(screen: string): Promise<void> {

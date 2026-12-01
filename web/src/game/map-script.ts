@@ -175,6 +175,7 @@ export interface MapScriptHost {
   playAnim?(name: string, cls: number): Promise<void> | void;
   music?(trackdef: string): void;
   identify?(lines: string[]): void;
+  redraw?(): void;
   teleportMob?(mob: number): void;
   teleportEffect?(effect: boolean): boolean;
   curGroup?(): number;
@@ -922,6 +923,7 @@ function mapLiana(s: MapScript): boolean {
       h.sektor = 0;
     }
   }));
+  s.host.redraw?.();
   s.cancelPass = true;
   return true;
 }

@@ -48,6 +48,8 @@ export interface Battle {
   pendingAttack: { p: Fighter; mob: number; chaos: number; bonus: number; ruka: number; it: ItemDef; hitpos: number } | null;
   fear: { p: Fighter; cesta: number[]; i: number; wf: number; until: number; waiting: boolean } | null;
   onRoundEnd?: () => void;
+  redrawScene?: () => void;
+  viewSwitched?: () => void;
   buildPlayerMap?: () => void;
   onMagic?: () => void;
   castSpell?: (p: Fighter, data1: number, data2: number) => void;
@@ -134,6 +136,8 @@ export function pozdrzAkci(b: Battle): void {
 export function prejdiNaPohled(b: Battle, p: Fighter): void {
   setView(b, p.sektor, p.direction);
   pozdrzAkci(b);
+  b.redrawScene?.();
+  b.viewSwitched?.();
 }
 
 export function groupSortOf(b: Battle): number[] {
@@ -163,6 +167,7 @@ export function startRound(b: Battle): void {
   zmenSkupinuBattle(b, b.selectPlayer);
   const sel = fighters(b)[b.selectPlayer];
   if (sel) setView(b, sel.sektor, sel.direction);
+  b.redrawScene?.();
   b.phase = 'programming';
 }
 
@@ -629,6 +634,7 @@ function startMoving(b: Battle, index: number): void {
   b.movingPlayer = index;
   b.phase = 'moving';
   autoGroup(b);
+  b.redrawScene?.();
 }
 
 export interface StepResult {
