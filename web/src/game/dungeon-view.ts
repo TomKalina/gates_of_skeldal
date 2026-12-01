@@ -13,7 +13,7 @@ import { barEmpty, drawPartyBar, faceFrameForLives, partySlotRect, type PartyBar
 import { BG_BLEND, drawAlignedText, drawGlyphs16, fontColors, rgb555, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
 import { stepAllAnimations } from './animation';
 import { pumpTick } from '../platform/events';
-import { clkMainView, findInClickMap, gameClkMap, msClicker, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_MOVE, MS_EVENT_MOUSE_RPRESS, type ClkProc, type GameProc } from './click-map';
+import { clkMainView, findInClickMap, gameClkMap, H_SIPKY_J, H_SIPKY_S, H_SIPKY_SV, H_SIPKY_SZ, H_SIPKY_V, H_SIPKY_Z, msClicker, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_MOVE, MS_EVENT_MOUSE_RPRESS, type ClkProc, type GameProc, type MainViewProc } from './click-map';
 import { addToTimer, createTimerTree, deleteFromTimer, holdTimer, timming, TM_BOTT_MESSAGE, TM_CHECKBOX, TM_CLEAR_ZASAHY, TM_FAST_TIMER, TM_FLETNA, TM_FLY, TM_REGEN, TM_SCENE, TM_SCENE2, TM_VZPLANUTI, userTimer } from '../platform/timer-tree';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
@@ -2895,6 +2895,120 @@ export function runDungeonView(
     },
   };
 
+  let clickEvent: MouseEvent | null = null;
+  const STEP_BUTTONS: Record<number, ArrowButton> = { [H_SIPKY_S]: 'forward', [H_SIPKY_SZ]: 'turnLeft', [H_SIPKY_Z]: 'strafeLeft', [H_SIPKY_J]: 'back', [H_SIPKY_SV]: 'turnRight', [H_SIPKY_V]: 'strafeRight' };
+
+  function clkStep(id: number): boolean {
+    spellCast = false;
+    const button = STEP_BUTTONS[id];
+    if (!button) return false;
+    applyArrow(button);
+    return true;
+  }
+
+  function clkEnter(): boolean {
+    onKeydown(new KeyboardEvent('keydown', { code: 'Enter', key: 'Enter' }));
+    return false;
+  }
+
+  const mainViewProcs: Partial<Record<MainViewProc, ClkProc>> = {
+    clk_step: (id) => clkStep(id),
+    clk_enter: () => clkEnter(),
+    clk_fly_cursor: (_id, _xa, _ya, xr, yr) => {
+      clkFlyCursor(xr, yr);
+      return true;
+    },
+    pick_item_: (id, xa, ya) => {
+      if (!pickItem(id, xa, ya, clickEvent?.ctrlKey ?? false)) return false;
+      afterScriptEvent();
+      draw();
+      return true;
+    },
+    clk_touch: (_id, _xa, _ya, xr, yr) => {
+      spellCast = false;
+      const side = state.map.sides[state.sector * 4 + state.direction];
+      if ((side?.oblouk ?? 0) & 0x10 && clkTouchVyk(xr, yr)) {
+        draw();
+        return true;
+      }
+      const area = clkTouchArea();
+      if (!area || !(area.x1 <= xr && xr <= area.x2 && area.y1 <= yr && yr <= area.y2)) return false;
+      scriptTouch();
+      draw();
+      return touchExt();
+    },
+    clk_throw: (_id, _xa, _ya, xr, yr) => {
+      const ctx = flyContext();
+      if (!heldItem || !ctx) return false;
+      throwFly(ctx, heldItem, xr, yr, false, selected + 1);
+      heldItem = null;
+      draw();
+      return true;
+    },
+    clk_mob_alter: () => clkMobAlter(),
+    sing_song_clk: (_id, xa, ya) => {
+      if (!singSongClk(xa, ya, clickEvent?.button === 0 ? 'press' : 'other')) return false;
+      draw();
+      return true;
+    },
+    start_invetory: (_id, xa, ya) => startInvetory(xa, ya),
+    spell_casting: () => {
+      if (!heldItem) spellCast = true;
+      return true;
+    },
+  };
+
+  function startInvetory(xa: number, ya: number): boolean {
+    if (fluteBar || bott.text || statusText || bottRune) {
+      fluteBar = false;
+      statusText = '';
+      bott.text = '';
+      bottRune = null;
+      draw();
+      return true;
+    }
+    const slot = partySlotAt(xa, ya);
+    if (slot === null || !party[slot]) return false;
+    const off = (party[slot].sektor ?? state.sector) !== state.sector;
+    if (clickEvent?.button === 0) {
+      if (clickEvent.ctrlKey) {
+        if (!off) {
+          addToGroupMember(slot);
+          zmenSkupinuMember(slot);
+        }
+        draw();
+        return true;
+      }
+      if ((party[slot].groupnum ?? 1) !== curGroup || spellCast) {
+        if (heldItem && off) return false;
+        if (spellCast && !off) {
+          spellCast = false;
+          wireFlyCasting(slot);
+          draw();
+          return true;
+        }
+        zmenSkupinuMember(slot);
+        if (party[slot].groupnum ?? 1) {
+          draw();
+          return true;
+        }
+      }
+      if (!(party[slot].groupnum ?? 1) && off) return true;
+      openInventory(slot);
+      draw();
+      return false;
+    }
+    if (!heldItem) return false;
+    const member = party[slot];
+    if (!off && !characterIsDemon(member)) {
+      const { character, leftover } = depositItems(member, heldItem, world.items ?? [], neprezbrojit());
+      party = party.map((m, idx) => (idx === slot ? character : m));
+      heldItem = leftover.length > 0 ? [...leftover] : null;
+    }
+    draw();
+    return true;
+  }
+
   function cursorRegion(x: number, y: number): number | null {
     const inside = (r: readonly number[]) => x >= r[0]! && x <= r[2]! && y >= r[1]! && y <= r[3]!;
     if (saveLoad) return SAVELOAD_ZARE.some((r) => inside(saveLoad?.mode === 1 ? [r[0] + 274, r[1], r[2] + 274, r[3]] : r)) ? H_MS_ZARE : H_MS_DEFAULT;
@@ -3439,6 +3553,14 @@ export function runDungeonView(
     }
     if (runeUi) {
       onRuneMouseDown(e, x, y);
+      return;
+    }
+    if (script && !battle) {
+      if (ending) return;
+      clickEvent = e;
+      const mask = e.button === 0 ? MS_EVENT_MOUSE_LPRESS : e.button === 2 ? MS_EVENT_MOUSE_RPRESS : 0;
+      msClicker(Math.floor(x), Math.floor(y), mask, CLK_MAIN_VIEW, GAME_CLK_MAP, H_MS_DEFAULT, mainViewProcs, gameClkProcs);
+      clickEvent = null;
       return;
     }
     if (e.button === 2 && rectContains(VIEWPORT, x, y) && battle?.phase !== 'moving') {
