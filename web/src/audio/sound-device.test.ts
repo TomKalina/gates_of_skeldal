@@ -186,3 +186,22 @@ describe('SoundDevice video sound', () => {
     expect(d.loadNextVideoFrame(Uint8Array.of(1), new Int16Array(256), new Int16Array(2), { v: 512 })).toBe(true);
   });
 });
+
+describe('music prefetch', () => {
+  it('keeps prefetched tracks beyond the small cache and starts them without a fetch', async () => {
+    const fetched: string[] = [];
+    const loader = createMusicLoader((name) => {
+      fetched.push(name);
+      return Promise.resolve(null);
+    }, 1);
+    await loader.prefetch('map', ['a.mus', 'B.MUS']);
+    await loader.fetch('C.MUS');
+    await loader.fetch('D.MUS');
+    expect(loader.get('A.MUS')).toBeNull();
+    expect(loader.get('b.mus')).toBeNull();
+    expect(loader.get('C.MUS')).toBeUndefined();
+    expect(fetched).toEqual(['A.MUS', 'B.MUS', 'C.MUS', 'D.MUS']);
+    await loader.prefetch('map', []);
+    expect(loader.get('A.MUS')).toBeUndefined();
+  });
+});

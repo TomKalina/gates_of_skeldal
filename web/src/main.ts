@@ -49,6 +49,7 @@ import { bar32 } from './gui/primitives';
 import { fnv1aHash, langLoad, langPatchStringTable, langReplacePathIfExists, noLang, stringTableFind, type LangSource } from './game/lang';
 import { advPatchConfig, adventureSaveFolder, configurePathtable, DEFAULT_MAP, readConfig, type PathsSection, type PathTable } from './game/advconfig';
 import { chainDDLArchives } from './formats/ddl-archive';
+import { hasMacroAction, loadMacros, MA, musicTextIndexes } from './game/macros';
 
 const soundDevice = new SoundDevice();
 const musicLoader = createMusicLoader(async (name) => {
@@ -828,6 +829,15 @@ function encFileNameFor(mapName: string): string {
   return mapName.replace(/\.MAP$/i, '.ENC');
 }
 
+async function prefetchMapMusic(map: DungeonMap, levelTexts: ReadonlyMap<number, string>, systemTexts: ReadonlyMap<number, string>): Promise<void> {
+  if (!soundSystem) return;
+  const table = map.macroBlock ? loadMacros(map.macroBlock) : null;
+  const later = table ? musicTextIndexes(table).map((i) => levelTexts.get(i)) : [];
+  if (table && hasMacroAction(table, MA.ENDGM)) later.push(systemTexts.get(205));
+  void soundSystem.prefetchMusic('macro', later);
+  await soundSystem.prefetchMusic('map', [levelTexts.get(0)]);
+}
+
 async function loadLevelTexts(mapName: string): Promise<ReadonlyMap<number, string>> {
   const buffer = await tryAutoLoadMap(encFileNameFor(mapName));
   return buffer ? langPatchStringTable(parseEncFile(buffer), lang, mapName, 'map_') : new Map();
@@ -944,20 +954,24 @@ async function enterDungeon(
   // by the real inv.c's load_items(), not per-map), so itemAppearance is
   // captured once here and reused for every subsequent map fetched. Each
   // map's own .ENC level texts, unlike ITEMS.DAT, are refetched per map.
+  const systemTexts = await loadSystemTexts();
   const loadMap: MapLoader = async (mapName) => {
     const buffer = await tryAutoLoadMap(mapName);
     if (!buffer) return null;
     const nextMap = await parseTranslatedMap(buffer, mapName);
+    const nextTexts = await loadLevelTexts(mapName);
+    await prefetchMapMusic(nextMap, nextTexts, systemTexts);
     return {
       map: nextMap,
       textures: loadDungeonTextures(archive, nextMap, itemAppearance, enemyTemplates, itemsFile?.flightTextures ?? [], itemShiftups),
-      levelTexts: await loadLevelTexts(mapName),
+      levelTexts: nextTexts,
     };
   };
 
   const map = await parseTranslatedMap(mapBuffer, mapName);
   const textures = loadDungeonTextures(archive, map, itemAppearance, enemyTemplates, itemsFile?.flightTextures ?? [], itemShiftups);
   const levelTexts = await loadLevelTexts(mapName);
+  await prefetchMapMusic(map, levelTexts, systemTexts);
   const inventoryAssets = loadInventoryAssets(archive, itemsFile);
   if (inventoryAssets.sheetFonts) inventoryAssets.sheetFonts.texts = await loadSystemTexts();
   const globals = createScriptGlobals();
@@ -1153,7 +1167,9 @@ async function boot(): Promise<void> {
     sys.createPlaylist(menuTexts.get(1) ?? null);
     sys.changeMusic(null);
   };
+  const menuMusic = sys.prefetchMusic('menu', [menuTexts.get(1)]);
   if (!anySave()) await playAnim(ctx, archive, menuTexts, 7);
+  await menuMusic;
   enterMenuMusic();
   let openning = false;
 

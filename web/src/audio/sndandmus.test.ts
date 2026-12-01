@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { MacroSound } from '../game/macros';
 import { SoundDevice } from './sound-device';
-import { calcVolume, CHANNELS, SND_EFF_MAXVOL, SoundSystem, type SoundMapView } from './sndandmus';
+import { calcVolume, CHANNELS, playlistTracks, SND_EFF_MAXVOL, SoundSystem, type SoundMapView } from './sndandmus';
 
 function wav(data: number[], freq = 11025, bits = 8): Uint8Array {
   const buf = new Uint8Array(44 + data.length);
@@ -215,5 +215,14 @@ describe('playlists', () => {
     expect(s.getNextMusicFromPlaylist()).toBeNull();
     s.createPlaylist('');
     expect(s.getNextMusicFromPlaylist()).toBeNull();
+  });
+});
+
+describe('playlistTracks', () => {
+  it('returns the file names of a playlist without its mode word', () => {
+    expect(playlistTracks('RANDOM TRACK01.MUS TRACK02.MUS')).toEqual(['TRACK01.MUS', 'TRACK02.MUS']);
+    expect(playlistTracks('  first TRACK05.MUS')).toEqual(['TRACK05.MUS']);
+    expect(playlistTracks('TRACK07.MUS')).toEqual(['TRACK07.MUS']);
+    expect(playlistTracks(null)).toEqual([]);
   });
 });

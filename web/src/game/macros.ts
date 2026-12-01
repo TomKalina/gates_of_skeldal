@@ -85,6 +85,17 @@ export function textIndex(a: MacroAction): number {
   return dv.getInt32(4, true);
 }
 
+export function musicTextIndexes(table: MacroTable): number[] {
+  const out = new Set<number>();
+  for (const list of table.records.values()) for (const a of list) if (a.action === MA.MUSIC) out.add(textIndex(a));
+  return [...out];
+}
+
+export function hasMacroAction(table: MacroTable, action: number): boolean {
+  for (const list of table.records.values()) if (list.some((a) => a.action === action)) return true;
+  return false;
+}
+
 export interface MacroHost {
   sideFlags(side: number): number;
   monsterInGame(): boolean;

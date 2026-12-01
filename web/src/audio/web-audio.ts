@@ -103,8 +103,9 @@ export function attachWebAudio(device: SoundDevice, target: Window = window): We
   return { context: () => ctx };
 }
 
-export function createMusicLoader(fetchBytes: (name: string) => Promise<Uint8Array | null>, keep = 3): MusicLoader & { missing: Set<string> } {
+export function createMusicLoader(fetchBytes: (name: string) => Promise<Uint8Array | null>, keep = 3): MusicLoader & { missing: Set<string>; prefetch(group: string, names: readonly string[]): Promise<void> } {
   const cache = new Map<string, Uint8Array | null>();
+  const pinned = new Map<string, Map<string, Uint8Array | null>>();
   const pending = new Map<string, Promise<Uint8Array | null>>();
   const missing = new Set<string>();
   const open = (bytes: Uint8Array | null): MusicStream | null => {
@@ -121,25 +122,39 @@ export function createMusicLoader(fetchBytes: (name: string) => Promise<Uint8Arr
     if (!bytes) missing.add(key);
     while (cache.size > keep) cache.delete(cache.keys().next().value!);
   };
+  const load = (key: string): Promise<Uint8Array | null> => {
+    for (const group of pinned.values()) if (group.has(key)) return Promise.resolve(group.get(key) ?? null);
+    if (cache.has(key)) return Promise.resolve(cache.get(key) ?? null);
+    let p = pending.get(key);
+    if (!p) {
+      p = fetchBytes(key).catch(() => null).then((bytes) => {
+        pending.delete(key);
+        remember(key, bytes);
+        return bytes;
+      });
+      pending.set(key, p);
+    }
+    return p;
+  };
   return {
     missing,
     get(name) {
       const key = name.toUpperCase();
+      for (const group of pinned.values()) if (group.has(key)) return open(group.get(key) ?? null);
       if (!cache.has(key)) return undefined;
       return open(cache.get(key) ?? null);
     },
     fetch(name) {
-      const key = name.toUpperCase();
-      let p = pending.get(key);
-      if (!p) {
-        p = fetchBytes(key).catch(() => null).then((bytes) => {
-          pending.delete(key);
-          remember(key, bytes);
-          return bytes;
-        });
-        pending.set(key, p);
-      }
-      return p.then(open);
+      return load(name.toUpperCase()).then(open);
+    },
+    async prefetch(groupName, names) {
+      const group = new Map<string, Uint8Array | null>();
+      pinned.set(groupName, group);
+      await Promise.all(names.map(async (name) => {
+        const key = name.toUpperCase();
+        const bytes = await load(key);
+        if (pinned.get(groupName) === group) group.set(key, bytes);
+      }));
     },
   };
 }

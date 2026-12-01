@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { afterPending, decodeLock, loadLevelParams, MA, MC, loadMacros, runMacros, sendActionParams, soundParams, textIndex, twoParms, type MacroHost } from './macros';
+import { afterPending, decodeLock, hasMacroAction, loadLevelParams, MA, MC, loadMacros, musicTextIndexes, runMacros, sendActionParams, soundParams, textIndex, twoParms, type MacroHost } from './macros';
 
 function gen(action: number, flags: number, cancel = false, once = false): number[] {
   const b0 = action | (cancel ? 0x40 : 0) | (once ? 0x80 : 0);
@@ -191,5 +191,19 @@ describe('runMacros IFACT', () => {
     const h = host({ lastSendAction: 3 });
     runMacros(t, new Uint8Array(t.count), 4, 1, h);
     expect(h.log).toEqual([2]);
+  });
+});
+
+describe('music prefetch helpers', () => {
+  it('lists the level texts MA_MUSIC can request and finds MA_ENDGM', () => {
+    const t = loadMacros(
+      file([
+        [9, [text(MA.MUSIC, MC.TOUCHSUC, 12), text(MA.TEXTG, MC.TOUCHSUC, 5)]],
+        [17, [text(MA.MUSIC, MC.EXIT, 12), text(MA.MUSIC, MC.EXIT, 14), gen(MA.ENDGM, MC.EXIT)]],
+      ]),
+    );
+    expect(musicTextIndexes(t)).toEqual([12, 14]);
+    expect(hasMacroAction(t, MA.ENDGM)).toBe(true);
+    expect(hasMacroAction(t, MA.PLAYA)).toBe(false);
   });
 });

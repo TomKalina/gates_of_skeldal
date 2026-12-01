@@ -304,6 +304,12 @@ export class SoundSystem {
     }
   }
 
+  prefetchMusic(group: string, playlists: readonly (string | null | undefined)[]): Promise<void> {
+    const loader = this.device.musicLoader;
+    if (!loader?.prefetch) return Promise.resolve();
+    return loader.prefetch(group, [...new Set(playlists.flatMap(playlistTracks))]);
+  }
+
   createPlaylist(playlist: string | null | undefined): void {
     this.curPlaylist = null;
     if (playlist == null || !playlist.length) return;
@@ -453,4 +459,16 @@ export class SoundSystem {
     this.soundEnabled = enbl;
     return save;
   }
+}
+
+export function playlistTracks(playlist: string | null | undefined): string[] {
+  if (playlist == null || !playlist.length) return [];
+  let c = 0;
+  while (c < playlist.length && playlist[c] === ' ') c++;
+  const mode = (/^\S*/.exec(playlist.slice(c).replace(/^\s+/, ''))?.[0] ?? '').toUpperCase();
+  if (mode === 'RANDOM' || mode === 'FORWARD' || mode === 'FIRST') c += mode.length;
+  while (c < playlist.length && playlist[c] === ' ') c++;
+  const rest = playlist.slice(c);
+  if (!rest.length) return [];
+  return rest.split(' ').filter((n) => n.length > 0);
 }

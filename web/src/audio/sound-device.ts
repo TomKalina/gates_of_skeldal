@@ -20,6 +20,7 @@ export const MUSIC_TRACK_ID_BASE = 0x1000;
 export interface MusicLoader {
   get(name: string): MusicStream | null | undefined;
   fetch(name: string): Promise<MusicStream | null>;
+  prefetch?(group: string, names: readonly string[]): Promise<void>;
 }
 
 export interface MixerLink {
