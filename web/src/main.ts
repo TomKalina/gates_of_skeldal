@@ -51,6 +51,7 @@ import { advPatchConfig, adventureSaveFolder, configurePathtable, DEFAULT_MAP, r
 import { chainDDLArchives } from './formats/ddl-archive';
 import { hasMacroAction, loadLevelTargets, loadMacros, MA, musicTextIndexes } from './game/macros';
 import { iniGetBoolean } from './platform/ini';
+import { attachJoystick, joystickConfig } from './platform/joystick';
 
 const soundDevice = new SoundDevice();
 const musicLoader = createMusicLoader(async (name) => {
@@ -1167,6 +1168,8 @@ async function boot(): Promise<void> {
   if (import.meta.env.DEV) Object.assign(window, { skeldalAudio: { device: soundDevice, system: sys, context: () => audio.context() } });
 
   attachMouseCursor(ctx.canvas);
+  const controller = new URLSearchParams(location.search);
+  attachJoystick(ctx.canvas, joystickConfig((key) => controller.get(`controller.${key}`)));
   for (const [id, name] of [[H_MS_DEFAULT, 'MSC_SIP.PCX'], [H_MS_SOUBOJ, 'MSC_X.PCX'], [H_MS_WHO, 'MSC_WHO.PCX'], [H_MS_ZARE, 'MSC_ZARE.PCX']] as const) {
     const image = decodeIfPresent(archive, name, 0);
     if (image) registerCursor(id, imageDataToCanvas(image));

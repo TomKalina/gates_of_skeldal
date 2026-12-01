@@ -4720,7 +4720,7 @@ export function runDungeonView(
   }
 
   function onKeydown(e: KeyboardEvent): void {
-    updateKeyState(e);
+    if (e.isTrusted) updateKeyState(e);
     if (video || teleEffect || virSpin || liana || e.metaKey) return;
     const raw = keyboardCode(e);
     if (!raw) return;
@@ -4729,7 +4729,7 @@ export function runDungeonView(
   }
 
   function onKeyup(e: KeyboardEvent): void {
-    updateKeyState(e);
+    if (e.isTrusted) updateKeyState(e);
   }
 
   function onWheel(e: WheelEvent): void {
