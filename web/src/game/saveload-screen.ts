@@ -1,5 +1,8 @@
 import { drawBitmapText, fontColors, rgb555, textHeight, textWidth, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
-import { BAR_COLOR, drawMessageBox, messageButtonAt, messageKey, openMessageWin, type MessageBox } from '../gui/message-box';
+import { BAR_COLOR } from '../gui/message-box';
+import { domMsEvent, mouseEventType, sendGuiKey, sendGuiMouse } from '../gui/dom-input';
+import { Gui, MS_EVENT_MOUSE_MOVE } from '../gui/gui';
+import { message } from './interfac-gui';
 import { clientToCanvasPoint } from '../platform/canvas-transform';
 import { bar32, drawBorder, highlight, transBar32, zalamovani, type IndexedImage } from '../gui/primitives';
 import { guiButton, texturedWindow } from './shop-screen';
@@ -565,7 +568,8 @@ const CLK_LOAD_MENU = clkLoadMenu(-1, -1);
 export function runLoadMenu(ctx: CanvasRenderingContext2D, assets: LoadMenuAssets, slots: SaveSlot[], texty: (n: number) => string, reader: StoryReader, error: boolean): Promise<string | null> {
   const canvas = ctx.canvas;
   const s = openSaveLoad(SAVELOAD_MENU, slots, texty(75));
-  let box: MessageBox | null = error && assets.bold ? openMessageWin(assets.bold, [texty(79), texty(80)], '', 0, 0) : null;
+  const gui = new Gui(ctx);
+  let box = false;
   let resolve!: (file: string | null) => void;
   const result = new Promise<string | null>((r) => {
     resolve = r;
@@ -575,7 +579,7 @@ export function runLoadMenu(ctx: CanvasRenderingContext2D, assets: LoadMenuAsset
     if (assets.topbarE) ctx.putImageData(assets.topbarE, 0, 0);
     if (assets.desk) ctx.putImageData(assets.desk, 0, 378);
     drawSaveLoad(ctx, s, assets);
-    if (box && assets.bold) drawMessageBox(ctx, box, { font: assets.bold, ...(assets.wintxtr ? { texture: assets.wintxtr } : {}) });
+    if (box) gui.paint('L');
   }
 
   function finish(file: string | null): void {
@@ -596,11 +600,8 @@ export function runLoadMenu(ctx: CanvasRenderingContext2D, assets: LoadMenuAsset
 
   function onKeydown(e: KeyboardEvent): void {
     if (box) {
-      if (messageKey(box, e.key) !== null) {
-        e.preventDefault();
-        box = null;
-        draw();
-      }
+      if (e.key.length === 1 || e.key === 'Enter' || e.key === 'Escape' || e.code === 'Tab') e.preventDefault();
+      sendGuiKey(gui, e);
       return;
     }
     if (e.code === 'Enter' || e.code === 'Escape') e.preventDefault();
@@ -610,8 +611,7 @@ export function runLoadMenu(ctx: CanvasRenderingContext2D, assets: LoadMenuAsset
   function onMouseDown(e: MouseEvent): void {
     const { x, y } = clientToCanvasPoint(canvas, e.clientX, e.clientY);
     if (box) {
-      if (e.button === 0) box.pressed = messageButtonAt(box, x, y);
-      draw();
+      sendGuiMouse(gui, domMsEvent(e.buttons, mouseEventType(e.button, false), x, y));
       return;
     }
     const mask = e.button === 0 ? MS_EVENT_MOUSE_LPRESS : e.button === 2 ? MS_EVENT_MOUSE_RPRESS : 0;
@@ -638,17 +638,17 @@ export function runLoadMenu(ctx: CanvasRenderingContext2D, assets: LoadMenuAsset
 
   function onMouseUp(e: MouseEvent): void {
     saveLoadMouseUp(s);
-    if (!box || e.button !== 0) return;
+    if (!box) return;
     const { x, y } = clientToCanvasPoint(canvas, e.clientX, e.clientY);
-    const pressed = box.pressed;
-    box.pressed = null;
-    if (pressed !== null && messageButtonAt(box, x, y) === pressed) box = null;
-    draw();
+    sendGuiMouse(gui, domMsEvent(e.buttons, mouseEventType(e.button, true), x, y));
   }
 
   function onMouseMove(e: MouseEvent): void {
-    if (box) return;
     const { x, y } = clientToCanvasPoint(canvas, e.clientX, e.clientY);
+    if (box) {
+      sendGuiMouse(gui, domMsEvent(e.buttons, MS_EVENT_MOUSE_MOVE, x, y));
+      return;
+    }
     if (saveLoadMouseMove(s, x, y, assets.font6, reader)) draw();
   }
 
@@ -667,5 +667,12 @@ export function runLoadMenu(ctx: CanvasRenderingContext2D, assets: LoadMenuAsset
   ctx.fillStyle = '#000';
   ctx.fillRect(0, 0, 640, 480);
   draw();
+  if (error && assets.bold) {
+    box = true;
+    message(gui, assets.bold, assets.wintxtr, [texty(79), texty(80)], '', 0, 0, () => {
+      box = false;
+      draw();
+    });
+  }
   return result;
 }

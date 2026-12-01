@@ -72,7 +72,8 @@ const MAGLOB_BEFOREBATTLE = 9;
 const MOB_LIVE_FLAG = 0x80;
 const EX_ALWAYS_MINIMAP = 256;
 import { changeTurnGui, changeZoomGui, defaultSettings, doSetupChange, newSetupWindow, TIMERSPEED, unwireSetupGui, type GameSettings, type SetupAssets } from './setup-screen';
-import { animateCheckbox, askSaveWindow, openMessageWin, smlouvatWindow } from './interfac-gui';
+import { animateCheckbox, askSaveWindow, message as runMessage, smlouvatWindow } from './interfac-gui';
+import { keyboardCode } from '../gui/dom-input';
 import { applyBytes, Gui, MS_EVENT_MOUSE_LPRESS as GUI_LPRESS, MS_EVENT_MOUSE_LRELEASE as GUI_LRELEASE, MS_EVENT_MOUSE_MOVE as GUI_MOVE, MS_EVENT_MOUSE_MPRESS as GUI_MPRESS, MS_EVENT_MOUSE_MRELEASE as GUI_MRELEASE, MS_EVENT_MOUSE_RPRESS as GUI_RPRESS, MS_EVENT_MOUSE_RRELEASE as GUI_RRELEASE, type GuiEventProc, type GuiMsg, type GuiWindow, type MsEvent } from '../gui/gui';
 import { E_KEYBOARD as GUI_E_KEYBOARD, E_MOUSE as GUI_E_MOUSE, E_TIMER as GUI_E_TIMER, type EvProc } from '../gui/event-tree';
 import { BOTT_Y, drawBottText, MSG_DELAY } from './status-line';
@@ -1788,37 +1789,12 @@ export function runDungeonView(
       return;
     }
     muteAllTracks();
-    const upperKeys = keys.toUpperCase();
-    const messageKeyboard = (m: GuiMsg): void => {
-      if (m.msg !== GUI_E_KEYBOARD) return;
-      const code = (m.key ?? 0) & 0xff;
-      if (code === 0) return;
-      const ch = String.fromCharCode(code).toUpperCase();
-      const key = code === 13 ? def : code === 27 ? canc : upperKeys.indexOf(ch);
-      if (key !== -1) {
-        gui.gotoControl(key);
-        gui.terminateGui();
-      }
-    };
-    const messageMouse = (m: GuiMsg): void => {
-      if (m.msg === GUI_E_MOUSE && m.ms && m.ms.eventType & GUI_RPRESS) {
-        gui.gotoControl(canc);
-        gui.terminateGui();
-        m.msg = -1;
-      }
-    };
-    const win = openMessageWin(gui, chrome.bold, chrome.wintxtr, texts);
-    const m: MessageState = { win, done, outer: messageBox };
-    messageBox = m;
-    gui.tree.add(GUI_E_KEYBOARD, messageKeyboard);
-    gui.tree.add(GUI_E_MOUSE, messageMouse);
-    gui.escape(() => {
-      const id = gui.oAktual ? gui.oAktual.id : 0;
-      gui.tree.remove(GUI_E_KEYBOARD, messageKeyboard);
-      gui.tree.remove(GUI_E_MOUSE, messageMouse);
-      gui.closeCurrent();
-      closeMessage(m, id);
+    let m: MessageState | null = null;
+    const win = runMessage(gui, chrome.bold, chrome.wintxtr, texts, keys, def, canc, (id) => {
+      if (m) closeMessage(m, id);
     });
+    m = { win, done, outer: messageBox };
+    messageBox = m;
   }
 
   function closeMessage(m: MessageState, id: number): void {
@@ -1860,45 +1836,6 @@ export function runDungeonView(
   function msEventOf(e: MouseEvent, eventType: number): MsEvent {
     const p = canvasPoint(e);
     return { eventType, x: Math.floor(p.x), y: Math.floor(p.y), tl1: (e.buttons & 1) !== 0, tl2: (e.buttons & 2) !== 0, tl3: (e.buttons & 4) !== 0 };
-  }
-
-  function keyboardCode(e: KeyboardEvent): number {
-    switch (e.code) {
-      case 'Tab':
-        return e.key === 'Unidentified' ? 0x0f00 : 0x0f09;
-      case 'Enter':
-      case 'NumpadEnter':
-        return 0x1c0d;
-      case 'Escape':
-        return 0x011b;
-      case 'Backspace':
-        return 0x0e08;
-      case 'ArrowRight':
-        return 0x4d00;
-      case 'ArrowLeft':
-        return 0x4b00;
-      case 'ArrowUp':
-        return 0x4800;
-      case 'ArrowDown':
-        return 0x5000;
-      case 'Delete':
-        return 0x5300;
-      case 'Home':
-        return 0x4700;
-      case 'End':
-        return 0x4f00;
-      case 'PageUp':
-        return 0x4900;
-      case 'PageDown':
-        return 0x5100;
-    }
-    const f = /^F(\d+)$/.exec(e.code);
-    if (f) return (58 + Number(f[1])) << 8;
-    if ([...e.key].length === 1) {
-      const c = e.key.charCodeAt(0);
-      return c < 0x100 ? c : 0xa0;
-    }
-    return 0;
   }
 
   function msClickerProc(m: GuiMsg): void {

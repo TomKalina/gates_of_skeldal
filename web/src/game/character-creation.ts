@@ -23,7 +23,9 @@ import { faceThumbnail as sharedFaceThumbnail, imageDataToCanvas } from './portr
 import { hotspotAt, type HotspotMask } from '../gui/hotspot-mask';
 import { drawAlignedText, drawBitmapText, fontColors, rgb555, textWidth, transBar, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
 import { drawPartyBar, PARTY_SLOT, type PartyBarMember } from './party-bar';
-import { drawMessageBox, messageButtonAt, messageKey, openMessageWin, type MessageBox } from '../gui/message-box';
+import { domMsEvent, mouseEventType, sendGuiKey, sendGuiMouse } from '../gui/dom-input';
+import { Gui, MS_EVENT_MOUSE_MOVE } from '../gui/gui';
+import { message } from './interfac-gui';
 import type { IndexedImage } from '../gui/primitives';
 import { effectShow } from '../gui/effect-show';
 import { drawStatsSheet, plusButtonRects } from './chargen-sheet';
@@ -200,7 +202,8 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
   let delMode = false;
   let wasEnter = false;
   let saveValues = Array.from({ length: MAX_PARTY_SIZE }, () => ({ angle: 0, radius: 0 }));
-  let box: { box: MessageBox; done: (yes: boolean) => void } | null = null;
+  const gui = new Gui(ctx);
+  let box = false;
   let disposed = false;
   const texty = (n: number, fallback = ''): string => assets.texts?.get(n) ?? fallback;
 
@@ -671,7 +674,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     // select), so it must read as clickable there too.
     const canErase = !(bDisables & 4);
     drawButtons([canAccept, canStart, canErase, true]);
-    if (box && assets.bold) drawMessageBox(ctx, box.box, { font: assets.bold, ...(assets.wintxtr ? { texture: assets.wintxtr } : {}) });
+    if (box) gui.paint('C');
   }
 
   function barSlots(): number[] {
@@ -831,16 +834,12 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
       done(window.confirm(text));
       return;
     }
-    box = { box: openMessageWin(assets.bold, [text, texty(114, 'Ano'), texty(115, 'Ne')], texty(118, 'AN'), 0, 1), done };
-    draw();
-  }
-
-  function closeBox(id: number): void {
-    const b = box;
-    if (!b) return;
-    box = null;
-    draw();
-    b.done(id === 0);
+    box = true;
+    message(gui, assets.bold, assets.wintxtr, [text, texty(114, 'Ano'), texty(115, 'Ne')], texty(118, 'AN'), 0, 1, (id) => {
+      box = false;
+      draw();
+      done(id === 0);
+    });
   }
 
   function viewAnother(x: number): void {
@@ -866,11 +865,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
   function onMouseDown(e: MouseEvent): void {
     const { x, y } = clientToCanvasPoint(canvas, e.clientX, e.clientY);
     if (box) {
-      if (e.button === 2) closeBox(box.box.canc);
-      else if (e.button === 0) {
-        box.box.pressed = messageButtonAt(box.box, x, y);
-        draw();
-      }
+      sendGuiMouse(gui, domMsEvent(e.buttons, mouseEventType(e.button, false), x, y));
       return;
     }
     if (e.button === 2) {
@@ -931,6 +926,11 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
   }
 
   function onMouseMove(e: MouseEvent): void {
+    if (box) {
+      const p = clientToCanvasPoint(canvas, e.clientX, e.clientY);
+      sendGuiMouse(gui, domMsEvent(e.buttons, MS_EVENT_MOUSE_MOVE, p.x, p.y));
+      return;
+    }
     if (!dragging) return;
     const { x, y } = clientToCanvasPoint(canvas, e.clientX, e.clientY);
     updateWheelFromPoint(x, y);
@@ -938,23 +938,15 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
 
   function onMouseUp(e: MouseEvent): void {
     dragging = false;
-    if (!box || e.button !== 0) return;
+    if (!box) return;
     const { x, y } = clientToCanvasPoint(canvas, e.clientX, e.clientY);
-    const id = messageButtonAt(box.box, x, y);
-    if (id !== null && id === box.box.pressed) closeBox(id);
-    else {
-      box.box.pressed = null;
-      draw();
-    }
+    sendGuiMouse(gui, domMsEvent(e.buttons, mouseEventType(e.button, true), x, y));
   }
 
   function onKeydown(e: KeyboardEvent): void {
     if (box) {
-      const id = messageKey(box.box, e.key);
-      if (id !== null) {
-        e.preventDefault();
-        closeBox(id);
-      }
+      if (e.key.length === 1 || e.key === 'Enter' || e.key === 'Escape' || e.code === 'Tab') e.preventDefault();
+      sendGuiKey(gui, e);
       return;
     }
     const font = assets.fonts?.font6;

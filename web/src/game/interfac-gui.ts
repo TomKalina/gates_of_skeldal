@@ -1,7 +1,7 @@
 import { drawAlignedText, fontColors, rgb555, textHeight, textWidth, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
 import { button, defBorder, inputLine, label } from '../gui/basic-objects';
-import { E_MOUSE } from '../gui/event-tree';
-import { E_LOST_FOCUS, flatColor, type Gui, type GuiEventProc, type GuiObject, type GuiObjectClass, type GuiWindow } from '../gui/gui';
+import { E_KEYBOARD, E_MOUSE } from '../gui/event-tree';
+import { E_LOST_FOCUS, flatColor, MS_EVENT_MOUSE_RPRESS, type Gui, type GuiMsg, type GuiEventProc, type GuiObject, type GuiObjectClass, type GuiWindow } from '../gui/gui';
 import { BAR_COLOR, MES_MAXSIZE } from '../gui/message-box';
 import { putIndexed, texturedBar, transBar32, zalamovani, type Ctl3d, type IndexedImage } from '../gui/primitives';
 
@@ -72,6 +72,39 @@ export function openMessageWin(gui: Gui, font: BitmapFont, tex: IndexedImage | u
   }
   gui.redrawWindow();
   return w;
+}
+
+export function message(gui: Gui, font: BitmapFont, tex: IndexedImage | undefined, texts: readonly string[], keys: string, def: number, canc: number, done: (id: number) => void): GuiWindow {
+  const upperKeys = keys.toUpperCase();
+  const messageKeyboard = (m: GuiMsg): void => {
+    if (m.msg !== E_KEYBOARD) return;
+    const code = (m.key ?? 0) & 0xff;
+    if (code === 0) return;
+    const ch = String.fromCharCode(code).toUpperCase();
+    const key = code === 13 ? def : code === 27 ? canc : upperKeys.indexOf(ch);
+    if (key !== -1) {
+      gui.gotoControl(key);
+      gui.terminateGui();
+    }
+  };
+  const messageMouse = (m: GuiMsg): void => {
+    if (m.msg === E_MOUSE && m.ms && m.ms.eventType & MS_EVENT_MOUSE_RPRESS) {
+      gui.gotoControl(canc);
+      gui.terminateGui();
+      m.msg = -1;
+    }
+  };
+  const win = openMessageWin(gui, font, tex, texts);
+  gui.tree.add(E_KEYBOARD, messageKeyboard);
+  gui.tree.add(E_MOUSE, messageMouse);
+  gui.escape(() => {
+    const id = gui.oAktual ? gui.oAktual.id : 0;
+    gui.tree.remove(E_KEYBOARD, messageKeyboard);
+    gui.tree.remove(E_MOUSE, messageMouse);
+    gui.closeCurrent();
+    done(id);
+  });
+  return win;
 }
 
 export function smlouvatWindow(gui: Gui, font: BitmapFont, tex: IndexedImage | undefined, texty: (n: number) => string, cena: number, inputEvent: GuiEventProc): GuiWindow {
