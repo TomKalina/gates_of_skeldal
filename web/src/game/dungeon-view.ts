@@ -19,7 +19,7 @@ import { aPass, aTouch, buildPlayerMap, callMacro, canStepSide, checkPlayersPlac
 import { applyMobState, applyScriptState, capturePristine, deserializeStore, loadMapState, saveMapState, serializeStore, type MapStore, type Pristine } from './map-state';
 import { FLY_DESTROY, FLY_IN_FLY, FLY_NEDULEZITA, FLY_NEHMOTNA } from './fly';
 import { parseLegacyMobTable, parseMobPlacements, type Mob } from './mobs';
-import { calcMobs, calcSpecTextures, checkAllMobs, loadEnemies, mobAlter, spreadNoise, type MobWorld } from './mob-world';
+import { calcMobs, calcSpecTextures, checkAllMobs, loadEnemies, mobAlter, spreadNoise, stopMob, type MobWorld } from './mob-world';
 import { AC, addPcAction, addThrow, battleTick, createBattle, endMoving, moverCanStep, moverStepped, nextFighterUser, startBattle, type Battle } from './battle';
 import { buildFlyMap, calcFly, throwFly, type Fly, type FlyContext } from './fly';
 import { createFighter, fighterToCharacter, recalcFighter, weightDefect, type Fighter } from './fighters';
@@ -1572,7 +1572,9 @@ export function runDungeonView(
         draw();
         return true;
       }
-      if ((e.code === 'ArrowUp' || e.code === 'ArrowDown') && !moverCanStep(b)) return true;
+      if (['ArrowUp', 'ArrowDown', 'KeyW', 'KeyS', 'KeyA', 'KeyD', 'End', 'PageDown'].includes(e.code) || (e.ctrlKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight'))) {
+        if (!moverCanStep(b)) return true;
+      }
       return false;
     }
     if (b.phase !== 'programming') return true;
@@ -1612,6 +1614,7 @@ export function runDungeonView(
   }
 
   let boatSprite = false;
+  let seeMonster = false;
 
   function draw(): void {
     drawScreen();
@@ -2484,6 +2487,7 @@ export function runDungeonView(
     const viewDirection = magicState.halucination ? magicState.halDir : shown.direction;
     const mw = mobWorld;
     const players = scenePlayers(shown.sector);
+    seeMonster = false;
     if (setBlind() && !endGame) frame.fill(0);
     else
       renderScene(frame, {
@@ -2500,7 +2504,14 @@ export function runDungeonView(
         trueSeeing: magicState.trueSeeing,
         showLives: magicState.showLives,
         label: drawSceneLabel,
-        ...(mw ? { onMob: (i: number) => checkMobStoned(mw, i) } : {}),
+        ...(mw
+          ? {
+              onMob: (i: number) => {
+                checkMobStoned(mw, i);
+                if (~(mw.mobs[i]?.vlajky ?? MOB_PASSABLE) & MOB_PASSABLE) seeMonster = true;
+              },
+            }
+          : {}),
       });
     if (spellAnim) klicovaniAnm(frame.pixels, VIEW_WIDTH, spellAnim.player.buffer, spellAnim.mirror);
     frameImage.data.set(frame.toRgba(VIEW_HEIGHT));
@@ -3352,6 +3363,10 @@ export function runDungeonView(
       onRuneMouseDown(e, x, y);
       return;
     }
+    if (e.button === 2 && rectContains(VIEWPORT, x, y) && battle?.phase !== 'moving') {
+      clkFlyCursor(x, y - VIEWPORT.y);
+      return;
+    }
     if (battle && battle.phase !== 'moving') {
       if (battle.phase === 'programming' && e.button === 0) {
         const d = battleMaskAt(x, y);
@@ -3594,8 +3609,13 @@ export function runDungeonView(
       draw();
       return;
     }
+    const [ex1, ey1, ex2, ey2] = ARROWS_CLK[6];
+    if (e.button === 0 && x >= ex1 && x <= ex2 && y >= ey1 && y <= ey2) {
+      onKeydown(new KeyboardEvent('keydown', { code: 'Enter', key: 'Enter' }));
+      return;
+    }
     for (const [button, area] of ARROW_BUTTONS) {
-      if (rectContains(area, x, y)) {
+      if (e.button === 0 && rectContains(area, x, y)) {
         applyArrow(button);
         return;
       }
@@ -3670,6 +3690,16 @@ export function runDungeonView(
     id--;
     startDialog(mw.mobs[id]!.dialog, id);
     return true;
+  }
+
+  function clkFlyCursor(xr: number, yr: number): void {
+    if (spellCast) {
+      spellCast = false;
+      draw();
+      return;
+    }
+    if (yr > 180) applyArrow(xr > 480 ? 'strafeRight' : xr < 160 ? 'strafeLeft' : 'back');
+    else applyArrow(xr > 480 ? 'turnRight' : xr < 160 ? 'turnLeft' : 'forward');
   }
 
   function applyArrow(button: ArrowButton): void {
@@ -3812,6 +3842,19 @@ export function runDungeonView(
   // exact side/direction right after a successful step through it (see
   // dungeon.ts's passageTextTrigger) — shown via the same bottom-bar
   // statusText every other in-view message already uses.
+  function strafe(smer: number): void {
+    const dir = ((state.direction + smer) & 3) as DungeonState['direction'];
+    attemptStep(dir, (s) => stepToward(s, dir));
+  }
+
+  function enforceStartBattle(): void {
+    if (!mobWorld || battle || !seeMonster) return;
+    for (const m of mobWorld.mobs) if (m.vlajky & MOB_LIVE_FLAG) stopMob(mobWorld, m);
+    mobWorld.battle = true;
+    const h = party.find((p) => p.lives !== 0 && (p.groupnum ?? 1) === curGroup) ?? party[0];
+    mobWorld.attSector = h?.sektor ?? state.sector;
+  }
+
   function attemptStep(dir: DungeonState['direction'], step: (s: DungeonState) => DungeonState): void {
     if (script) {
       scriptStep((dir - state.direction + 4) % 4);
@@ -4051,17 +4094,47 @@ export function runDungeonView(
         e.preventDefault();
         openAutomap();
         return;
+      case 'KeyW':
       case 'ArrowUp':
         attemptStep(state.direction, stepForward);
         return;
+      case 'KeyS':
       case 'ArrowDown':
         attemptStep(behind(state.direction), stepBackward);
         return;
-      case 'ArrowLeft':
+      case 'KeyA':
+      case 'End':
+        strafe(3);
+        return;
+      case 'KeyD':
+      case 'PageDown':
+        strafe(1);
+        return;
+      case 'KeyQ':
         turn('turnLeft');
         return;
-      case 'ArrowRight':
+      case 'KeyE':
         turn('turnRight');
+        return;
+      case 'ArrowLeft':
+        if (e.ctrlKey) strafe(3);
+        else turn('turnLeft');
+        return;
+      case 'ArrowRight':
+        if (e.ctrlKey) strafe(1);
+        else turn('turnRight');
+        return;
+      case 'Space':
+        e.preventDefault();
+        scriptTouch();
+        if (battle?.phase === 'moving') {
+          endMoving(battle);
+          draw();
+        }
+        return;
+      case 'Enter':
+      case 'NumpadEnter':
+        enforceStartBattle();
         return;
       case 'KeyI':
         openInventory(selected);
@@ -4092,7 +4165,7 @@ export function runDungeonView(
         draw();
         return;
       }
-      case 'KeyG':
+      case 'KeyX':
       case 'Insert':
         if (!encounter) {
           groupAllNow();
