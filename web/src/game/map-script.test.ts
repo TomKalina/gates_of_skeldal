@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { SD_PLAY_IMPS, SD_PRIM_FORV, SD_PRIM_VIS, SD_SEC_VIS, type DungeonMap, type MapSector, type MapSide } from '../formats/map-file';
 import { computeAttributeRanges } from './attribute-wheel';
 import { createFighter, type Fighter } from './fighters';
+import { parseItem } from './items';
 import { loadMacros, MA, MC, type MacroLoadLevel, type MacroSound } from './macros';
 import {
   A_CLOSE_TELEPORT,
@@ -10,6 +11,7 @@ import {
   A_OPEN_CLOSE,
   A_OPEN_TELEPORT,
   aPass,
+  mapIdentifyLines,
   aTouch,
   buildPlayerMap,
   doItemsSpecs,
@@ -575,5 +577,23 @@ describe('do_items_specs', () => {
     s.host.held = [1];
     doItemsSpecs(s);
     expect(s.host.held).toEqual([1]);
+  });
+});
+
+describe('mapIdentifyLines', () => {
+  it('formats the item description lines of map_identify', () => {
+    const it0 = { ...parseItem(new Uint8Array(512)), jmeno: 'Mec', hmotnost: 2, nosnost: 5 };
+    it0.zmeny = new Array<number>(24).fill(0);
+    it0.zmeny[0] = 3;
+    it0.zmeny[1] = 4;
+    it0.zmeny[16] = -1;
+    it0.zmeny[20] = 1;
+    it0.zmeny[21] = 2;
+    it0.zmeny[23] = 0b101;
+    const texty = new Map<number, string>([
+      [210, 'Jmeno: %s'], [211, 'Vaha %d %s'], [212, 'Nosnost %d'], [213, 'Sila %d-%d'], [229, 'Regen %s'], [233, 'Zivel %s'],
+      [234, 'plus'], [235, 'minus'], [236, 'lehke'], [237, 'tezke'], [24, 'Zeme'], [240, 'Kouzlo A'], [242, 'Kouzlo C'],
+    ]);
+    expect(mapIdentifyLines(it0, (i) => texty.get(i))).toEqual(['Jmeno: Mec', 'Vaha 4 lehke', 'Nosnost 5', 'Sila 3-4', 'Regen minus', 'Zivel 1', 'Zivel Zeme', 'Kouzlo A', 'Kouzlo C']);
   });
 });

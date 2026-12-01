@@ -4610,6 +4610,14 @@ export function runDungeonView(
       return done;
     },
     fireball: scriptFireball,
+    identify: (lines) => {
+      if (!chrome.ramecek || !chrome.bold) return;
+      const ys = lines.length * 10 + 10;
+      const x = 320 - 200;
+      const y = 240 - Math.trunc(ys / 2);
+      createFrame(ctx, chrome.ramecek, x, y, 400, ys, true);
+      lines.forEach((line, i) => drawBitmapText(ctx, chrome.bold!, line, x + 5, y + 5 + i * 10, fontColors(0)));
+    },
     dialog: (dialog, mob) => startDialog(dialog, mob),
     shop: (shopId) => enterShop(shopId),
     spin: () => {

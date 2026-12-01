@@ -34,6 +34,9 @@ import {
   type MacroWound,
 } from './macros';
 import { MOB_START } from './mobs';
+
+const VLS_MGSIL_H = 20;
+const VLS_MGZIVEL = 21;
 import { onMap } from './groups';
 import { addSpecTexture, labyrinthFindPath, MOB_LIVE, MOB_MOBILE, MOB_WALK, type MobWorld, type Rnd } from './mob-world';
 
@@ -171,7 +174,7 @@ export interface MapScriptHost {
   rune?(rune: number, item: number): void;
   playAnim?(name: string, cls: number): Promise<void> | void;
   music?(trackdef: string): void;
-  identify?(): boolean;
+  identify?(lines: string[]): void;
   teleportMob?(mob: number): void;
   teleportEffect?(effect: boolean): boolean;
   curGroup?(): number;
@@ -854,10 +857,44 @@ function callMapEvent(s: MapScript, eventNumber: number, sector: number, value: 
     case 3:
       return mapLiana(s);
     case 4:
-      return s.host.identify?.() ?? false;
+      return mapIdentify(s);
     default:
       return false;
   }
+}
+
+function cSprintf(fmt: string, args: readonly (number | string)[]): string {
+  let k = 0;
+  return fmt.replace(/%([-+ 0#]*\d*)([dis%])/g, (_m, _f: string, conv: string) => (conv === '%' ? '%' : String(args[k++] ?? (conv === 's' ? '' : 0))));
+}
+
+export function mapIdentifyLines(it: ItemDef, texty: (index: number) => string | undefined): string[] {
+  const ls: string[] = [];
+  const t = (i: number) => texty(i) ?? '';
+  ls.push(cSprintf(t(210), [it.jmeno]));
+  ls.push(cSprintf(t(211), [it.hmotnost * 2, it.hmotnost > 0 && it.hmotnost < 3 ? t(236) : t(237)]));
+  if (it.nosnost) ls.push(cSprintf(t(212), [it.nosnost]));
+  for (let i = 0; i < 21; i++) {
+    const fmt = texty(213 + i);
+    if (!it.zmeny[i] || fmt === undefined) continue;
+    if (i === VLS.HPREG || i === VLS.MPREG || i === VLS.VPREG) ls.push(cSprintf(fmt, [it.zmeny[i]! > 0 ? t(234) : t(235)]));
+    else ls.push(cSprintf(fmt, [it.zmeny[i]!, it.zmeny[i + 1] ?? 0]));
+  }
+  if (it.zmeny[VLS_MGSIL_H]) ls.push(cSprintf(t(233), [t(22 + (it.zmeny[VLS_MGZIVEL] ?? 0))]));
+  for (let i = 0; i < 16; i++) {
+    const line = texty(i + 240);
+    if ((it.zmeny[VLS.KOUZLA] ?? 0) & (1 << i) && line !== undefined) ls.push(line);
+  }
+  return ls;
+}
+
+function mapIdentify(s: MapScript): boolean {
+  const picked = s.host.picked();
+  if (!picked) return false;
+  const it = s.items[picked[0]! - 1];
+  if (!it) return false;
+  s.host.identify?.(mapIdentifyLines(it, (i) => s.systemTexts.get(i)));
+  return true;
 }
 
 function mapTeleport(s: MapScript, sector: number, target: number): boolean {
