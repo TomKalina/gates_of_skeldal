@@ -46,6 +46,7 @@ export interface Battle {
   weaponRunning?: () => boolean;
   animFrames: number;
   pendingAttack: { p: Fighter; mob: number; chaos: number; bonus: number; ruka: number; it: ItemDef; hitpos: number } | null;
+  fear: { p: Fighter; cesta: number[]; i: number; wf: number; until: number; waiting: boolean } | null;
   onRoundEnd?: () => void;
   buildPlayerMap?: () => void;
   onMagic?: () => void;
@@ -89,6 +90,7 @@ export function createBattle(world: MobWorld): Battle {
     noArrows: -1,
     animFrames: 0,
     pendingAttack: null,
+    fear: null,
   };
 }
 
@@ -469,6 +471,7 @@ function runPlayerAction(b: Battle, index: number): 'repeat' | 'done' {
     const items = b.world.combat!.items;
     if (p.vlastnosti[VLS.KOUZLA]! & SPL_FEAR && strachPostavy(b, p)) {
       b.world.motion = true;
+      if (b.fear) return 'done';
     } else if (b.groupFlee) {
       b.groupFlee = false;
       groupFleeStart(b, p);
@@ -516,11 +519,17 @@ function runPlayerAction(b: Battle, index: number): 'repeat' | 'done' {
         break;
     }
   }
+  finishPlayerAction(b, p);
+  return 'done';
+}
+
+function finishPlayerAction(b: Battle, p: Fighter): void {
   b.world.motion = true;
   p.cursor++;
   p.programovano--;
-  return 'done';
 }
+
+export const FEAR_STEP_MS = 200;
 
 export function strachPostavy(b: Battle, p: Fighter): boolean {
   const world = b.world;
@@ -545,17 +554,44 @@ export function strachPostavy(b: Battle, p: Fighter): boolean {
   labyrinthFindPath(world, p.sektor, 65535, SD_PLAY_IMPS, valid);
   const cesta = labyrinthFindPath(world, p.sektor, last, SD_PLAY_IMPS, valid);
   if (!cesta || !cesta.length) return false;
-  for (let i = 0; i < 6 && i < cesta.length && p.kondice; i++) {
+  b.fear = { p, cesta, i: 0, wf, until: 0, waiting: false };
+  fearSteps(b);
+  return true;
+}
+
+export function fearTick(b: Battle): boolean {
+  const f = b.fear;
+  if (!f) return true;
+  if (!fearSteps(b)) return false;
+  finishPlayerAction(b, f.p);
+  return true;
+}
+
+export function fearSteps(b: Battle): boolean {
+  const f = b.fear;
+  if (!f) return true;
+  const { p, cesta } = f;
+  const map = b.world.map;
+  for (;;) {
+    if (f.waiting) {
+      if (b.clock && b.clock() < f.until) return false;
+      f.waiting = false;
+      p.kondice -= f.wf;
+      f.i++;
+    }
+    if (!(f.i < 6 && f.i < cesta.length && p.kondice)) break;
     let dir = 0;
-    while (dir < 4 && map.sectors[p.sektor]?.stepNext[dir] !== cesta[i]) dir++;
+    while (dir < 4 && map.sectors[p.sektor]?.stepNext[dir] !== cesta[f.i]) dir++;
     p.direction = dir;
-    p.sektor = cesta[i]!;
+    p.sektor = cesta[f.i]!;
     b.buildPlayerMap?.();
     prejdiNaPohled(b, p);
-    p.kondice -= wf;
+    f.until = b.clock ? b.clock() + FEAR_STEP_MS : 0;
+    f.waiting = true;
   }
   p.cursor += p.programovano - 1;
   p.programovano = 1;
+  b.fear = null;
   return true;
 }
 
@@ -659,6 +695,10 @@ export function battleTick(b: Battle): StepResult {
     return {};
   }
   if (b.phase !== 'running') return {};
+  if (b.fear) {
+    fearTick(b);
+    return {};
+  }
   world.motion = false;
   calcFly(flyContext(b));
   world.mobs.forEach((m, i) => {

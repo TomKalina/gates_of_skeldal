@@ -20,7 +20,7 @@ import { applyMobState, applyScriptState, capturePristine, deserializeStore, loa
 import { FLY_DESTROY, FLY_IN_FLY, FLY_NEDULEZITA, FLY_NEHMOTNA } from './fly';
 import { parseLegacyMobTable, parseMobPlacements, type Mob } from './mobs';
 import { calcMobs, calcSpecTextures, checkAllMobs, loadEnemies, mobAlter, spreadNoise, stopMob, type MobWorld } from './mob-world';
-import { AC, addPcAction, addThrow, battleTick, createBattle, endMoving, moverCanStep, moverStepped, nextFighterUser, startBattle, type Battle } from './battle';
+import { AC, addPcAction, addThrow, battleTick, createBattle, endMoving, fearTick, moverCanStep, moverStepped, nextFighterUser, startBattle, type Battle } from './battle';
 import { buildFlyMap, calcFly, throwFly, type Fly, type FlyContext } from './fly';
 import { createFighter, fighterToCharacter, recalcFighter, weightDefect, type Fighter } from './fighters';
 import { addSleepTicks, endSleep, realRegeneration, REGEN_TIMER, sleepStep, startSleep, tickTack, type RegenHost, type SleepHost, type SleepState, type SurvivalContext } from './survival';
@@ -4324,6 +4324,13 @@ export function runDungeonView(
   function tickLoop(now: number): void {
     animationFrameId = requestAnimationFrame(tickLoop);
     if (video) return;
+    if (battle?.fear) {
+      fearTick(battle);
+      battleView();
+      syncFighters();
+      draw();
+      return;
+    }
     if (saveLoad) {
       if (saveLoad.hold && now - lastHoldAt >= (25 * settings.timerspeed) / TIMERSPEED) {
         lastHoldAt = now;
@@ -6334,6 +6341,7 @@ export function runDungeonView(
         world: () => scriptWorld,
         party: () => party,
         state: () => state,
+        battle: () => battle,
         draw,
       },
     });
