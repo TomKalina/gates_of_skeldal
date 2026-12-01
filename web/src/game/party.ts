@@ -55,6 +55,7 @@ export interface Character {
   direction?: number;
   inmap?: string;
   dostal?: number;
+  utek?: number;
   bonusZbrani?: readonly number[];
   weaponExpy?: readonly number[];
   spell?: boolean;

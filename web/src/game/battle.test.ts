@@ -225,3 +225,26 @@ describe('levels and death', () => {
     expect(f.groupnum).toBe(0);
   });
 });
+
+describe('konec_kola dead stoned members', () => {
+  it('drops dead stoned members and packs the rest like the postavy memcpy', async () => {
+    const { removeDeadStoned } = await import('./battle');
+    const { SPL_STONED } = await import('./fighters');
+    const { VLS } = await import('./inventory');
+    const mk = (index: number, lives: number, kouzla: number) => ({ index, lives, vlastnosti: Object.assign(new Array<number>(30).fill(0), { [VLS.KOUZLA]: kouzla }) }) as unknown as Fighter;
+    const list = [mk(0, 5, 0), mk(1, 0, SPL_STONED), mk(2, 0, 0), mk(3, 3, SPL_STONED)];
+    removeDeadStoned(list);
+    expect(list.map((f) => [f.index, f.lives])).toEqual([[0, 5], [1, 0], [2, 3]]);
+  });
+});
+
+describe('utek after battle', () => {
+  it('keeps the flee counter on the character like THUMAN.utek', async () => {
+    const { fighterToCharacter } = await import('./fighters');
+    const f = createFighter(hero('A', {}), 0, []);
+    f.utek = 7;
+    const c = fighterToCharacter(f);
+    expect(c.utek).toBe(7);
+    expect(createFighter(c, 0, []).utek).toBe(7);
+  });
+});

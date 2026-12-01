@@ -1,6 +1,6 @@
 import { vypocetZasahu } from './combat';
 import { calcFly, mobShoot, shootArrow, throwDagger, throwFly, type FlyContext } from './fly';
-import { getAp, playerCheckDeath, recalcFighter, selectWeapon, SPL_INVIS, weaponBonus, weightDefect, type Fighter, type HumAction } from './fighters';
+import { getAp, playerCheckDeath, recalcFighter, selectWeapon, SPL_INVIS, SPL_STONED, weaponBonus, weightDefect, type Fighter, type HumAction } from './fighters';
 import { destroyItems, duplicItem } from './map-script';
 import { pomalaRegeneracePostavy } from './survival';
 import { PO, VLS } from './inventory';
@@ -433,6 +433,18 @@ function endRound(b: Battle): void {
   }
   autoGroup(b);
   b.onRoundEnd?.();
+  removeDeadStoned(b.world.combat!.fighters);
+}
+
+export function removeDeadStoned(list: Fighter[]): void {
+  let j = 0;
+  for (const h of list) {
+    if (h.lives || ~h.vlastnosti[VLS.KOUZLA]! & SPL_STONED) {
+      h.index = j;
+      list[j++] = h;
+    }
+  }
+  list.length = j;
 }
 
 export function battleOver(b: Battle): 0 | 1 | 2 {
