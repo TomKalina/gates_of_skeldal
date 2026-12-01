@@ -71,6 +71,22 @@ describe('runMacros', () => {
     expect(h.log).toEqual([2]);
   });
 
+  it('waits for a video before running the rest of the list like ma_play_anim', async () => {
+    const t = loadMacros(file([[4, [text(MA.TEXTG, 1, 1), [...gen(MA.PLAYA, 1), ...new Array<number>(20).fill(0)], text(MA.TEXTG, 1, 2)]]]));
+    let release!: () => void;
+    const video = new Promise<void>((r) => (release = r));
+    const resumed: string[] = [];
+    const h = host({ resume: (run) => { resumed.push('in'); run(); resumed.push('out'); } });
+    h.exec = (a) => (a.action === MA.PLAYA ? (h.log.push(-MA.PLAYA), { wait: video }) : void h.log.push(textIndex(a)));
+    runMacros(t, new Uint8Array(t.count), 4, 1, h);
+    expect(h.log).toEqual([1, -MA.PLAYA]);
+    release();
+    await video;
+    await Promise.resolve();
+    expect(h.log).toEqual([1, -MA.PLAYA, 2]);
+    expect(resumed).toEqual(['in', 'out']);
+  });
+
   it('respects once and cancel', () => {
     const t = loadMacros(
       file([[4, [[...gen(MA.SOUND, 1, false, true)], gen(MA.GEN, 1, true), text(MA.TEXTG, 1, 7)]]]),

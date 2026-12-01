@@ -169,7 +169,7 @@ export interface MapScriptHost {
   bookScroll?(name: string, pos: number): void;
   fx?(where: number): void;
   rune?(rune: number, item: number): void;
-  playAnim?(name: string, cls: number): void;
+  playAnim?(name: string, cls: number): Promise<void> | void;
   music?(trackdef: string): void;
   identify?(): boolean;
   teleportMob?(mob: number): void;
@@ -298,7 +298,13 @@ export function callMacroEx(s: MapScript, side: number, flags: number, runAt: nu
   const saved = s.trigGroup;
   if (flags & (MC.PASSSUC | MC.PASSFAIL | MC.EXIT)) buildTrigGroup(s, TRIG_GROUP, 0);
   else buildTrigGroup(s, TRIG_SECTOR, side);
-  runMacros(s.macros, s.states, side, flags, macroHost(s, flags), runAt);
+  const trig = s.trigGroup;
+  runMacros(s.macros, s.states, side, flags, { ...macroHost(s, flags), resume: (run) => {
+    const before = s.trigGroup;
+    s.trigGroup = trig;
+    run();
+    s.trigGroup = before;
+  } }, runAt);
   s.trigGroup = saved;
 }
 
@@ -354,7 +360,7 @@ function haveItem(s: MapScript, item: number): boolean {
   });
 }
 
-function execMacro(s: MapScript, z: MacroAction, side: number, flags: number): boolean | void {
+function execMacro(s: MapScript, z: MacroAction, side: number, flags: number): boolean | void | { wait: Promise<void> } {
   const sector = side >> 2;
   const dir = side & 3;
   switch (z.action) {
@@ -437,8 +443,9 @@ function execMacro(s: MapScript, z: MacroAction, side: number, flags: number): b
     }
     case MA.PLAYA: {
       const p = loadLevelParams(z);
-      s.host.playAnim?.(p.name, p.dir);
-      return;
+      const wait = s.host.playAnim?.(p.name, p.dir);
+      if (wait) s.cancelPass = true;
+      return wait ? { wait } : undefined;
     }
     case MA.CHFLG: {
       const { parm1, parm2 } = twoParms(z);

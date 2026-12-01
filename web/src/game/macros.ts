@@ -94,7 +94,8 @@ export interface MacroHost {
   random100(): number;
   lastSendAction: number;
   pickedItem?(): number | null;
-  exec(action: MacroAction, side: number): boolean | void;
+  exec(action: MacroAction, side: number): boolean | void | { wait: Promise<void> };
+  resume?(run: () => void): void;
 }
 
 export function runMacros(
@@ -113,92 +114,103 @@ export function runMacros(
   let base = 0;
   let remaining = list.length;
   let executed = 0;
-  while (remaining !== 0) {
-    const z = list[base]!;
-    if (z.flags & flags) {
-      let jmp = -1;
-      let cancel = false;
-      if (!z.once || !states[z.index]) {
-        states[z.index] = 1;
-        cancel = z.cancel;
-        executed++;
-        switch (z.action) {
-          case MA.GEN:
-            break;
-          case MA.IFJMP: {
-            const { parm1, parm2 } = twoParms(z);
-            const test = Math.abs(parm1) - 1;
-            let ok = false;
-            if (test < 32) ok = (host.sideFlags(side) & (1 << test)) !== 0;
-            else if (test === 32) ok = host.monsterInGame();
-            else if (test === 33) ok = host.monsterInRoom(side >> 2);
-            if (parm1 < 0) ok = !ok;
-            if (ok) jmp = parm2 + pc;
-            break;
-          }
-          case MA.HAVIT: {
-            const { parm1, parm2 } = twoParms(z);
-            let ok = host.haveItem(Math.abs(parm1));
-            if (parm1 < 0) ok = !ok;
-            if (ok) jmp = parm2 + pc;
-            break;
-          }
-          case MA.IFACT: {
-            const { parm1, parm2 } = twoParms(z);
-            let ok = Math.abs(parm1) - 1 === ls;
-            if (parm1 < 0) ok = !ok;
-            if (ok) jmp = parm2 + pc;
-            break;
-          }
-          case MA.ISFLG: {
-            const { parm1, parm2 } = twoParms(z);
-            let ok = host.testFlag(Math.abs(parm1) - 1);
-            if (parm1 < 0) ok = !ok;
-            if (ok) jmp = parm2 + pc;
-            break;
-          }
-          case MA.PICKI: {
-            const { parm1, parm2 } = twoParms(z);
-            const picked = host.pickedItem?.() ?? null;
-            let ok = picked !== null ? picked === Math.abs(parm1) : false;
-            if (parm1 < 0) ok = !ok;
-            if (ok) jmp = parm2 + pc;
-            break;
-          }
-          case MA.RANDJ: {
-            const { parm1, parm2 } = twoParms(z);
-            if (randValue === -1) randValue = host.random100();
-            if (randValue < parm1) jmp = parm2 + pc;
-            break;
-          }
-          default: {
-            const r = host.exec(z, side);
-            if (typeof r === 'boolean') cancel = r;
+  let wait: Promise<void> | null = null;
+  const run = (): void => {
+    while (remaining !== 0) {
+      const z = list[base]!;
+      if (z.flags & flags) {
+        let jmp = -1;
+        let cancel = false;
+        if (!z.once || !states[z.index]) {
+          states[z.index] = 1;
+          cancel = z.cancel;
+          executed++;
+          switch (z.action) {
+            case MA.GEN:
+              break;
+            case MA.IFJMP: {
+              const { parm1, parm2 } = twoParms(z);
+              const test = Math.abs(parm1) - 1;
+              let ok = false;
+              if (test < 32) ok = (host.sideFlags(side) & (1 << test)) !== 0;
+              else if (test === 32) ok = host.monsterInGame();
+              else if (test === 33) ok = host.monsterInRoom(side >> 2);
+              if (parm1 < 0) ok = !ok;
+              if (ok) jmp = parm2 + pc;
+              break;
+            }
+            case MA.HAVIT: {
+              const { parm1, parm2 } = twoParms(z);
+              let ok = host.haveItem(Math.abs(parm1));
+              if (parm1 < 0) ok = !ok;
+              if (ok) jmp = parm2 + pc;
+              break;
+            }
+            case MA.IFACT: {
+              const { parm1, parm2 } = twoParms(z);
+              let ok = Math.abs(parm1) - 1 === ls;
+              if (parm1 < 0) ok = !ok;
+              if (ok) jmp = parm2 + pc;
+              break;
+            }
+            case MA.ISFLG: {
+              const { parm1, parm2 } = twoParms(z);
+              let ok = host.testFlag(Math.abs(parm1) - 1);
+              if (parm1 < 0) ok = !ok;
+              if (ok) jmp = parm2 + pc;
+              break;
+            }
+            case MA.PICKI: {
+              const { parm1, parm2 } = twoParms(z);
+              const picked = host.pickedItem?.() ?? null;
+              let ok = picked !== null ? picked === Math.abs(parm1) : false;
+              if (parm1 < 0) ok = !ok;
+              if (ok) jmp = parm2 + pc;
+              break;
+            }
+            case MA.RANDJ: {
+              const { parm1, parm2 } = twoParms(z);
+              if (randValue === -1) randValue = host.random100();
+              if (randValue < parm1) jmp = parm2 + pc;
+              break;
+            }
+            default: {
+              const r = host.exec(z, side);
+              if (typeof r === 'boolean') cancel = r;
+              else if (r) wait = r.wait;
+            }
           }
         }
-      }
-      if (jmp !== -1) {
-        if (list.length > jmp) {
-          base = jmp;
-          remaining = list.length - jmp;
+        if (jmp !== -1) {
+          if (list.length > jmp) {
+            base = jmp;
+            remaining = list.length - jmp;
+          } else {
+            base = 0;
+            remaining = list.length;
+          }
+          pc = jmp;
+        } else if (cancel) {
+          break;
         } else {
-          base = 0;
-          remaining = list.length;
+          pc++;
+          base++;
+          remaining--;
         }
-        pc = jmp;
-      } else if (cancel) {
-        break;
       } else {
         pc++;
         base++;
         remaining--;
       }
-    } else {
-      pc++;
-      base++;
-      remaining--;
+      if (wait) {
+        const w: Promise<void> = wait;
+        wait = null;
+        void w.then(() => (host.resume ? host.resume(run) : run()));
+        return;
+      }
     }
-  }
+  };
+  run();
   return executed;
 }
 
