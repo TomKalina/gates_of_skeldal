@@ -1,4 +1,5 @@
 import { FMT_INT16, FMT_STEREO_INT16, FMT_UINT8, SoundMixer, WaveMixer, WaveSource, lengthInSamples } from './mixer';
+import type { MixerCommand, MixerMessage, MixerReport } from './mixer-engine';
 import type { MusicStream } from './mus';
 
 export const SND_PING = 0;
@@ -19,6 +20,10 @@ export const MUSIC_TRACK_ID_BASE = 0x1000;
 export interface MusicLoader {
   get(name: string): MusicStream | null | undefined;
   fetch(name: string): Promise<MusicStream | null>;
+}
+
+export interface MixerLink {
+  post(msg: MixerMessage): void;
 }
 
 interface VolumePreset {
@@ -48,10 +53,65 @@ export class SoundDevice {
   private musicRequest = 0;
   private endOfSong: (() => string | null) | null = null;
   private videoSound = false;
+  private link: MixerLink | null = null;
+  private seq = 0;
+  private remoteActive = new Set<number>();
+  private readonly pendingPlays = new Map<number, number>();
+  private remoteRead = -1;
+  private remoteGen = 0;
+  private musicGen = 0;
+  private sampleIds = new WeakMap<Uint8Array, number>();
+  private nextSampleId = 1;
+  private musicTrack: { trackId: number; buffsize: number; speed: number } | null = null;
+
+  attachLink(link: MixerLink): void {
+    this.link = link;
+    this.seq = 0;
+    this.remoteActive = new Set();
+    this.pendingPlays.clear();
+    this.remoteRead = -1;
+    this.remoteGen = 0;
+    this.musicGen = 0;
+    this.sampleIds = new WeakMap();
+    this.send({ op: 'freq', freq: this.baseFreq });
+    this.send({ op: 'bass', v: this.bassBoost });
+    this.send({ op: 'treble', v: this.trebleBoost });
+    const t = this.musicTrack;
+    if (this.musicSource && t) {
+      this.send({ op: 'music', trackId: t.trackId, buffsize: t.buffsize, format: FMT_STEREO_INT16, speed: t.speed, vol: this.musicVolume * this.masterVolume, writePos: this.musicWritePos });
+      this.musicGen++;
+      this.send({ op: 'musicWrite', offset: 0, data: this.musicBuffer.slice(), writePos: this.musicWritePos });
+    }
+  }
+
+  receiveReport(r: MixerReport): void {
+    this.remoteActive = new Set(r.active);
+    for (const [ch, seq] of this.pendingPlays) if (seq <= r.seq) this.pendingPlays.delete(ch);
+    this.remoteRead = r.musicRead;
+    this.remoteGen = r.musicGen;
+    this.mixBackSound();
+  }
+
+  private send(cmd: MixerCommand): number {
+    this.seq++;
+    this.link?.post({ seq: this.seq, cmd });
+    return this.seq;
+  }
+
+  private musicReadPos(src: WaveSource): number {
+    if (this.link && this.remoteGen === this.musicGen) return this.remoteRead;
+    return src.getOutputPositionBytes();
+  }
+
+  private sendMusicWrite(offset: number, length: number): void {
+    if (!this.link || length <= 0) return;
+    this.send({ op: 'musicWrite', offset, data: this.musicBuffer.slice(offset, offset + length), writePos: this.musicWritePos });
+  }
 
   setMixFreq(freq: number): void {
     this.baseFreq = f32(freq);
     this.mixer.setMixFreq(freq);
+    if (this.link) this.send({ op: 'freq', freq: this.baseFreq });
   }
 
   mix(out: Float32Array, samples: number): void {
@@ -78,8 +138,18 @@ export class SoundDevice {
     const step = type === 1 ? 1 : 2;
     const samples = Math.max(0, Math.trunc(size / step));
     const start = lstart < 0 ? samples : Math.trunc(lstart / step);
-    const src = new WaveSource(sample, step === 1 ? FMT_UINT8 : FMT_INT16, speed, samples, start);
     const vp = this.preset(channel);
+    if (this.link) {
+      let id = this.sampleIds.get(sample);
+      if (id === undefined) {
+        id = this.nextSampleId++;
+        this.sampleIds.set(sample, id);
+        this.send({ op: 'sample', id, data: sample.slice() });
+      }
+      this.pendingPlays.set(channel, this.send({ op: 'play', ch: channel, id, format: step === 1 ? FMT_UINT8 : FMT_INT16, speed, samples, start, vol: this.makeChannelVolume(vp.left, vp.right) }));
+      return;
+    }
+    const src = new WaveSource(sample, step === 1 ? FMT_UINT8 : FMT_INT16, speed, samples, start);
     this.mixer.setTrack(channel, new WaveMixer(src, this.makeChannelVolume(vp.left, vp.right), 1));
   }
 
@@ -87,10 +157,15 @@ export class SoundDevice {
     const vp = this.preset(channel);
     vp.left = f32(left / 32768);
     vp.right = f32(right / 32768);
+    if (this.link) {
+      this.send({ op: 'fade', ch: channel, vol: this.makeChannelVolume(vp.left, vp.right) });
+      return;
+    }
     this.mixer.visitTrack(channel, (mx) => mx.setChannelVolumesFade(this.makeChannelVolume(vp.left, vp.right), [2e-4, 2e-4]));
   }
 
   getChannelState(channel: number): boolean {
+    if (this.link) return this.remoteActive.has(channel) || this.pendingPlays.has(channel);
     return this.mixer.visitTrack(channel, () => undefined);
   }
 
@@ -100,14 +175,26 @@ export class SoundDevice {
   }
 
   muteChannel(channel: number): void {
+    if (this.link) {
+      this.send({ op: 'stop', ch: channel });
+      return;
+    }
     this.mixer.visitTrack(channel, (mx) => mx.getSource().stop());
   }
 
   chanBreakLoop(channel: number): void {
+    if (this.link) {
+      this.send({ op: 'breakLoop', ch: channel });
+      return;
+    }
     this.mixer.visitTrack(channel, (mx) => mx.getSource().breakLoop());
   }
 
   chanBreakExt(channel: number, sizeSample: number): void {
+    if (this.link) {
+      this.send({ op: 'breakLoop', ch: channel, bytes: sizeSample });
+      return;
+    }
     this.mixer.visitTrack(channel, (mx) => {
       const src = mx.getSource();
       src.breakLoop(lengthInSamples(src.getFormat(), sizeSample));
@@ -121,21 +208,27 @@ export class SoundDevice {
   private copyToMusicBuffer(data: Uint8Array): number {
     const src = this.musicSource;
     if (!src) return 0;
-    const rdpos = src.getOutputPositionBytes();
+    const rdpos = this.musicReadPos(src);
     if (rdpos < 0) return 0;
     const l = src.lengthBytes();
     const space = rdpos < this.musicWritePos ? l - this.musicWritePos : rdpos - this.musicWritePos;
     if (space === 0) return 0;
     const size = Math.min(space, data.length);
     this.musicBuffer.set(data.subarray(0, size), this.musicWritePos);
+    const offset = this.musicWritePos;
     this.musicWritePos += size;
     if (this.musicWritePos >= l) this.musicWritePos = 0;
+    this.sendMusicWrite(offset, size);
     return size;
   }
 
   fadeMusic(): void {
     const src = this.musicSource;
     if (!src) return;
+    if (this.link) {
+      this.send({ op: 'musicFade' });
+      return;
+    }
     let rdpos = src.getOutputPositionSamples();
     const dv = new DataView(this.musicBuffer.buffer, this.musicBuffer.byteOffset, this.musicBuffer.byteLength);
     const wrsamples = Math.floor(this.musicWritePos / 4);
@@ -153,7 +246,8 @@ export class SoundDevice {
 
   private stopMusic(): void {
     const src = this.musicSource;
-    if (src) {
+    if (src && this.link) this.send({ op: 'musicStop' });
+    else if (src) {
       const l = src.lengthBytes();
       const rdpos = src.getOutputPositionBytes();
       const size = (rdpos < this.musicWritePos ? 0 : l) + this.musicWritePos - rdpos;
@@ -168,7 +262,11 @@ export class SoundDevice {
     this.musicBuffer = new Uint8Array(buffsize);
     this.musicSource = new WaveSource(this.musicBuffer, FMT_STEREO_INT16, relSpeed, Math.floor(buffsize / 4), 0);
     const v = this.musicVolume * this.masterVolume;
-    this.mixer.setTrack(this.trackId, new WaveMixer(this.musicSource, [v, v], 1));
+    this.musicTrack = { trackId: this.trackId, buffsize, speed: relSpeed };
+    if (this.link) {
+      this.send({ op: 'music', trackId: this.trackId, buffsize, format: FMT_STEREO_INT16, speed: relSpeed, vol: v, writePos: buffsize / 2 });
+      this.musicGen++;
+    } else this.mixer.setTrack(this.trackId, new WaveMixer(this.musicSource, [v, v], 1));
     this.trackId ^= 1;
     this.musicWritePos = buffsize / 2;
   }
@@ -215,7 +313,7 @@ export class SoundDevice {
   loadNextVideoFrame(data: Uint8Array, xlat: Int16Array, accnums: Int16Array, writepos: { v: number }): boolean {
     const src = this.musicSource;
     if (!src) return true;
-    const rdpos = src.getOutputPositionBytes();
+    const rdpos = this.musicReadPos(src);
     const wrpos = writepos.v;
     const l = src.lengthBytes();
     const space = (rdpos < wrpos ? l : 0) + rdpos - wrpos;
@@ -230,6 +328,9 @@ export class SoundDevice {
       accnums[acc] = v;
     }
     this.musicWritePos = writepos.v = (wrpos + data.length * 2) % l;
+    const first = Math.min(data.length * 2, l - wrpos);
+    this.sendMusicWrite(wrpos, first);
+    this.sendMusicWrite(0, data.length * 2 - first);
     return true;
   }
 
@@ -273,6 +374,10 @@ export class SoundDevice {
 
   private updateMusicVolume(): void {
     const v = this.musicVolume * this.masterVolume;
+    if (this.link) {
+      this.send({ op: 'musicVolume', trackIds: [MUSIC_TRACK_ID_BASE, MUSIC_TRACK_ID_BASE + 1], v });
+      return;
+    }
     for (let i = 0; i < 2; i++) {
       this.mixer.visitTrack(MUSIC_TRACK_ID_BASE + i, (m) => {
         m.setChannelVolume(0, v);
@@ -288,8 +393,8 @@ export class SoundDevice {
       case SND_MUSIC: this.musicVolume = f32(data / 128); this.updateMusicVolume(); break;
       case SND_GVOLUME: this.masterVolume = f32(data / 512); this.updateMusicVolume(); break;
       case SND_SWAP: this.swapChannels = !!data; break;
-      case SND_BASS: this.bassBoost = f32(data / 25); this.mixer.setBass(this.bassBoost); break;
-      case SND_TREBL: this.trebleBoost = f32(data / 25); this.mixer.setTreble(this.trebleBoost); break;
+      case SND_BASS: this.bassBoost = f32(data / 25); this.mixer.setBass(this.bassBoost); if (this.link) this.send({ op: 'bass', v: this.bassBoost }); break;
+      case SND_TREBL: this.trebleBoost = f32(data / 25); this.mixer.setTreble(this.trebleBoost); if (this.link) this.send({ op: 'treble', v: this.trebleBoost }); break;
       case SND_OUTFILTER: this.outFilter = !!data; break;
       default: return false;
     }

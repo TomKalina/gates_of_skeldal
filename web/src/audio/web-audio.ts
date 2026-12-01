@@ -1,5 +1,7 @@
+import { MIXER_PROCESSOR, type MixerMessage, type MixerReport } from './mixer-engine';
 import { MusStream, type MusicStream } from './mus';
-import type { MusicLoader, SoundDevice } from './sound-device';
+import type { MixerLink, MusicLoader, SoundDevice } from './sound-device';
+import mixerWorkletUrl from './worklet/mixer-worklet.ts?worker&url';
 
 export const MIX_FREQ = 44100;
 export const MIX_SAMPLES = 1024;
@@ -19,8 +21,45 @@ export function mixToOutputs(device: SoundDevice, mixBuffer: Float32Array, left:
   }
 }
 
+export function workletLink(port: MessagePort): MixerLink {
+  let queue: MixerMessage[] = [];
+  return {
+    post(msg) {
+      if (!queue.length) {
+        queueMicrotask(() => {
+          const batch = queue;
+          queue = [];
+          port.postMessage(batch);
+        });
+      }
+      queue.push(msg);
+    },
+  };
+}
+
+async function attachWorklet(device: SoundDevice, ctx: AudioContext): Promise<boolean> {
+  try {
+    await ctx.audioWorklet.addModule(mixerWorkletUrl);
+    const node = new AudioWorkletNode(ctx, MIXER_PROCESSOR, { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+    node.port.onmessage = (e: MessageEvent<MixerReport>) => device.receiveReport(e.data);
+    device.attachLink(workletLink(node.port));
+    node.connect(ctx.destination);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function attachScriptProcessor(device: SoundDevice, ctx: AudioContext): void {
+  const node = ctx.createScriptProcessor(MIX_SAMPLES, 0, 2);
+  const mixBuffer = new Float32Array(MIX_SAMPLES * 2);
+  node.onaudioprocess = (e) => mixToOutputs(device, mixBuffer, e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1));
+  node.connect(ctx.destination);
+}
+
 export function attachWebAudio(device: SoundDevice, target: Window = window): WebAudioHandle {
   let ctx: AudioContext | null = null;
+  let output = false;
   const start = (): void => {
     if (ctx) {
       if (ctx.state === 'suspended') void ctx.resume();
@@ -31,12 +70,18 @@ export function attachWebAudio(device: SoundDevice, target: Window = window): We
     } catch {
       ctx = new AudioContext();
     }
-    device.setMixFreq(ctx.sampleRate);
-    const node = ctx.createScriptProcessor(MIX_SAMPLES, 0, 2);
-    const mixBuffer = new Float32Array(MIX_SAMPLES * 2);
-    node.onaudioprocess = (e) => mixToOutputs(device, mixBuffer, e.outputBuffer.getChannelData(0), e.outputBuffer.getChannelData(1));
-    node.connect(ctx.destination);
-    if (ctx.state === 'suspended') void ctx.resume();
+    const c = ctx;
+    device.setMixFreq(c.sampleRate);
+    if (typeof AudioWorkletNode !== 'undefined' && c.audioWorklet) {
+      void attachWorklet(device, c).then((ok) => {
+        if (!ok) attachScriptProcessor(device, c);
+        output = true;
+      });
+    } else {
+      attachScriptProcessor(device, c);
+      output = true;
+    }
+    if (c.state === 'suspended') void c.resume();
   };
   for (const type of ['pointerdown', 'keydown', 'touchstart'] as const) target.addEventListener(type, start, { capture: true });
   const idleLeft = new Float32Array(MIX_SAMPLES);
@@ -47,7 +92,7 @@ export function attachWebAudio(device: SoundDevice, target: Window = window): We
     const now = performance.now();
     const elapsed = now - last;
     last = now;
-    if (ctx?.state === 'running') return;
+    if (output && ctx?.state === 'running') return;
     let samples = Math.min(Math.round((elapsed * device.baseFreq) / 1000), MIX_SAMPLES * 8);
     while (samples > 0) {
       const n = Math.min(samples, MIX_SAMPLES);
