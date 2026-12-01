@@ -3310,8 +3310,8 @@ export function runDungeonView(
   function saveGameNow(slotId: number, name: string, isAutosave: boolean): void {
     snapshotMap();
     const { ok } = saveGameFile(slotId, name, isAutosave, buildSave());
-    if (!ok && !isAutosave) message(['Failed to create savegame', texty(80)], '', 0, 0, () => undefined);
-    playFxAt(FX_SAVE);
+    if (!ok && !isAutosave) message(['Failed to create savegame', texty(80)], '', 0, 0, () => playFxAt(FX_SAVE));
+    else playFxAt(FX_SAVE);
   }
 
   function doAutosave(): void {
