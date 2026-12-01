@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clkMainView, findInClickMap, gameClkMap, msClicker, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_MOVE, MS_EVENT_MOUSE_RPRESS } from './click-map';
+import { clkMainView, clkPower, clkPresun, clkSouboje, findInClickMap, gameClkMap, msClicker, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_MOVE, MS_EVENT_MOUSE_RPRESS } from './click-map';
 
 const CUR = 7;
 
@@ -53,5 +53,30 @@ describe('click maps', () => {
     expect(log).toEqual(['song']);
     msClicker(505, 385, MS_EVENT_MOUSE_LPRESS, clkMainView(CUR), gameClkMap(CUR), -1, { sing_song_clk: () => false }, { clk_group_all: () => (log.push('group'), true) });
     expect(log).toEqual(['song', 'group']);
+  });
+});
+
+describe('battle click maps', () => {
+  it('runs the battle panel before the pick regions and the throw before the turn', () => {
+    const log: string[] = [];
+    findInClickMap(560, 400, clkSouboje(CUR), MS_EVENT_MOUSE_LPRESS, { mask_click: () => (log.push('mask'), true), start_invetory: () => (log.push('inv'), true) });
+    findInClickMap(100, 100, clkSouboje(CUR), MS_EVENT_MOUSE_LPRESS, { souboje_clk_throw: () => (log.push('throw'), false), clk_fly_cursor: () => (log.push('fly'), true) });
+    findInClickMap(100, 100, clkSouboje(CUR), MS_EVENT_MOUSE_RPRESS, { souboje_clk_throw: () => (log.push('throw'), true), clk_fly_cursor: () => (log.push('fly'), true) });
+    expect(log).toEqual(['mask', 'throw', 'fly']);
+  });
+
+  it('swallows every other click while moving through empty_clk', () => {
+    const log: string[] = [];
+    const r = msClicker(300, 420, MS_EVENT_MOUSE_LPRESS, clkPresun(CUR), gameClkMap(CUR), -1, { empty_clk: () => (log.push('empty'), true) }, { clk_group_all: () => (log.push('group'), true) });
+    expect(log).toEqual(['empty']);
+    expect(r.evtype).toBe(0);
+  });
+
+  it('lets the who mode of the power bar reach the global map', () => {
+    expect(clkPower(false).map((e) => e.proc)).toContain('empty_clk');
+    expect(clkPower(true).map((e) => e.proc)).not.toContain('empty_clk');
+    const log: string[] = [];
+    msClicker(505, 385, MS_EVENT_MOUSE_LPRESS, clkPower(true), gameClkMap(CUR), -1, {}, { clk_group_all: () => (log.push('group'), true) });
+    expect(log).toEqual(['group']);
   });
 });

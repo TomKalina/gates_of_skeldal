@@ -13,7 +13,7 @@ import { barEmpty, drawPartyBar, faceFrameForLives, partySlotRect, type PartyBar
 import { BG_BLEND, drawAlignedText, drawGlyphs16, fontColors, rgb555, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
 import { stepAllAnimations } from './animation';
 import { pumpTick } from '../platform/events';
-import { clkMainView, findInClickMap, gameClkMap, H_SIPKY_J, H_SIPKY_S, H_SIPKY_SV, H_SIPKY_SZ, H_SIPKY_V, H_SIPKY_Z, msClicker, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_MOVE, MS_EVENT_MOUSE_RPRESS, type ClkProc, type GameProc, type MainViewProc } from './click-map';
+import { clkMainView, clkPower, clkPresun, clkRunes, clkSouboje, findInClickMap, gameClkMap, H_SIPKY_J, H_SIPKY_S, H_SIPKY_SV, H_SIPKY_SZ, H_SIPKY_V, H_SIPKY_Z, msClicker, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_MOVE, MS_EVENT_MOUSE_RPRESS, type ClkProc, type GameProc, type MainViewProc, type PowerProc, type PresunProc, type RunesProc, type SoubojeProc } from './click-map';
 import { addToTimer, createTimerTree, deleteFromTimer, holdTimer, timming, TM_BOTT_MESSAGE, TM_CHECKBOX, TM_CLEAR_ZASAHY, TM_FAST_TIMER, TM_FLETNA, TM_FLY, TM_REGEN, TM_SCENE, TM_SCENE2, TM_VZPLANUTI, userTimer } from '../platform/timer-tree';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
@@ -301,6 +301,9 @@ const BOTTOM_BAR_HEIGHT = 102;
 const VIEWPORT = { x: 0, y: TOPBAR_HEIGHT + 1, width: VIEW_WIDTH, height: VIEW_HEIGHT };
 const CLK_MAIN_VIEW = clkMainView(H_MS_DEFAULT);
 const GAME_CLK_MAP = gameClkMap(H_MS_DEFAULT);
+const CLK_SOUBOJE = clkSouboje(H_MS_DEFAULT);
+const CLK_PRESUN = clkPresun(H_MS_DEFAULT);
+const CLK_RUNES = clkRunes(H_MS_DEFAULT);
 const TOPBAR_CLK = [
   [337, 0, 357, 14],
   [291, 0, 313, 14],
@@ -2960,11 +2963,7 @@ export function runDungeonView(
 
   function startInvetory(xa: number, ya: number): boolean {
     if (fluteBar || bott.text || statusText || bottRune) {
-      fluteBar = false;
-      statusText = '';
-      bott.text = '';
-      bottRune = null;
-      draw();
+      clearBott();
       return true;
     }
     const slot = partySlotAt(xa, ya);
@@ -2979,6 +2978,13 @@ export function runDungeonView(
         draw();
         return true;
       }
+      if (battle && battle.selectPlayer !== slot && battle.selectPlayer !== -1 && !heldItem) {
+        battle.selectPlayer = slot;
+        if (mobWorld?.combat) mobWorld.combat.selectPlayer = slot;
+        zmenSkupinuMember(slot);
+        draw();
+        return true;
+      }
       if ((party[slot].groupnum ?? 1) !== curGroup || spellCast) {
         if (heldItem && off) return false;
         if (spellCast && !off) {
@@ -2988,7 +2994,7 @@ export function runDungeonView(
           return true;
         }
         zmenSkupinuMember(slot);
-        if (party[slot].groupnum ?? 1) {
+        if (!battle && (party[slot].groupnum ?? 1)) {
           draw();
           return true;
         }
@@ -3008,6 +3014,62 @@ export function runDungeonView(
     draw();
     return true;
   }
+
+  function clearBott(): void {
+    fluteBar = false;
+    statusText = '';
+    bott.text = '';
+    bottRune = null;
+    draw();
+  }
+
+  const soubojeProcs: Partial<Record<SoubojeProc, ClkProc>> = {
+    go_map: () => gameClkProcs.go_map!(-1, 0, 0, 0, 0),
+    game_setup: () => gameClkProcs.game_setup!(-1, 0, 0, 0, 0),
+    konec: () => gameClkProcs.konec!(-1, 0, 0, 0, 0),
+    clk_saveload: (id) => gameClkProcs.clk_saveload!(id, 0, 0, 0, 0),
+    go_book: () => gameClkProcs.go_book!(-1, 0, 0, 0, 0),
+    mask_click: (_id, xa, ya) => {
+      const d = battleMaskAt(xa, ya);
+      if (d) pressBattleButton(d);
+      else clearBott();
+      return true;
+    },
+    pick_item_: (id, xa, ya, xr, yr) => mainViewProcs.pick_item_!(id, xa, ya, xr, yr),
+    souboje_clk_throw: (_id, xa, ya) => {
+      if (!battle || heldItem?.length !== 1 || !addThrow(battle, heldItem[0]!, xa, ya)) return false;
+      heldItem = null;
+      syncFighters();
+      draw();
+      return true;
+    },
+    clk_fly_cursor: (_id, _xa, _ya, xr) => {
+      if (spellCast) {
+        spellCast = false;
+        draw();
+        return true;
+      }
+      if (xr < 160) soubojeTurn(-1, clickEvent?.shiftKey ?? false);
+      else if (xr > 480) soubojeTurn(1, clickEvent?.shiftKey ?? false);
+      else return false;
+      return true;
+    },
+    start_invetory: (_id, xa, ya) => startInvetory(xa, ya),
+  };
+
+  const presunProcs: Partial<Record<PresunProc, ClkProc>> = {
+    clk_step: (id) => clkStep(id),
+    clk_battle_touch: (id, xa, ya, xr, yr) => {
+      if (script) script.sideTouched = false;
+      const r = mainViewProcs.clk_touch!(id, xa, ya, xr, yr);
+      if (script?.sideTouched) clkEnter();
+      return r;
+    },
+    clk_saveload: (id) => gameClkProcs.clk_saveload!(id, 0, 0, 0, 0),
+    konec: () => gameClkProcs.konec!(-1, 0, 0, 0, 0),
+    clk_enter: () => clkEnter(),
+    empty_clk: () => true,
+  };
 
   function cursorRegion(x: number, y: number): number | null {
     const inside = (r: readonly number[]) => x >= r[0]! && x <= r[2]! && y >= r[1]! && y <= r[3]!;
@@ -3555,11 +3617,15 @@ export function runDungeonView(
       onRuneMouseDown(e, x, y);
       return;
     }
-    if (script && !battle) {
+    if (script) {
       if (ending) return;
       clickEvent = e;
       const mask = e.button === 0 ? MS_EVENT_MOUSE_LPRESS : e.button === 2 ? MS_EVENT_MOUSE_RPRESS : 0;
-      msClicker(Math.floor(x), Math.floor(y), mask, CLK_MAIN_VIEW, GAME_CLK_MAP, H_MS_DEFAULT, mainViewProcs, gameClkProcs);
+      const xi = Math.floor(x);
+      const yi = Math.floor(y);
+      if (!battle) msClicker(xi, yi, mask, CLK_MAIN_VIEW, GAME_CLK_MAP, H_MS_DEFAULT, mainViewProcs, gameClkProcs);
+      else if (battle.phase === 'programming') msClicker(xi, yi, mask, CLK_SOUBOJE, GAME_CLK_MAP, H_MS_DEFAULT, soubojeProcs, gameClkProcs);
+      else if (battle.phase === 'moving') msClicker(xi, yi, mask, CLK_PRESUN, GAME_CLK_MAP, H_MS_DEFAULT, presunProcs, gameClkProcs);
       clickEvent = null;
       return;
     }
@@ -5582,53 +5648,72 @@ export function runDungeonView(
 
   function onRuneMouseDown(e: MouseEvent, x: number, y: number): void {
     const ui = runeUi;
-    const assets = chrome.runes;
-    if (!ui || !assets || !magicData) return;
-    if (ui.mode === 'runes') {
-      if (e.button === 2) {
+    if (!ui || !chrome.runes || !magicData) return;
+    const mask = e.button === 0 ? MS_EVENT_MOUSE_LPRESS : e.button === 2 ? MS_EVENT_MOUSE_RPRESS : 0;
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    if (ui.mode === 'runes') msClicker(xi, yi, mask, CLK_RUNES, GAME_CLK_MAP, H_MS_DEFAULT, runesProcs(ui), gameClkProcs);
+    else msClicker(xi, yi, mask, clkPower(ui.mode === 'who'), GAME_CLK_MAP, H_MS_DEFAULT, powerProcs(ui), gameClkProcs);
+  }
+
+  function runesProcs(ui: RuneUi): Partial<Record<RunesProc, ClkProc>> {
+    return {
+      runes_mask: (_id, _xa, _ya, xr, yr) => {
+        const assets = chrome.runes;
+        if (!assets || !magicData) return true;
+        const c = runeMaskAt(assets.mask, xr, yr);
+        const cc = c - 6;
+        if (c) {
+          const runes = scriptWorld?.globals.runes[selZivel] ?? 0;
+          if (c < 6) selZivel = c - 1;
+          else if (runes & (1 << cc)) {
+            ui.data1 = (selZivel * 7 + cc) * 3;
+            ui.mode = 'power';
+            const p = casterStats(ui.caster);
+            for (let i = 0; i < 3; i++) {
+              ui.powers[i] = p ? getSpellColor(magicData.spells, p, ui.data1 + i) : 1;
+              ui.powersInfo[i] = getSpellInfo(magicData.spells, ui.data1 + i, magicHost!.texty);
+            }
+            draw();
+            return true;
+          }
+        }
+        if (cc < 0) runeName = null;
+        runeInfo = null;
+        draw();
+        return true;
+      },
+      cancel_runes: () => {
         closeRunes();
         draw();
-        return;
-      }
-      if (e.button !== 0 || x < RUNE_PANEL.x || y < RUNE_PANEL.y) return;
-      const c = runeMaskAt(assets.mask, x - RUNE_PANEL.x, y - RUNE_PANEL.y);
-      const cc = c - 6;
-      if (c) {
-        const runes = scriptWorld?.globals.runes[selZivel] ?? 0;
-        if (c < 6) selZivel = c - 1;
-        else if (runes & (1 << cc)) {
-          ui.data1 = (selZivel * 7 + cc) * 3;
-          ui.mode = 'power';
-          const p = casterStats(ui.caster);
-          for (let i = 0; i < 3; i++) {
-            ui.powers[i] = p ? getSpellColor(magicData.spells, p, ui.data1 + i) : 1;
-            ui.powersInfo[i] = getSpellInfo(magicData.spells, ui.data1 + i, magicHost!.texty);
-          }
-          draw();
-          return;
-        }
-      }
-      if (cc < 0) runeName = null;
-      runeInfo = null;
-      draw();
-      return;
-    }
-    if (e.button === 0) {
-      const row = powerRowAt(x, y);
-      if (row !== null) {
-        selectPower(ui, row);
-        return;
-      }
-    }
-    if ((y <= 377 && (e.button === 0 || e.button === 2)) || (y > 377 && e.button === 2)) {
-      closeRunes();
-      draw();
-      return;
-    }
-    if (ui.mode === 'who' && e.button === 0 && x >= 54 && x <= 497 && y >= 378 && chrome.okno) {
-      const i = Math.trunc((x - 54) / chrome.okno.width);
-      if (i < party.length) chooseWho(ui, i);
-    }
+        return true;
+      },
+      empty_clk: () => true,
+    };
+  }
+
+  function powerProcs(ui: RuneUi): Partial<Record<PowerProc, ClkProc>> {
+    return {
+      power: (id) => {
+        selectPower(ui, id);
+        return true;
+      },
+      cancel_power: () => {
+        closeRunes();
+        draw();
+        return true;
+      },
+      ask_who_proc: (_id, _xa, _ya, xr) => {
+        if (!chrome.okno) return false;
+        const i = Math.trunc(xr / chrome.okno.width);
+        const slot = i < party.length ? groupSort()[i] : undefined;
+        const m = slot !== undefined ? party[slot] : undefined;
+        if (slot === undefined || !m || !canSelectPlayer(m, ui.deathPlay, ui.farPlay)) return false;
+        chooseWho(ui, slot);
+        return true;
+      },
+      empty_clk: () => true,
+    };
   }
 
   let powerHighlight: number | null = null;
