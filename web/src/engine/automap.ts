@@ -67,6 +67,7 @@ export interface AutomapScene {
   editing?: { x: number; y: number; text: string };
   playerMarker?: boolean;
   playerAt?: (sector: number) => { direction: number; color: number } | null;
+  trueSeeing?: boolean;
 }
 
 function cislovka(i: number): number {
@@ -173,20 +174,20 @@ export function sectorFillColor(sectorType: number): number {
   return AUTOMAP_FORE;
 }
 
-export function sideLineColor(map: DungeonMap, sector: number, side: number, line1: number, line2: number): number | null {
+export function sideLineColor(map: DungeonMap, sector: number, side: number, line1: number, line2: number, j = side, trueSeeing = false): number | null {
   const flags = map.sides[sector * 4 + side]?.flags ?? 0;
   let color: number;
   if (!(flags & SD_TRANSPARENT) || flags & SD_SECRET) color = line1;
-  else if (flags & SD_PLAY_IMPS && (flags & SD_TRUESEE) === 0) {
+  else if (flags & SD_PLAY_IMPS && (trueSeeing || (flags & SD_TRUESEE) === 0)) {
     const next = map.sectors[sector]?.stepNext[side] ?? 0;
-    if (next && (map.sides[next * 4 + ((side + 2) & 3)]?.flags ?? 0) & SD_TRUESEE) return null;
+    if (next && !trueSeeing && (map.sides[next * 4 + ((j + 2) & 3)]?.flags ?? 0) & SD_TRUESEE) return null;
     color = line2;
   } else color = AUTOMAP_FORE;
   if (flags & SD_INVIS) color = AUTOMAP_FORE;
   return color === AUTOMAP_FORE ? null : color;
 }
 
-function drawSector(screen: Screen, fonts: AutomapFonts | undefined, map: DungeonMap, x: number, y: number, sector: number, mode: number, turn: number, line1 = AUTOMAP_LINE1, line2 = AUTOMAP_LINE2): void {
+function drawSector(screen: Screen, fonts: AutomapFonts | undefined, map: DungeonMap, x: number, y: number, sector: number, mode: number, turn: number, line1 = AUTOMAP_LINE1, line2 = AUTOMAP_LINE2, trueSeeing = false): void {
   const data = map.sectors[sector];
   if (!data) return;
   if (!mode) {
@@ -207,7 +208,7 @@ function drawSector(screen: Screen, fonts: AutomapFonts | undefined, map: Dungeo
   }
   for (let j = 0; j < 4; j++) {
     const side = (j + turn) & 3;
-    const color = sideLineColor(map, sector, side, line1, line2);
+    const color = sideLineColor(map, sector, side, line1, line2, j, trueSeeing);
     if (color === null) continue;
     if (j === 0) screen.horLine(x, y, x + 8, color);
     else if (j === 1) screen.verLine(x + 8, y, y + 8, color);
@@ -321,6 +322,7 @@ export interface MediumMapScene {
   battle: boolean;
   mobVisible(sector: number): boolean;
   partyColor(sector: number): number | null;
+  trueSeeing?: boolean;
 }
 
 export const MEDIUM_MAP = 9;
@@ -365,7 +367,7 @@ export function drawMediumMap(image: ImageData, scene: MediumMapScene): void {
       if (xc < -MEDIUM_MMAP || yc < -MEDIUM_MMAP || yc > MEDIUM_MMAP || xc > MEDIUM_MMAP) continue;
       const x = xc * 8 + xp;
       const y = yc * 8 + yp;
-      drawSector(screen, fonts, map, x, y, i, j, turn, MEDIUM_MAP_LINE1, MEDIUM_MAP_LINE2);
+      drawSector(screen, fonts, map, x, y, i, j, turn, MEDIUM_MAP_LINE1, MEDIUM_MAP_LINE2, scene.trueSeeing);
       if (j && scene.battle && scene.mobVisible(i)) screen.text(fonts.symbols, x + 1, y + 1, Uint8Array.of(78), fontColors(AUTOMAP_MOB));
       const color = scene.partyColor(i);
       if (color !== null) screen.text(fonts.symbols, x + 1, y + 1, Uint8Array.of(77), fontColors(color));
@@ -373,7 +375,7 @@ export function drawMediumMap(image: ImageData, scene: MediumMapScene): void {
   }
 }
 
-export function drawAutomap(image: ImageData, { map, sector, direction, view, backmap, fonts, clock, marked, notes, noteFont, editing, playerMarker = true, playerAt }: AutomapScene): void {
+export function drawAutomap(image: ImageData, { map, sector, direction, view, backmap, fonts, clock, marked, notes, noteFont, editing, playerMarker = true, playerAt, trueSeeing = false }: AutomapScene): void {
   const screen = new Screen(image);
   const { xr, yr, depth } = view;
   if (backmap) screen.texturedBar(backmap, 0, 17, 640, 360, -xr * 8, -yr * 8);
@@ -391,7 +393,7 @@ export function drawAutomap(image: ImageData, { map, sector, direction, view, ba
       if (!(y >= -178 && y < 170 && x >= -312 && x < 310)) continue;
       x += 320;
       y += 197;
-      drawSector(screen, fonts, map, x, y, i, k, 0);
+      drawSector(screen, fonts, map, x, y, i, k, 0, AUTOMAP_LINE1, AUTOMAP_LINE2, trueSeeing);
       if (k === 1 && playerMarker && playerAt) {
         const pl = playerAt(i);
         if (pl) symbol(screen, fonts, x, y, pl.direction + 4, fontColors(pl.color));

@@ -11,6 +11,7 @@ export const SPL_OKO = 0x2;
 export const SPL_TVAR = 0x4;
 export const SPL_DRAIN = 0x8;
 export const SPL_MANASHIELD = 0x10;
+export const SPL_BLIND = 0x80;
 export const SPL_REGEN = 0x100;
 export const SPL_KNOCK = 0x800;
 export const SPL_FEAR = 0x1000;

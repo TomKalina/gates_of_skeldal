@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { SD_PRIM_VIS, SD_TRANSPARENT, type DungeonMap, type MapSector, type MapSide } from '../formats/map-file';
-import { calcItemShiftup, createMinimap, floorCeilNumber, Frame, paletteShadow, renderScene, showCel, showCel2, VIEW_WIDTH, type ShadedTexture, type View3dTextures } from './view3d';
+import { SD_PRIM_VIS, SD_TRANSPARENT, SD_TRUESEE, type DungeonMap, type MapSector, type MapSide } from '../formats/map-file';
+import { calcItemShiftup, checkAutofade, createMinimap, floorCeilNumber, Frame, paletteShadow, renderScene, showCel, showCel2, VIEW_WIDTH, type HiColorTexture, type ShadedTexture, type View3dTextures } from './view3d';
 
 const BACKGROUND = 0x1234;
 
@@ -145,6 +145,22 @@ describe('render_scene', () => {
     expect(frame.pixels[0]).toBe(0x7c00);
   });
 
+  it('draws SD_TRUESEE walls only under true seeing, blended with what is behind', () => {
+    const hidden = corridor(side(SD_TRANSPARENT | SD_TRUESEE, 2));
+    const plain = new Frame();
+    renderScene(plain, { map: hidden, textures: textures(new Map([[1, far], [2, near]])), sector: 1, direction: 0 });
+    expect(plain.pixels[center]).toBe(0x001f);
+    const seeing = new Frame();
+    renderScene(seeing, { map: hidden, textures: textures(new Map([[1, far], [2, near]])), sector: 1, direction: 0, trueSeeing: true });
+    expect(seeing.pixels[center]).toBe(((0x001f & 0x7bde) + (0x7c00 & 0x7bde)) >> 1);
+  });
+
+  it('blends every wall with ghost walls', () => {
+    const frame = new Frame();
+    renderScene(frame, { map: corridor(side(SD_TRANSPARENT | SD_PRIM_VIS, 2)), textures: textures(new Map([[1, far], [2, near]])), sector: 1, direction: 0, ghostWalls: true });
+    expect(frame.pixels[center]).not.toBe(0x7c00);
+  });
+
   it('builds the minimap through transparent sides only', () => {
     const minimap = createMinimap(corridor(side(SD_TRANSPARENT)), 1, 0);
     expect(minimap.map((row) => row[4])).toEqual([1, 2, 0, 0, 0, 0]);
@@ -188,5 +204,27 @@ describe('calcItemShiftup', () => {
     t.pixels[14] = 1;
     expect(calcItemShiftup(t)).toBe(0);
     expect(calcItemShiftup({ ...t, pixels: new Uint8Array(15) })).toBe(5);
+  });
+});
+
+describe('check_autofade', () => {
+  function plane(): HiColorTexture {
+    return { width: 2, height: 3, pixels: new Uint16Array(6).fill((31 << 10) | (31 << 5) | 31) };
+  }
+
+  it('fades the floor rows toward the back color cubically, the far row fully', () => {
+    const t = checkAutofade(plane(), false, false, 1, 0)!;
+    expect(t.pixels[0]).toBe(0);
+    expect(t.pixels[2]).toBe((27 << 10) | (27 << 5) | 27);
+    expect(t.pixels[4]).toBe(0x7fff);
+  });
+
+  it('fades a texture only once and leaves maps without map_autofadefc alone', () => {
+    const t = plane();
+    checkAutofade(t, true, true, 1, 0x7fff);
+    const once = Uint16Array.from(t.pixels);
+    checkAutofade(t, true, false, 1, 0);
+    expect(t.pixels).toEqual(once);
+    expect(checkAutofade(plane(), false, false, 0, 0)!.pixels[0]).toBe(0x7fff);
   });
 });

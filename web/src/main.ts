@@ -426,6 +426,7 @@ function loadRasterTextures(archive: DDLArchive, map: DungeonMap, itemAppearance
     kill: Array.from({ length: 10 }, (_, i) => `KILL${String(i).padStart(2, '0')}.PCX`).map((name) => shaded([name]).get(1)).filter((t): t is ShadedTexture => t !== undefined),
     telep: Array.from({ length: 14 }, (_, i) => `TELEP${String(i).padStart(2, '0')}.PCX`).map((name) => shaded([name]).get(1)).filter((t): t is ShadedTexture => t !== undefined),
     arma: Array.from({ length: 13 }, (_, i) => `ARMA${String(i).padStart(2, '0')}.PCX`).map((name) => shaded([name]).get(1)).filter((t): t is ShadedTexture => t !== undefined),
+    boat: Array.from({ length: 8 }, (_, i) => `LESDA2${i + 1}A.PCX`).map((name) => shaded([name]).get(1)).filter((t): t is ShadedTexture => t !== undefined),
   };
 }
 
@@ -484,6 +485,8 @@ function loadDungeonChromeAssets(archive: DDLArchive, deskPanel: ImageData | und
   if (desk) assets.desk = desk;
   const okno = decodeIfPresent(archive, 'OKNO.PCX');
   if (okno) assets.okno = okno;
+  const lodka = decodeIfPresent(archive, 'LODKA.PCX', 0);
+  if (lodka) assets.lodka = lodka;
   const death = decodeIfPresent(archive, 'DEATH.PCX', 0);
   if (death) assets.death = death;
   const faces = loadFaces(archive);

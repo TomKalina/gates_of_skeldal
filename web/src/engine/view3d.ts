@@ -1,7 +1,7 @@
 import { enemyFace } from '../game/mob-world';
 import type { Mob } from '../game/mobs';
 import type { Fly } from '../game/fly';
-import { placedItemsAt, SD_LEFT_ARC, SD_POSITION, SD_PRIM_VIS, SD_RIGHT_ARC, SD_SEC_VIS, SD_TRANSPARENT, type DungeonMap, type MapSide } from '../formats/map-file';
+import { placedItemsAt, SD_LEFT_ARC, SD_POSITION, SD_PRIM_VIS, SD_RIGHT_ARC, SD_SEC_VIS, SD_TRANSPARENT, SD_TRUESEE, type DungeonMap, type MapSide } from '../formats/map-file';
 
 export const VIEW_WIDTH = 640;
 export const VIEW_HEIGHT = 360;
@@ -43,6 +43,7 @@ export interface HiColorTexture {
   width: number;
   height: number;
   pixels: Uint16Array;
+  autofade?: boolean;
 }
 
 export interface View3dTextures {
@@ -60,6 +61,7 @@ export interface View3dTextures {
   kill?: readonly ShadedTexture[];
   telep?: readonly ShadedTexture[];
   arma?: readonly ShadedTexture[];
+  boat?: readonly ShadedTexture[];
 }
 
 export interface Rgb {
@@ -319,6 +321,7 @@ interface Zoom {
   palette: number;
   ycount: number;
   xmax: number;
+  alpha: boolean;
 }
 
 function sikma(frame: Frame, z: Zoom): void {
@@ -335,7 +338,11 @@ function sikma(frame: Frame, z: Zoom): void {
       const pb = pixels[p++] ?? 0;
       p += z.xzoom[xi++] ?? 0;
       if (pb === 1) break;
-      if (pb !== 0 && row < FRAME_ROWS && column >= 0 && column < VIEW_WIDTH) frame.pixels[row * VIEW_WIDTH + column] = palettes[z.palette + pb] ?? 0;
+      if (pb !== 0 && row < FRAME_ROWS && column >= 0 && column < VIEW_WIDTH) {
+        const at = row * VIEW_WIDTH + column;
+        const color = palettes[z.palette + pb] ?? 0;
+        frame.pixels[at] = z.alpha ? ((frame.pixels[at]! & 0x7bde) + (color & 0x7bde)) >> 1 : color;
+      }
       column += z.step;
     }
     pixmap += z.texture.width * (z.yzoom[yi++] ?? 0);
@@ -347,7 +354,7 @@ function paletteBase(depth: number, dark: boolean): number {
   return (depth + (dark ? SHADE_STEPS : 0)) * 256;
 }
 
-export function showCel(frame: Frame, celx: number, cely: number, texture: ShadedTexture | undefined, xofs: number, yofs: number, rev: number, dark: boolean): void {
+export function showCel(frame: Frame, celx: number, cely: number, texture: ShadedTexture | undefined, xofs: number, yofs: number, rev: number, dark: boolean, alpha = false): void {
   if (!texture) return;
   const plac = rev >> 5;
   rev &= 3;
@@ -408,10 +415,11 @@ export function showCel(frame: Frame, celx: number, cely: number, texture: Shade
     palette: paletteBase(cely, dark),
     ycount: realsy + 1,
     xmax: realsx,
+    alpha,
   });
 }
 
-export function showCel2(frame: Frame, celx: number, cely: number, texture: ShadedTexture | undefined, xofs: number, yofs: number, rev: number, dark: boolean): void {
+export function showCel2(frame: Frame, celx: number, cely: number, texture: ShadedTexture | undefined, xofs: number, yofs: number, rev: number, dark: boolean, alpha = false): void {
   if (!texture) return;
   const plac = rev >> 5;
   rev &= 3;
@@ -464,6 +472,7 @@ export function showCel2(frame: Frame, celx: number, cely: number, texture: Shad
     palette: paletteBase(cely, dark),
     ycount: realsy + 1,
     xmax: realsx,
+    alpha,
   });
 }
 
@@ -490,6 +499,31 @@ export function drawFloorCeil(frame: Frame, celx: number, cely: number, ceiling:
     if (y < 0) y = 0;
     fcdraw(frame, texture, cTable, (celx + 3) * C_YMAP_SIZE + y);
   }
+}
+
+export function checkAutofade(texture: HiColorTexture | undefined, ceil: boolean, dark: boolean, autofadefc: number, backColor: number): HiColorTexture | undefined {
+  if (!texture || texture.autofade === false) return texture;
+  if (autofadefc === 1) {
+    let br = backColor >> 10;
+    let bg = (backColor >> 5) & 0x1f;
+    let bb = backColor & 0x1f;
+    if (dark) br = bg = bb = 0;
+    let p = 0;
+    for (let y = 0; y < texture.height; y++) {
+      let factor = Math.fround(Math.fround(y) / (texture.height - 1));
+      if (!ceil) factor = Math.fround(1 - factor);
+      factor = Math.fround(Math.fround(factor * factor) * factor);
+      for (let x = 0; x < texture.width; x++, p++) {
+        const c = texture.pixels[p]!;
+        const r = c >> 10;
+        const g = (c >> 5) & 0x1f;
+        const b = c & 0x1f;
+        texture.pixels[p] = (Math.trunc(Math.fround(r + Math.fround(factor * (br - r)))) << 10) | (Math.trunc(Math.fround(g + Math.fround(factor * (bg - g)))) << 5) | Math.trunc(Math.fround(b + Math.fround(factor * (bb - b))));
+      }
+    }
+  }
+  texture.autofade = false;
+  return texture;
 }
 
 export interface MapPoint {
@@ -718,7 +752,7 @@ export function stonedPalette(palette: Uint16Array): Uint16Array {
   return out;
 }
 
-function drawEnemy(frame: Frame, mob: Mob, sprites: MobSprites, curdir: number, celx: number, cely: number, shiftup: number, clip: Clip, dark: boolean, trueSeeing = false, labels?: SceneLabel[]): void {
+function drawEnemy(frame: Frame, mob: Mob, sprites: MobSprites, curdir: number, celx: number, cely: number, shiftup: number, clip: Clip, dark: boolean, trueSeeing = false, label?: (label: SceneLabel) => void): void {
   const view = enemyFace(mob, curdir);
   const texture = (mob.vlastnosti[23] ?? 0) & SPL_INVIS && !trueSeeing ? undefined : sprites.frames[view.face];
   let palette = sprites.palettes[mob.palette] ?? sprites.palettes[0];
@@ -742,7 +776,7 @@ function drawEnemy(frame: Frame, mob: Mob, sprites: MobSprites, curdir: number, 
   }
   const clipr = clip.right - x;
   if (clipr > 0) enemyDrawTransp(frame, texture, x, pos.y, palette, paletteBase(grcel, dark), pos.scale, pos.y + 1, clipl, clipr, view.mirror);
-  if (labels) labels.push({ x: pos.x, y: pos.y - idiv(pos.scale * 5, 6), text: String(mob.lives), color: rgb555(31, 31, 0) });
+  label?.({ x: pos.x, y: pos.y - idiv(pos.scale * 5, 6), text: String(mob.lives), color: rgb555(31, 31, 0) });
 }
 
 export interface ScenePlayer {
@@ -771,7 +805,7 @@ const P_PLACE_TABLE: readonly (readonly number[])[] = [
 const P_POSITIONS_X = [-32, 32, 32, -32, 0] as const;
 const P_POSITIONS_Y = [32, 32, -32, -32, 0] as const;
 
-function drawPlayer(frame: Frame, texture: ShadedTexture | undefined, celx: number, cely: number, posx: number, posy: number, adjust: number, dark: boolean, name: string | null, labels: SceneLabel[] | undefined, color: number): void {
+function drawPlayer(frame: Frame, texture: ShadedTexture | undefined, celx: number, cely: number, posx: number, posy: number, adjust: number, dark: boolean, name: string | null, label: ((label: SceneLabel) => void) | undefined, color: number): void {
   const pos = mapPos(celx, cely, posx + 64, posy + 64, 0);
   let x = pos.x;
   const lx = x;
@@ -784,10 +818,10 @@ function drawPlayer(frame: Frame, texture: ShadedTexture | undefined, celx: numb
   }
   const clipr = VIEW_WIDTH - x;
   if (clipr > 0 && texture) enemyDraw(frame, texture, x, yc, paletteBase(cely, dark), pos.scale, pos.y, clipl, clipr);
-  if (name !== null && labels) labels.push({ x: lx, y: pos.y - idiv(pos.scale * 5, 6), text: name, color });
+  if (name !== null) label?.({ x: lx, y: pos.y - idiv(pos.scale * 5, 6), text: name, color });
 }
 
-function drawPlayers(frame: Frame, players: ScenePlayers, sector: number, dir: number, celx: number, cely: number, dark: boolean, labels: SceneLabel[] | undefined): void {
+function drawPlayers(frame: Frame, players: ScenePlayers, sector: number, dir: number, celx: number, cely: number, dark: boolean, label: ((label: SceneLabel) => void) | undefined): void {
   if (!players.list.some((p) => p.sektor === sector)) return;
   const freep = [0, 0, 0, 0, 0];
   let pp = 0;
@@ -813,8 +847,8 @@ function drawPlayers(frame: Frame, players: ScenePlayers, sector: number, dir: n
     const j = freep[d]!;
     if (!j) continue;
     const p = players.list[j - 1]!;
-    if (p.lives) drawPlayer(frame, p.texture, celx, cely, P_POSITIONS_X[d]!, P_POSITIONS_Y[d]!, HUMAN_ADJUST, dark, players.showNames ? p.name : null, labels, players.nameColor(p.groupnum));
-    else drawPlayer(frame, players.bones, celx, cely, P_POSITIONS_X[d]!, P_POSITIONS_Y[d]! - 32, HUMAN_ADJUST, dark, null, labels, 0);
+    if (p.lives) drawPlayer(frame, p.texture, celx, cely, P_POSITIONS_X[d]!, P_POSITIONS_Y[d]!, HUMAN_ADJUST, dark, players.showNames ? p.name : null, label, players.nameColor(p.groupnum));
+    else drawPlayer(frame, players.bones, celx, cely, P_POSITIONS_X[d]!, P_POSITIONS_Y[d]! - 32, HUMAN_ADJUST, dark, null, label, 0);
   }
 }
 
@@ -1022,17 +1056,20 @@ export interface SceneOptions {
   spectxtrs?: readonly { sector: number; pos: number; xpos: number; kind?: 'kill' | 'telep' | 'arma' }[];
   players?: ScenePlayers;
   trueSeeing?: boolean;
+  ghostWalls?: boolean;
   showLives?: boolean;
-  labels?: SceneLabel[];
+  label?: (label: SceneLabel) => void;
   onMob?: (index: number) => void;
 }
 
-export function renderScene(frame: Frame, { map, textures, sector, direction, animCounter = 0, mobs, flies, flySprite, spectxtrs, players, trueSeeing = false, showLives = false, labels, onMob }: SceneOptions): Minimap {
+export function renderScene(frame: Frame, { map, textures, sector, direction, animCounter = 0, mobs, flies, flySprite, spectxtrs, players, trueSeeing = false, ghostWalls = false, showLives = false, label, onMob }: SceneOptions): Minimap {
   const minimap = createMinimap(map, sector, direction, automappedOf(map));
   const dirs = [(direction - 1) & 3, direction, (direction + 1) & 3] as const;
   const backColor = rgb888(map.fadeColor.r, map.fadeColor.g, map.fadeColor.b);
   const shaded = (s: number) => map.sectors[s]?.shaded ?? false;
   const side = (s: number, d: number): MapSide | undefined => map.sides[s * 4 + d];
+  const tmask = trueSeeing ? SD_TRUESEE : 0;
+  const alphaOf = (q: MapSide) => ghostWalls || (q.flags & tmask) !== 0;
   let leftShiftup = 0;
   let rightShiftup = 0;
 
@@ -1045,51 +1082,52 @@ export function renderScene(frame: Frame, { map, textures, sector, direction, an
   function drawBasicFloor(celx: number, cely: number, s: number): void {
     const data = map.sectors[s];
     if (!data) return;
-    if (data.floor) drawFloorCeil(frame, celx, cely, false, textures.floor.get(floorCeilNumber(map, sector, direction, s, true, animCounter)));
-    if (data.ceil) drawFloorCeil(frame, celx, cely, true, textures.ceil.get(floorCeilNumber(map, sector, direction, s, false, animCounter)));
+    const dark = shaded(s);
+    if (data.floor) drawFloorCeil(frame, celx, cely, false, checkAutofade(textures.floor.get(floorCeilNumber(map, sector, direction, s, true, animCounter)), false, dark, map.autofadefc ?? 0, backColor));
+    if (data.ceil) drawFloorCeil(frame, celx, cely, true, checkAutofade(textures.ceil.get(floorCeilNumber(map, sector, direction, s, false, animCounter)), true, dark, map.autofadefc ?? 0, backColor));
   }
 
   function drawBasicSector(celx: number, cely: number, s: number, dark: boolean): void {
     let q = side(s, dirs[1]);
     if (q && cely < VIEW3D_Z) {
       const obl = (q.oblouk & 0xf) + (q.primAnim >> 4);
-      if (q.flags & SD_LEFT_ARC && obl) showCel2(frame, celx, cely, textures.archLeft.get(obl), 0, 0, 1, dark);
-      if (q.flags & SD_RIGHT_ARC && q.oblouk & 0x0f) showCel2(frame, celx, cely, textures.archRight.get(obl), 0, 0, 2, dark);
-      if (q.flags & SD_PRIM_VIS && q.prim) showCel2(frame, celx, cely, textures.main.get(q.prim + (q.primAnim >> 4)), 0, 0, 1 + (q.oblouk & SD_POSITION), dark);
-      if (q.flags & SD_SEC_VIS && q.sec) {
+      if (q.flags & SD_LEFT_ARC && obl) showCel2(frame, celx, cely, textures.archLeft.get(obl), 0, 0, 1, dark, ghostWalls);
+      if (q.flags & SD_RIGHT_ARC && q.oblouk & 0x0f) showCel2(frame, celx, cely, textures.archRight.get(obl), 0, 0, 2, dark, ghostWalls);
+      if (q.flags & (SD_PRIM_VIS | tmask) && q.prim) showCel2(frame, celx, cely, textures.main.get(q.prim + (q.primAnim >> 4)), 0, 0, 1 + (q.oblouk & SD_POSITION), dark, alphaOf(q));
+      if (q.flags & (SD_SEC_VIS | tmask) && q.sec) {
         const texture = textures.main.get(q.sec + (q.secAnim >> 4));
         if (q.sideTag & SD_SHIFTUP) {
-          if (cely !== 0) showCel2(frame, celx, cely - 1, texture, 0, 0, 1, dark);
-        } else showCel2(frame, celx, cely, texture, ((q.xsec ?? 0) & 0xff) << 1, ((q.ysec ?? 0) & 0xff) << 1, 0, dark);
+          if (cely !== 0) showCel2(frame, celx, cely - 1, texture, 0, 0, 1, dark, alphaOf(q));
+        } else showCel2(frame, celx, cely, texture, ((q.xsec ?? 0) & 0xff) << 1, ((q.ysec ?? 0) & 0xff) << 1, 0, dark, alphaOf(q));
       }
       if (q.oblouk & 0x10) drawVyklenek(celx, cely, s, dirs[1], dark);
     }
     if (celx <= 0) {
       q = side(s, dirs[0]);
       if (leftShiftup) {
-        showCel(frame, celx, cely, textures.left.get(leftShiftup), 0, 0, 2, dark);
+        showCel(frame, celx, cely, textures.left.get(leftShiftup), 0, 0, 2, dark, ghostWalls);
         leftShiftup = 0;
       }
-      if (q && q.flags & SD_PRIM_VIS && q.prim) showCel(frame, -celx, cely, textures.left.get(q.prim + (q.primAnim >> 4)), 0, 0, 2 + (q.oblouk & SD_POSITION), dark);
-      if (q && q.flags & SD_SEC_VIS && q.sec) {
+      if (q && q.flags & (SD_PRIM_VIS | tmask) && q.prim) showCel(frame, -celx, cely, textures.left.get(q.prim + (q.primAnim >> 4)), 0, 0, 2 + (q.oblouk & SD_POSITION), dark, alphaOf(q));
+      if (q && q.flags & (SD_SEC_VIS | tmask) && q.sec) {
         const index = q.sec + (q.secAnim >> 4);
         if (q.sideTag & SD_SHIFTUP) leftShiftup = celx !== 0 ? index : 0;
-        else if (q.flags & SD_SPEC) showCel(frame, celx, cely, textures.left.get(index), 0, 0, 2, dark);
-        else showCel(frame, celx, cely, textures.left.get(index), ((q.xsec ?? 0) & 0xff) << 1, ((q.ysec ?? 0) & 0xff) << 1, 0, dark);
+        else if (q.flags & SD_SPEC) showCel(frame, celx, cely, textures.left.get(index), 0, 0, 2, dark, alphaOf(q));
+        else showCel(frame, celx, cely, textures.left.get(index), ((q.xsec ?? 0) & 0xff) << 1, ((q.ysec ?? 0) & 0xff) << 1, 0, dark, alphaOf(q));
       }
     }
     if (celx >= 0) {
       q = side(s, dirs[2]);
       if (rightShiftup) {
-        showCel(frame, celx, cely, textures.right.get(rightShiftup), 0, 0, 3, dark);
+        showCel(frame, celx, cely, textures.right.get(rightShiftup), 0, 0, 3, dark, ghostWalls);
         rightShiftup = 0;
       }
-      if (q && q.flags & SD_PRIM_VIS && q.prim) showCel(frame, celx, cely, textures.right.get(q.prim + (q.primAnim >> 4)), 0, 0, 3 + (q.oblouk & SD_POSITION), dark);
-      if (q && q.flags & SD_SEC_VIS && q.sec) {
+      if (q && q.flags & (SD_PRIM_VIS | tmask) && q.prim) showCel(frame, celx, cely, textures.right.get(q.prim + (q.primAnim >> 4)), 0, 0, 3 + (q.oblouk & SD_POSITION), dark, alphaOf(q));
+      if (q && q.flags & (SD_SEC_VIS | tmask) && q.sec) {
         const index = q.sec + (q.secAnim >> 4);
         if (q.sideTag & SD_SHIFTUP) rightShiftup = celx !== 0 ? index : 0;
-        else if (q.flags & SD_SPEC) showCel(frame, celx, cely, textures.right.get(index), 0, 0, 3, dark);
-        else showCel(frame, celx, cely, textures.right.get(index), 500 - (((q.xsec ?? 0) & 0xff) << 1), ((q.ysec ?? 0) & 0xff) << 1, 1, dark);
+        else if (q.flags & SD_SPEC) showCel(frame, celx, cely, textures.right.get(index), 0, 0, 3, dark, alphaOf(q));
+        else showCel(frame, celx, cely, textures.right.get(index), 500 - (((q.xsec ?? 0) & 0xff) << 1), ((q.ysec ?? 0) & 0xff) << 1, 1, dark, alphaOf(q));
       }
     }
   }
@@ -1098,23 +1136,23 @@ export function renderScene(frame: Frame, { map, textures, sector, direction, an
     let q = side(s, dirs[1]);
     if (q) {
       const obl = (q.oblouk & 0xf) + (q.primAnim >> 4);
-      if (q.flags & SD_LEFT_ARC && q.oblouk) showCel2(frame, celx, cely, textures.archLeft.get(obl), 0, 0, 1, dark);
-      if (q.flags & SD_RIGHT_ARC && q.oblouk) showCel2(frame, celx, cely, textures.archRight.get(obl), 0, 0, 2, dark);
-      if (q.flags & SD_PRIM_VIS && q.prim) showCel2(frame, celx, cely, textures.main.get(q.prim + (q.primAnim >> 4)), 0, 0, 1 + (q.oblouk & SD_POSITION), dark);
+      if (q.flags & SD_LEFT_ARC && q.oblouk) showCel2(frame, celx, cely, textures.archLeft.get(obl), 0, 0, 1, dark, ghostWalls);
+      if (q.flags & SD_RIGHT_ARC && q.oblouk) showCel2(frame, celx, cely, textures.archRight.get(obl), 0, 0, 2, dark, ghostWalls);
+      if (q.flags & (SD_PRIM_VIS | tmask) && q.prim) showCel2(frame, celx, cely, textures.main.get(q.prim + (q.primAnim >> 4)), 0, 0, 1 + (q.oblouk & SD_POSITION), dark, alphaOf(q));
     }
     if (celx <= 0) {
       q = side(s, dirs[0]);
-      if (q && q.flags & SD_PRIM_VIS && q.prim) showCel(frame, -celx, cely, textures.left.get(q.prim + (q.primAnim >> 4)), 0, 0, 2 + (q.oblouk & SD_POSITION), dark);
+      if (q && q.flags & (SD_PRIM_VIS | tmask) && q.prim) showCel(frame, -celx, cely, textures.left.get(q.prim + (q.primAnim >> 4)), 0, 0, 2 + (q.oblouk & SD_POSITION), dark, alphaOf(q));
     }
     if (celx >= 0) {
       q = side(s, dirs[2]);
-      if (q && q.flags & SD_PRIM_VIS && q.prim) showCel(frame, celx, cely, textures.right.get(q.prim + (q.primAnim >> 4)), 0, 0, 3 + (q.oblouk & SD_POSITION), dark);
+      if (q && q.flags & (SD_PRIM_VIS | tmask) && q.prim) showCel(frame, celx, cely, textures.right.get(q.prim + (q.primAnim >> 4)), 0, 0, 3 + (q.oblouk & SD_POSITION), dark, alphaOf(q));
     }
     q = side(s, dirs[1]);
-    if (q && q.flags & SD_SEC_VIS && q.sec && cely !== 0) {
+    if (q && q.flags & (SD_SEC_VIS | tmask) && q.sec && cely !== 0) {
       const texture = textures.main.get(q.sec + (q.secAnim >> 4));
-      if (q.flags & SD_SPEC) showCel2(frame, celx, cely - 1, texture, 0, 0, 2, dark);
-      else showCel2(frame, celx, cely - 1, texture, (((q.xsec ?? 0) & 0xff) << 1) + idiv(celx * (gx(0, 0, cely) - gx(0, 0, cely - 1)), 2), ((q.ysec ?? 0) & 0xff) << 1, 0, dark);
+      if (q.flags & SD_SPEC) showCel2(frame, celx, cely - 1, texture, 0, 0, 2, dark, alphaOf(q));
+      else showCel2(frame, celx, cely - 1, texture, (((q.xsec ?? 0) & 0xff) << 1) + idiv(celx * (gx(0, 0, cely) - gx(0, 0, cely - 1)), 2), ((q.ysec ?? 0) & 0xff) << 1, 0, dark, alphaOf(q));
     }
   }
 
@@ -1153,7 +1191,7 @@ export function renderScene(frame: Frame, { map, textures, sector, direction, an
     const q = p.next ? mobs.mobs[p.next - 1] : undefined;
     const draw = (m: Mob) => {
       const sprites = mobs.sprites(m);
-      if (sprites) drawEnemy(frame, m, sprites, curdir, celx, cely, shift, clip, dark, trueSeeing, showLives ? labels : undefined);
+      if (sprites) drawEnemy(frame, m, sprites, curdir, celx, cely, shift, clip, dark, trueSeeing, showLives ? label : undefined);
     };
     if (!q) {
       draw(p);
@@ -1213,6 +1251,7 @@ export function renderScene(frame: Frame, { map, textures, sector, direction, an
     if (type === S_SLOUP || type === S_SSMRT || type === S_TELEPORT) drawSloupSector(celx, cely, s, dark);
     else drawBasicSector(celx, cely, s, dark);
     if (type !== S_LODKA || cely === 0) drawPlacedItems(celx, cely, s, dark);
+    if (type === S_LODKA && cely !== 0) showCel2(frame, celx, cely - 1, textures.boat?.[animCounter & 7], 250, 80, 0, dark);
   }
 
   for (let i = VIEW3D_Z - 1; i >= 0; i--) {
@@ -1228,14 +1267,14 @@ export function renderScene(frame: Frame, { map, textures, sector, direction, an
     for (let j = VIEW3D_X - 1; j >= 0; j--) {
       const right = row[VIEW3D_X + j]!;
       if (right) {
-        if (players) drawPlayers(frame, players, right, direction, j, i, shaded(right), labels);
+        if (players) drawPlayers(frame, players, right, direction, j, i, shaded(right), label);
         drawMob(right, direction, j, i, 0, shaded(right));
         drawFlyItems(j, i, right, shaded(right));
         drawSpecTextures(j, i, right, shaded(right));
       }
       const left = j ? row[VIEW3D_X - j]! : 0;
       if (left) {
-        if (players) drawPlayers(frame, players, left, direction, -j, i, shaded(left), labels);
+        if (players) drawPlayers(frame, players, left, direction, -j, i, shaded(left), label);
         drawMob(left, direction, -j, i, 0, shaded(left));
         drawFlyItems(-j, i, left, shaded(left));
         drawSpecTextures(-j, i, left, shaded(left));

@@ -9,7 +9,7 @@ import { askSaveButtonAt, askSaveKey, askSaveResult, drawAskSave, drawSaveLoad, 
 import { depositItems, spendBonusPoint, type Character } from './party';
 import { faceThumbnail, imageDataToCanvas } from './portraits';
 import { drawPartyBar, faceFrameForLives, partySlotRect, type PartyBarMember } from './party-bar';
-import { BG_BLEND, drawAlignedText, fontColors, rgb555, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
+import { BG_BLEND, drawAlignedText, drawGlyphs16, fontColors, rgb555, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
 import { stepAllAnimations } from './animation';
 import { pumpTick } from '../platform/events';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
@@ -28,7 +28,7 @@ import { MAGLOB_ENDSLEEP, MAGLOB_STARTSLEEP, ME_MESTO } from './map-script';
 import { sleepEnemy } from './mob-world';
 import { plusButtonRects } from './chargen-sheet';
 import { drawBitmapText, transBar } from '../gfx/bitmap-font';
-import { Frame, renderScene, VIEW_HEIGHT, VIEW_WIDTH, type View3dTextures } from '../engine/view3d';
+import { Frame, FRAME_ROWS, renderScene, VIEW_HEIGHT, VIEW_WIDTH, type View3dTextures } from '../engine/view3d';
 import { automapClock, automapLayerExists, drawAutomap, initialAutomapView, type AutomapFonts, type AutomapView, type BackmapTexture } from '../engine/automap';
 import type { HotspotMask } from '../gui/hotspot-mask';
 import type { SoundMapView, SoundSystem } from '../audio/sndandmus';
@@ -54,7 +54,8 @@ import { findLeavePlace, runGlobMap, type GlobMapResult } from './globmap';
 import { MAGLOB_AFTERMAPOPEN, MAGLOB_BEFOREMAPOPEN, MAGLOB_LEAVEMAP } from './map-script';
 import { testFlag } from './dialogs';
 import { FONT_TSHADOW, textHeight, textWidth } from '../gfx/bitmap-font';
-import { SPL_INVIS } from './fighters';
+import { SPL_BLIND, SPL_INVIS } from './fighters';
+import { unicodeToKamenicky } from '../formats/enc-file';
 import { MOB_START } from './mobs';
 import { MOB_PASSABLE } from './mob-world';
 import { MAGLOB_AFTERBOOK, MAGLOB_BEFOREBOOK, MAGLOB_CLICKSAVE } from './map-script';
@@ -185,6 +186,7 @@ export interface ScriptWorld {
 // asset is missing, same convention as every other screen in this port.
 export interface DungeonChromeAssets {
   topbar?: ImageData;
+  lodka?: ImageData;
   dpad?: ImageData;
   arrowStrips?: Partial<Record<ArrowButton, ImageData>>;
   compass?: ImageData;
@@ -1483,7 +1485,14 @@ export function runDungeonView(
     return !['KeyM', 'Tab', 'KeyI', 'Escape', 'F1', 'F2', 'F3', 'F6'].includes(e.code);
   }
 
+  let boatSprite = false;
+
   function draw(): void {
+    drawScreen();
+    if (boatSprite && script?.lodka && chrome.lodka && !video) ctx.drawImage(imageDataToCanvas(chrome.lodka), 0, VIEWPORT.y + 301);
+  }
+
+  function drawScreen(): void {
     if (video) return;
     if (saveLoad && !inventoryOpen && !setup && !bookOpen) {
       drawSaveLoadScreen();
@@ -1923,6 +1932,7 @@ export function runDungeonView(
       direction: ac.direction,
       view,
       fonts: assets.fonts,
+      trueSeeing: magicState.trueSeeing,
       playerMarker: !ac.another,
       playerAt: automapPlayerAt,
       notes: ac.notes,
@@ -2133,6 +2143,7 @@ export function runDungeonView(
       direction: state.direction,
       fonts,
       battle: battle !== null,
+      trueSeeing: magicState.trueSeeing,
       mobVisible: (sector) => {
         if (!mw) return false;
         let m = mw.mobMap[sector] ?? 0;
@@ -2342,30 +2353,36 @@ export function runDungeonView(
     const shown = teleEffect && !teleEffect.moved ? teleEffect : teleEffect?.blank ? { sector: 0, direction: state.direction } : state;
     const viewSector = magicState.halucination ? magicState.halSector : shown.sector;
     const viewDirection = magicState.halucination ? magicState.halDir : shown.direction;
-    const labels: SceneLabel[] = [];
     const mw = mobWorld;
     const players = scenePlayers(shown.sector);
-    renderScene(frame, {
-      map: state.map,
-      textures: raster,
-      sector: viewSector,
-      direction: viewDirection,
-      ...(mobs ? { mobs } : {}),
-      flies: visibleFlies,
-      flySprite,
-      spectxtrs: mobWorld?.spectxtrs ?? [],
-      ...(players ? { players } : {}),
-      trueSeeing: magicState.trueSeeing,
-      showLives: magicState.showLives,
-      labels,
-      ...(mw ? { onMob: (i: number) => checkMobStoned(mw, i) } : {}),
-    });
+    if (setBlind() && !endGame) frame.fill(0);
+    else
+      renderScene(frame, {
+        map: state.map,
+        textures: raster,
+        sector: viewSector,
+        direction: viewDirection,
+        animCounter: globalAnimCounter,
+        ...(mobs ? { mobs } : {}),
+        flies: visibleFlies,
+        flySprite,
+        spectxtrs: mobWorld?.spectxtrs ?? [],
+        ...(players ? { players } : {}),
+        trueSeeing: magicState.trueSeeing,
+        showLives: magicState.showLives,
+        label: drawSceneLabel,
+        ...(mw ? { onMob: (i: number) => checkMobStoned(mw, i) } : {}),
+      });
     if (spellAnim) klicovaniAnm(frame.pixels, VIEW_WIDTH, spellAnim.player.buffer, spellAnim.mirror);
     frameImage.data.set(frame.toRgba(VIEW_HEIGHT));
     currentView.getContext('2d')?.putImageData(frameImage, 0, 0);
     ctx.putImageData(frameImage, VIEWPORT.x, VIEWPORT.y);
+    boatSprite = false;
+    if (script?.lodka && !setBlind()) {
+      if (!battle && !spellAnim) boatSprite = true;
+      else if (chrome.lodka) ctx.drawImage(imageDataToCanvas(chrome.lodka), 0, VIEWPORT.y + 301);
+    }
     if (viewTransition) drawViewTransition(viewTransition);
-    else drawSceneLabels(labels);
     for (const cell of grid) drawMobs(cell);
   }
 
@@ -2401,16 +2418,22 @@ export function runDungeonView(
     return { list, viewSector, bones: bonesTexture?.texture, showNames: settings.showNames, nameColor: (g) => BARVY_SKUPIN[g] ?? 0 };
   }
 
-  function drawSceneLabels(labels: readonly SceneLabel[]): void {
+  function drawSceneLabel(l: SceneLabel): void {
     const font = chrome.automap?.litt5;
     if (!font) return;
-    for (const l of labels) {
-      const sd = Math.trunc(textWidth(font, l.text) / 2);
-      if (!(l.x - sd > 0 && l.x + sd < 639)) continue;
-      const ly = l.y + VIEWPORT.y;
-      transBar(ctx, l.x - sd - 5, ly - 10, sd * 2 + 10, 10, 0);
-      drawAlignedText(ctx, font, l.text, l.x, ly, 1, 2, fontColors(l.color));
+    const sd = Math.trunc(textWidth(font, l.text) / 2);
+    if (!(l.x - sd > 0 && l.x + sd < 639)) return;
+    const pixels = frame.pixels;
+    for (let y = Math.max(0, l.y - 10); y < Math.min(FRAME_ROWS, l.y); y++) {
+      for (let x = Math.max(0, l.x - sd - 5); x < Math.min(VIEW_WIDTH, l.x + sd + 5); x++) pixels[y * VIEW_WIDTH + x] = (pixels[y * VIEW_WIDTH + x]! & 0x7bde) >> 1;
     }
+    drawGlyphs16(pixels, VIEW_WIDTH, font, unicodeToKamenicky(l.text), l.x - (textWidth(font, l.text) >> 1), l.y - textHeight(font, l.text), fontColors(l.color));
+  }
+
+  function setBlind(): boolean {
+    const items = worldItems();
+    if (battle && (party[battle.selectPlayer]?.sektor ?? state.sector) === state.sector) return ((computeVlastnosti(party[battle.selectPlayer]!, items, battle.selectPlayer)[VLS.KOUZLA] ?? 0) & SPL_BLIND) !== 0;
+    return !party.some((m, i) => (m.sektor ?? state.sector) === state.sector && !((computeVlastnosti(m, items, i)[VLS.KOUZLA] ?? 0) & SPL_BLIND));
   }
 
   function drawViewTransition(transition: { kind: TransitionKind; sign: 1 | -1; start: number; maxTicks: number }): void {
@@ -3925,6 +3948,7 @@ export function runDungeonView(
   // event kernel's own per-tick broadcast (platform/events.ts's pumpTick,
   // Phase A1) alongside the animation step, per EXECUTION-PLAN.md's A3.
   const TICK_MS = 125;
+  let globalAnimCounter = 0;
   let animationFrameId = 0;
   let lastTickAt = 0;
   let lastChromeTickAt = 0;
@@ -3984,6 +4008,7 @@ export function runDungeonView(
   }
 
   function sceneTick(): void {
+    if (!world.mobControl?.frozen) globalAnimCounter = (globalAnimCounter + 1) & 0xff;
     fluteTimerTick(TICK_MS / 25);
     if (statusText && statusText !== bott.text) {
       bottDispText(bott, statusText);
@@ -5832,6 +5857,14 @@ export function runDungeonView(
           for (const h of fighters) h.lives = 0;
         });
         afterScriptEvent();
+        break;
+      case 'truesee':
+        magicState.trueSeeing = true;
+        break;
+      case 'blind':
+        withParty((fighters) => {
+          for (const h of fighters) h.stareVls[VLS.KOUZLA] = (h.stareVls[VLS.KOUZLA] ?? 0) | SPL_BLIND;
+        });
         break;
       case 'stoned':
         for (const m of mobWorld?.mobs ?? []) if (m.vlajky & 0x80) m.vlastnosti[VLS.KOUZLA] = (m.vlastnosti[VLS.KOUZLA] ?? 0) | 0x2000;

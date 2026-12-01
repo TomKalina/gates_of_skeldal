@@ -120,6 +120,7 @@ export const SD_PASS_ACTION = 0x40;
 // 65 (SKRETI), 22 (PLANE), 109 (CAREDBAR), 26 (SOUTESKA) — genuinely
 // substantial once Phase D3's map transitions made those reachable.
 export const SD_AUTOANIM = 0x800000;
+export const SD_TRUESEE = 0x40000000;
 
 // `oblouk` (TSTENA byte offset 2, game/globals.h's struct tstena) packs
 // several unrelated sub-fields into one byte; builder.c reads them as
@@ -323,6 +324,7 @@ export interface DungeonMap {
   mobTemplates?: Uint8Array;
   macroBlock?: Uint8Array;
   mapEffector?: number;
+  autofadefc?: number;
   // A_MAPMACR's MA_LOADL/MC_PASSFAIL instructions only (this port doesn't
   // interpret the general ~40-opcode macro VM — see mapTransitionAt() and
   // dungeon.ts's pendingTransition()), keyed by sector*4+direction.
@@ -529,7 +531,7 @@ function parseSides(bytes: Uint8Array, view: DataView): MapSide[] {
   return sides;
 }
 
-function parseMapGlobal(bytes: Uint8Array): { mapName: string; startSector: number; startDirection: number; fadeColor: { r: number; g: number; b: number }; mapEffector: number } {
+function parseMapGlobal(bytes: Uint8Array): { mapName: string; startSector: number; startDirection: number; fadeColor: { r: number; g: number; b: number }; mapEffector: number; autofadefc: number } {
   // load_map zero-fills MAPGLOBAL then memcpy's min(size, sizeof) — some map
   // files' payload is a byte short of the full 105-byte struct, so every read
   // here must tolerate a truncated buffer the same way.
@@ -543,6 +545,7 @@ function parseMapGlobal(bytes: Uint8Array): { mapName: string; startSector: numb
     startDirection: paddedView.getInt32(68, true),
     mapName: readKamenickyString(padded, 72, 102),
     mapEffector: padded[102] ?? 0,
+    autofadefc: padded[104] ?? 0,
     fadeColor: {
       r: paddedView.getInt32(52, true),
       g: paddedView.getInt32(56, true),
@@ -581,6 +584,7 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
   let mobTemplates: Uint8Array | undefined;
   let macroBlock: Uint8Array | undefined;
   let mapEffector = 0;
+  let autofadefc = 0;
 
   for (;;) {
     if (pos + TAG_LENGTH + 12 > bytes.length) break;
@@ -614,6 +618,7 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
         startDirection = glob.startDirection;
         fadeColor = glob.fadeColor;
         mapEffector = glob.mapEffector;
+        autofadefc = glob.autofadefc;
         break;
       }
       case BLOCK_STR_MAIN:
@@ -695,6 +700,7 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
     ...(mobTemplates ? { mobTemplates } : {}),
     ...(macroBlock ? { macroBlock } : {}),
     mapEffector,
+    autofadefc,
     mapTransitions,
     textTriggers,
     touchTextTriggers,

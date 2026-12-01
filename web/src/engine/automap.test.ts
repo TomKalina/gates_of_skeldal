@@ -79,6 +79,15 @@ describe('automap sector look', () => {
     expect(sideLineColor(map, 1, 0, AUTOMAP_LINE1, AUTOMAP_LINE2)).toBeNull();
   });
 
+  it('hides true seeing walls until the spell runs, and the side behind them', () => {
+    const hidden = { ...line(), sides: line().sides.map((q, i) => (i === 8 ? side(OPEN | SD_PLAY_IMPS | 0x40000000) : q)) };
+    expect(sideLineColor(hidden, 2, 0, AUTOMAP_LINE1, AUTOMAP_LINE2)).toBeNull();
+    expect(sideLineColor(hidden, 2, 0, AUTOMAP_LINE1, AUTOMAP_LINE2, 0, true)).toBe(AUTOMAP_LINE2);
+    const behind = { ...line(), sides: line().sides.map((q, i) => (i === 14 ? side(OPEN | 0x40000000) : q)) };
+    expect(sideLineColor(behind, 2, 0, AUTOMAP_LINE1, AUTOMAP_LINE2)).toBeNull();
+    expect(sideLineColor(behind, 2, 0, AUTOMAP_LINE1, AUTOMAP_LINE2, 0, true)).toBe(AUTOMAP_LINE2);
+  });
+
   it('paints visited cells on the current layer only', () => {
     const map = line();
     automappedOf(map).set([0, 1, 1, 1]);
