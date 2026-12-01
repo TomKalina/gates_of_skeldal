@@ -8,7 +8,7 @@ import { defaultGameName, doAutosaveCleanup, getAllSavegames, getCurrentCampaign
 import { askSaveButtonAt, askSaveKey, askSaveResult, drawAskSave, drawSaveLoad, openAskSave, openSaveLoad, saveLoadHoldTick, saveLoadKey, saveLoadMouseDown, saveLoadMouseMove, saveLoadMouseUp, SAVELOAD_ERROR, SAVELOAD_LOAD, SAVELOAD_SAVE, type AskSaveDialog, type SaveLoadAction, type SaveLoadScreen } from './saveload-screen';
 import { depositItems, spendBonusPoint, type Character } from './party';
 import { faceThumbnail, imageDataToCanvas } from './portraits';
-import { drawPartyBar, faceFrameForLives, partySlotRect, type PartyBarMember } from './party-bar';
+import { barEmpty, drawPartyBar, faceFrameForLives, partySlotRect, type PartyBarMember } from './party-bar';
 import { BG_BLEND, drawAlignedText, drawGlyphs16, fontColors, rgb555, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
 import { stepAllAnimations } from './animation';
 import { pumpTick } from '../platform/events';
@@ -1135,9 +1135,10 @@ export function runDungeonView(
           name: member.name,
           portraitIndex: member.portraitIndex,
           group: g,
-          dead: lives <= 0,
+          dead: !lives && !mobWorld?.combat?.fighters[i]?.dying,
           faceFrame: faceFrameForLives(lives, maxHp),
           fill: { lives: ratio(lives, maxHp), stamina: ratio(member.kondice ?? vls[5]!, vls[5]!), mana: ratio(member.mana ?? vls[6]!, vls[6]!) },
+          empty: { lives: barEmpty(lives, maxHp), stamina: barEmpty(member.kondice ?? vls[5]!, vls[5]!), mana: barEmpty(member.mana ?? vls[6]!, vls[6]!, true) },
           index: i,
           nameColor: g === curGroup && !battle ? 0x7fff : (BARVY_SKUPIN[g] ?? 0),
           groupLabel: sektor < 0 ? '-' : String(g),

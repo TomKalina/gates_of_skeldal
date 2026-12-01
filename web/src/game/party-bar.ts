@@ -21,6 +21,7 @@ export interface PartyBarMember {
   portraitIndex: number;
   group: number;
   fill?: { lives: number; stamina: number; mana: number };
+  empty?: { lives: number; stamina: number; mana: number };
   faceFrame?: number;
   dead?: boolean;
   index?: number;
@@ -60,6 +61,12 @@ export function faceFrameForLives(lives: number, maxLives: number): number {
   return 3 - Math.trunc(((lives - 1) * 4) / maxLives);
 }
 
+export function barEmpty(value: number, max: number, clamp = false): number {
+  if (max <= 0) return BARS.height;
+  const y = BARS.height - Math.trunc((value * BARS.height) / max);
+  return clamp && y < 0 ? 0 : y;
+}
+
 export function partySlotRect(okno: ImageData, slot: number): { x: number; y: number; width: number; height: number } {
   return { x: PARTY_SLOT.firstX + okno.width * slot, y: PARTY_SLOT.y, width: okno.width, height: okno.height };
 }
@@ -85,7 +92,7 @@ export function drawPartyBar(ctx: CanvasRenderingContext2D, assets: PartyBarAsse
     if (member.fill) {
       ctx.fillStyle = '#000';
       for (const key of ['lives', 'stamina', 'mana'] as const) {
-        const empty = BARS.height - Math.trunc(member.fill[key] * BARS.height);
+        const empty = member.empty ? member.empty[key] : BARS.height - Math.trunc(member.fill[key] * BARS.height);
         const [from, to] = BAR_COLUMNS[key];
         if (empty > 0) ctx.fillRect(x + from, PARTY_BAR_Y + BARS.top, to - from + 1, empty + 1);
       }
