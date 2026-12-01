@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { A_OPEN_CLOSE, mapTransitionAt, parseMapFile, parseNiches, placedItemsAt, popFloorItemGroup, pushFloorItemGroup, sideAt, textTriggerAt, toggleDoor, touchTextTriggerAt, SD_APPLY_2ND, SD_HAS_NICHE, SD_PLAY_IMPS, SD_PRIM_ANIM, SD_PRIM_FORV, SD_PRIM_VIS, SD_SEC_FORV, type DungeonMap, type MapSide } from './map-file';
+import { A_OPEN_CLOSE, mapTransitionAt, parseMapFile, parseNiches, placedItemsAt, popFloorItemGroup, pushFloorItemGroup, sanitizeMap, sideAt, textTriggerAt, toggleDoor, touchTextTriggerAt, SD_APPLY_2ND, SD_HAS_NICHE, SD_PLAY_IMPS, SD_PRIM_ANIM, SD_PRIM_FORV, SD_PRIM_VIS, SD_SEC_FORV, type DungeonMap, type MapSide } from './map-file';
 
 // Builds a synthetic .MAP buffer following the real block layout (tag +
 // type + size + ignored int32 + payload) — no copyrighted map data involved.
@@ -529,5 +529,31 @@ describe('parseNiches', () => {
     expect(niches).toHaveLength(2);
     expect(niches[0]).toEqual({ sector: 18, dir: 3, xpos: 340, ypos: 134, xs: 80, ys: 60, items: [68, 5] });
     expect(niches[1]!.items).toEqual([]);
+  });
+});
+
+describe('sanitizeMap', () => {
+  it('clamps out-of-range links, floors, ceilings and wall indices like sanitize_map', () => {
+    const side = (prim: number, sec: number, oblouk: number, primAnim: number, secAnim: number): MapSide => ({ prim, sec, flags: 0, primAnim, secAnim, oblouk, action: 0, sectorTag: 0, sideTag: 0 });
+    const map = blankMap(new Map());
+    map.sectors = [
+      { floor: 9, ceil: 9, sectorType: 0, stepNext: [9, 0, 0, 0], shaded: false },
+      { floor: 3, ceil: 2, sectorType: 1, stepNext: [0, 3, 2, 0], shaded: false },
+    ];
+    map.sides = [side(9, 9, 9, 0, 0), side(4, 1, 3, 0, 0), side(2, 1, 1, 0x02, 0x13), side(0, 0, 0, 0, 0), ...Array.from({ length: 4 }, () => side(9, 0, 0, 0, 0))];
+    map.floorTextures = ['a', 'b'];
+    map.ceilTextures = ['a', 'b'];
+    map.mainTextures = ['a', 'b', 'c'];
+    map.leftTextures = ['a', 'b', 'c'];
+    map.rightTextures = ['a', 'b', 'c', 'd'];
+    map.archLeftTextures = ['a', 'b'];
+    map.archRightTextures = ['a', 'b'];
+    sanitizeMap(map);
+    expect(map.sectors[0]).toMatchObject({ floor: 9, ceil: 9, stepNext: [9, 0, 0, 0] });
+    expect(map.sectors[1]).toMatchObject({ floor: 0, ceil: 2, stepNext: [0, 1, 2, 0] });
+    expect(map.sides[0]).toMatchObject({ prim: 9, sec: 9, oblouk: 9 });
+    expect(map.sides[1]).toMatchObject({ prim: 0, sec: 1, oblouk: 0 });
+    expect(map.sides[2]).toMatchObject({ primAnim: 1, secAnim: 0 });
+    expect(map.sides[4]!.prim).toBe(0);
   });
 });

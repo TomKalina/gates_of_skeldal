@@ -1,5 +1,5 @@
 import { behind, canStep, computeVisibleGrid, stepToward, passageTextTrigger, pendingTransition, pickUpFloorItem, putBackFloorItem, runConfiguredAction, stepBackward, stepForward, touchFrontWall, turnLeft, turnRight, type DungeonState, type FloorItem, type ViewCell } from './dungeon';
-import { SD_PLAY_IMPS, SD_PRIM_VIS, SD_SEC_VIS, type DungeonMap } from '../formats/map-file';
+import { sanitizeMap, SD_PLAY_IMPS, SD_PRIM_VIS, SD_SEC_VIS, type DungeonMap } from '../formats/map-file';
 import { BAG_RECT, drawInventoryScreen, HUMAN_RECT, INV_X, INV_Y, QUIVER_RECT, RING_RECTS, SWAP_DESK_RECT, wornSlotAt, type InfoBox, type InventoryAssets } from './inventory-view';
 import { bagClick, bagSlotAt, canWear, computeVlastnosti, humanClick, itemRequirements, ringClick, ulozSipAction, VLS, type CombRule, type InventoryResult, type ItemUse } from './inventory';
 import type { ItemDef } from './items';
@@ -4644,6 +4644,7 @@ export function runDungeonView(
     const map = state.map;
     pristine = capturePristine(map);
     const saved = loadMapState(scriptWorld.store, scriptWorld.fileName, map);
+    sanitizeMap(map);
     mapNotes = (saved?.notes ?? []).map((n) => ({ ...n }));
     const table = map.macroBlock ? loadMacros(map.macroBlock) : { records: new Map(), count: 0 };
     script = createMapScript(map, table, scriptHost, {

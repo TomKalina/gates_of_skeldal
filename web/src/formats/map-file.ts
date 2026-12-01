@@ -766,3 +766,26 @@ export function touchTextTriggerAt(map: DungeonMap, sector: number, direction: n
 export function mapTransitionAt(map: DungeonMap, sector: number, direction: number): MapTransition | undefined {
   return map.mapTransitions.get(sector * 4 + direction);
 }
+
+export function sanitizeMap(map: DungeonMap): void {
+  const mapsize = map.sectors.length;
+  for (let i = 1; i < mapsize; i++) {
+    const sctr = map.sectors[i]!;
+    if (sctr.stepNext.some((nx) => nx > mapsize)) {
+      const [a, b, c, d] = sctr.stepNext.map((nx) => (nx > mapsize ? i : nx));
+      sctr.stepNext = [a!, b!, c!, d!];
+    }
+    if (sctr.floor > map.floorTextures.length) sctr.floor = 0;
+    if (sctr.ceil > map.ceilTextures.length) sctr.ceil = 0;
+  }
+  const maxSide = Math.min(map.mainTextures.length, map.leftTextures.length, map.rightTextures.length);
+  const maxObl = Math.min(map.archLeftTextures.length, map.archRightTextures.length);
+  for (let i = 1, cnt = mapsize * 4; i < cnt && i < map.sides.length; i++) {
+    const s = map.sides[i]!;
+    if (s.prim > maxSide) s.prim = 0;
+    if (s.sec > maxSide) s.sec = 0;
+    if ((s.oblouk & 0x0f) > maxObl) s.oblouk &= ~0x0f;
+    if (s.prim + (s.primAnim & 0xf) > maxSide) s.primAnim = (maxSide - (s.primAnim & 0xf)) & 0xff;
+    if (s.sec + (s.secAnim & 0xf) > maxSide) s.secAnim = (maxSide - (s.secAnim & 0xf)) & 0xff;
+  }
+}
