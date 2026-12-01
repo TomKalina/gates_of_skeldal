@@ -148,6 +148,7 @@ export interface DungeonWorld {
   weaponAnims?: readonly string[];
   itemSounds?: readonly string[];
   playVideo?: (name: string, posy: number) => Promise<void>;
+  prefetchMapMusic?: (mapName: string) => void;
 }
 
 export interface IndexedSprite {
@@ -2494,6 +2495,7 @@ export function runDungeonView(
     if (i < 0) return;
     const entry = gm.result.index[i];
     const text = entry?.defined ? entry.text : null;
+    if (entry?.defined && i > 0) world.prefetchMapMusic?.(entry.mapname);
     if (text) {
       const xs = textWidth(assets.tiny, text) + 4;
       gm.hover = { x: (x | 0) + xs > 639 ? 639 - xs : x | 0, y: (y | 0) - 17 + 60, text };

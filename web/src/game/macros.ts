@@ -91,6 +91,12 @@ export function musicTextIndexes(table: MacroTable): number[] {
   return [...out];
 }
 
+export function loadLevelTargets(table: MacroTable): string[] {
+  const out = new Set<string>();
+  for (const list of table.records.values()) for (const a of list) if (a.action === MA.LOADL) out.add(loadLevelParams(a).name.toUpperCase());
+  return [...out];
+}
+
 export function hasMacroAction(table: MacroTable, action: number): boolean {
   for (const list of table.records.values()) if (list.some((a) => a.action === action)) return true;
   return false;

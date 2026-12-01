@@ -49,7 +49,7 @@ import { bar32 } from './gui/primitives';
 import { fnv1aHash, langLoad, langPatchStringTable, langReplacePathIfExists, noLang, stringTableFind, type LangSource } from './game/lang';
 import { advPatchConfig, adventureSaveFolder, configurePathtable, DEFAULT_MAP, readConfig, type PathsSection, type PathTable } from './game/advconfig';
 import { chainDDLArchives } from './formats/ddl-archive';
-import { hasMacroAction, loadMacros, MA, musicTextIndexes } from './game/macros';
+import { hasMacroAction, loadLevelTargets, loadMacros, MA, musicTextIndexes } from './game/macros';
 import { iniGetBoolean } from './platform/ini';
 
 const soundDevice = new SoundDevice();
@@ -839,6 +839,16 @@ async function prefetchMapMusic(map: DungeonMap, levelTexts: ReadonlyMap<number,
   if (table && hasMacroAction(table, MA.ENDGM)) later.push(systemTexts.get(205));
   void soundSystem.prefetchMusic('macro', later);
   await soundSystem.prefetchMusic('map', [levelTexts.get(0)]);
+  const next = table ? loadLevelTargets(table) : [];
+  void Promise.all(next.map((name) => loadLevelTexts(name))).then((texts) => soundSystem?.prefetchMusic('next', texts.map((t) => t.get(0))));
+}
+
+let prefetchedFirstTrack = '';
+
+function prefetchFirstTrack(mapName: string): void {
+  if (mapName.toUpperCase() === prefetchedFirstTrack) return;
+  prefetchedFirstTrack = mapName.toUpperCase();
+  void loadLevelTexts(mapName).then((texts) => soundSystem?.prefetchMusic('glob', [texts.get(0)]));
 }
 
 async function loadLevelTexts(mapName: string): Promise<ReadonlyMap<number, string>> {
@@ -1023,7 +1033,7 @@ async function enterDungeon(
     loadMap,
     levelTexts,
     inventoryAssets,
-    { items: itemsFile?.items ?? [], enemyTemplates, ...(sounds ? { sounds } : {}), ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), minimap: minimapEnabled, settings, saveSettings: writeSettings, humans: humanSprites(archive, itemsFile), itemCountOrgn, weaponAnims: itemsFile?.weaponAnims ?? [], itemSounds: itemsFile?.itemSounds ?? [], ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}), playVideo: (name, posy) => playMovieSeq(ctx, name, posy) },
+    { items: itemsFile?.items ?? [], enemyTemplates, ...(sounds ? { sounds } : {}), ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), minimap: minimapEnabled, settings, saveSettings: writeSettings, humans: humanSprites(archive, itemsFile), itemCountOrgn, weaponAnims: itemsFile?.weaponAnims ?? [], itemSounds: itemsFile?.itemSounds ?? [], ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}), playVideo: (name, posy) => playMovieSeq(ctx, name, posy), prefetchMapMusic: prefetchFirstTrack },
   );
   dungeonSessions++;
   onEnter?.(view);

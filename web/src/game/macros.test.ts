@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { afterPending, decodeLock, hasMacroAction, loadLevelParams, MA, MC, loadMacros, musicTextIndexes, runMacros, sendActionParams, soundParams, textIndex, twoParms, type MacroHost } from './macros';
+import { afterPending, decodeLock, hasMacroAction, loadLevelParams, loadLevelTargets, MA, MC, loadMacros, musicTextIndexes, runMacros, sendActionParams, soundParams, textIndex, twoParms, type MacroHost } from './macros';
 
 function gen(action: number, flags: number, cancel = false, once = false): number[] {
   const b0 = action | (cancel ? 0x40 : 0) | (once ? 0x80 : 0);
@@ -205,5 +205,14 @@ describe('music prefetch helpers', () => {
     expect(musicTextIndexes(t)).toEqual([12, 14]);
     expect(hasMacroAction(t, MA.ENDGM)).toBe(true);
     expect(hasMacroAction(t, MA.PLAYA)).toBe(false);
+  });
+});
+
+describe('loadLevelTargets', () => {
+  it('lists every map an MA_LOADL of the table can enter, once', () => {
+    const loadl = (flags: number, name: string) => [...gen(MA.LOADL, flags), ...i16(5), 1, ...[...name.padEnd(13, '\0')].map((c) => c.charCodeAt(0))];
+    const t = loadMacros(file([[9, [loadl(MC.EXIT, 'lespred.map'), text(MA.TEXTG, MC.EXIT, 3)]], [12, [loadl(MC.PASSSUC, 'LESPRED.MAP'), loadl(MC.EXIT, 'HRAD.MAP')]]]));
+    expect(loadLevelTargets(t)).toEqual(['LESPRED.MAP', 'HRAD.MAP']);
+    expect(loadLevelTargets(loadMacros(file([])))).toEqual([]);
   });
 });
