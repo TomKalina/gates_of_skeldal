@@ -4290,21 +4290,25 @@ export function runDungeonView(
     pumpTick();
     let changed = world.mobControl?.frozen ? false : stepAllAnimations(state.map, animationMacros());
     tickFlies();
+    const calcScript = script && !battle && !world.mobControl?.frozen && !levelLoading ? script : null;
     if (battle) {
       if (!settings.fastBattle) battleStep();
       changed = true;
-    } else if (mobWorld && !world.mobControl?.frozen) {
-      syncParty(mobWorld);
-      calcMobs(mobWorld);
-      if (mobWorld.battle) startBattleNow();
-      changed = true;
+    } else {
+      if (calcScript?.dActions) doDelayActions(calcScript);
+      if (mobWorld && !world.mobControl?.frozen) {
+        syncParty(mobWorld);
+        calcMobs(mobWorld);
+        changed = true;
+      }
     }
     runForcedDialog();
-    if (script && !battle && !world.mobControl?.frozen && !levelLoading) {
-      scriptCalcGame();
+    if (calcScript) {
+      checkPlayersPlace(calcScript, 0);
       afterScriptEvent();
       changed = true;
     }
+    if (!battle && mobWorld?.battle && !world.mobControl?.frozen) startBattleNow();
     if (encounter && !ending) {
       const events = tickEncounter(encounter, state.map, state.sector);
       const message = events.map(describe).filter(Boolean).pop();
