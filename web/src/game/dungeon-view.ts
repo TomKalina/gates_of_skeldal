@@ -4926,6 +4926,8 @@ export function runDungeonView(
     }
   }
   let animationFrameId = 0;
+  let pollTimerId = 0;
+  const POLL_MS = 10;
   const GAMESPEED_FASTBATTLE = 2;
   function tickLoop(now: number): void {
     animationFrameId = requestAnimationFrame(tickLoop);
@@ -4943,7 +4945,11 @@ export function runDungeonView(
       draw();
       return;
     }
-    const timerValue = currentTimerValue(now);
+  }
+
+  function pollEvents(): void {
+    if (video || battle?.fear || viewTransition || (liana && liana.phase >= 1)) return;
+    const timerValue = currentTimerValue(performance.now());
     const elapsedTicks = userTimer(timers, timerValue, TIMERSPEED);
     if (!saveLoad) syncSoundView();
     syncMainWiring();
@@ -4952,6 +4958,7 @@ export function runDungeonView(
     jadroIdle();
     dialogAnimResume(timerValue);
     dialogDarkCheck(timerValue);
+    if (!guiDepth) gui.poll();
   }
 
   function currentTimerValue(now: number): number {
@@ -6939,6 +6946,7 @@ export function runDungeonView(
     canvas.removeEventListener('contextmenu', onContextMenu);
     window.removeEventListener('keydown', onKeydown);
     cancelAnimationFrame(animationFrameId);
+    window.clearInterval(pollTimerId);
   }
 
   demonDeath.handler = onDemonDeath;
@@ -6961,6 +6969,7 @@ export function runDungeonView(
   draw();
   enterGame();
   animationFrameId = requestAnimationFrame(tickLoop);
+  pollTimerId = window.setInterval(pollEvents, POLL_MS);
 
   async function snapshot(screen: string): Promise<void> {
     const t = (i: number) => scriptWorld?.systemTexts.get(i) ?? '';
