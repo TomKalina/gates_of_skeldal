@@ -192,10 +192,25 @@ export interface HaggleWindow {
   cursor: number;
   clear: boolean;
   pressed: number | null;
+  cursorOn: boolean;
 }
 
+const CURSOR_SPEED = 5;
+let cursorTick = CURSOR_SPEED;
+
 export function openHaggle(cena: number): HaggleWindow {
-  return { cena, text: '', cursor: 0, clear: true, pressed: null };
+  return { cena, text: '', cursor: 0, clear: true, pressed: null, cursorOn: false };
+}
+
+export function haggleCursorTick(h: HaggleWindow, ticks: number): boolean {
+  let changed = false;
+  for (let i = 0; i < ticks; i++) {
+    if (cursorTick--) continue;
+    cursorTick = CURSOR_SPEED;
+    h.cursorOn = !h.cursorOn;
+    changed = true;
+  }
+  return changed;
 }
 
 export function haggleButtonAt(x: number, y: number): number | null {
@@ -242,6 +257,7 @@ export function haggleKey(h: HaggleWindow, e: { key: string }): 'ok' | 'cancel' 
       } else return null;
   }
   h.clear = false;
+  h.cursorOn = true;
   return null;
 }
 
@@ -288,13 +304,15 @@ export function drawHaggle(ctx: CanvasRenderingContext2D, h: HaggleWindow, bold:
   }
   let cx = inp.x;
   for (const ch of h.text.slice(0, h.cursor)) cx += textWidth(bold, ch) || 1;
-  const img = ctx.getImageData(cx, inp.y, 1, inp.ys);
-  for (let i = 0; i < img.data.length; i += 4) {
-    img.data[i] = 255 - img.data[i]!;
-    img.data[i + 1] = 255 - img.data[i + 1]!;
-    img.data[i + 2] = 255 - img.data[i + 2]!;
+  if (h.cursorOn) {
+    const img = ctx.getImageData(cx, inp.y, 1, inp.ys);
+    for (let i = 0; i < img.data.length; i += 4) {
+      img.data[i] = 255 - img.data[i]!;
+      img.data[i + 1] = 255 - img.data[i + 1]!;
+      img.data[i + 2] = 255 - img.data[i + 2]!;
+    }
+    ctx.putImageData(img, cx, inp.y);
   }
-  ctx.putImageData(img, cx, inp.y);
   guiButton(ctx, HAGGLE_CANCEL, texty(239), h.pressed === HAGGLE_CANCEL.id, bold, msg);
   guiButton(ctx, HAGGLE_OK, texty(230), h.pressed === HAGGLE_OK.id, bold, msg);
 }

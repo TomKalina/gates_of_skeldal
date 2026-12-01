@@ -14,6 +14,7 @@ const BLACK_NO_SHADOW = BG_BLEND;
 const BONUS_LABEL = rgb555(0, 0, 15) | BG_BLEND;
 const BONUS_VALUE = rgb555(31, 24, 0);
 const PLUS_COLORS: FontColors = [0, rgb555(25, 23, 16), rgb555(18, 17, 14), rgb555(10, 10, 5), rgb555(31, 27, 14), 0, 0];
+const PLUS_PRESSED_COLORS: FontColors = [0, rgb555(10, 10, 5), rgb555(18, 17, 14), rgb555(25, 23, 16), rgb555(31, 27, 14), 0, 0];
 const FOOD_COLOR = rgb555(18, 17, 14);
 const WATER_COLOR = rgb555(14, 17, 18);
 
@@ -136,4 +137,8 @@ export function plusButtonRects(
     rects[p.stat] = { x: x + 1, y, width: size.width, height: size.height };
   }
   return rects;
+}
+
+export function drawPlusPressed(ctx: CanvasRenderingContext2D, fonts: SheetFonts, rect: { x: number; y: number }): void {
+  drawAlignedText(ctx, fonts.symbols, '+', rect.x, rect.y, 0, 0, PLUS_PRESSED_COLORS);
 }

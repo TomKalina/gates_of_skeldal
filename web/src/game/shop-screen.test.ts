@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { haggleButtonAt, haggleKey, keeperHoverAt, keeperSlotAt, openHaggle } from './shop-screen';
+import { haggleButtonAt, haggleCursorTick, haggleKey, keeperHoverAt, keeperSlotAt, openHaggle } from './shop-screen';
 
 describe('shop screen', () => {
   it('maps keeper clicks and hover to the eight slots', () => {
@@ -10,6 +10,16 @@ describe('shop screen', () => {
     expect(keeperHoverAt(30, 226)).toBeNull();
     expect(keeperHoverAt(31, 227)).toBe(0);
     expect(keeperHoverAt(31, 226 + 120)).toBeNull();
+  });
+
+  it('blinks the input line cursor every CURSOR_SPEED+1 timer ticks and shows it after a key', () => {
+    const h = openHaggle(10);
+    expect(h.cursorOn).toBe(false);
+    haggleKey(h, { key: '5' });
+    expect(h.cursorOn).toBe(true);
+    let flips = 0;
+    for (let t = 0; t < 12; t++) if (haggleCursorTick(h, 1)) flips++;
+    expect(flips).toBe(2);
   });
 
   it('edits the haggle input like input_line', () => {

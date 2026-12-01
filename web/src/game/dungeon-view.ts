@@ -24,9 +24,9 @@ import { AC, addPcAction, addThrow, battleTick, createBattle, endMoving, moverCa
 import { buildFlyMap, calcFly, throwFly, type Fly, type FlyContext } from './fly';
 import { createFighter, fighterToCharacter, recalcFighter, weightDefect, type Fighter } from './fighters';
 import { addSleepTicks, endSleep, realRegeneration, REGEN_TIMER, sleepStep, startSleep, tickTack, type RegenHost, type SleepHost, type SleepState, type SurvivalContext } from './survival';
-import { MAGLOB_ENDSLEEP, MAGLOB_STARTSLEEP, ME_MESTO } from './map-script';
+import { FX_BOOK, FX_SAVE, MAGLOB_ENDSLEEP, MAGLOB_STARTSLEEP, ME_MESTO } from './map-script';
 import { sleepEnemy } from './mob-world';
-import { plusButtonRects } from './chargen-sheet';
+import { drawPlusPressed, plusButtonRects } from './chargen-sheet';
 import { drawBitmapText, transBar } from '../gfx/bitmap-font';
 import { Frame, FRAME_ROWS, renderScene, VIEW_HEIGHT, VIEW_WIDTH, type View3dTextures } from '../engine/view3d';
 import { automapClock, automapLayerExists, drawAutomap, initialAutomapView, type AutomapFonts, type AutomapView, type BackmapTexture } from '../engine/automap';
@@ -38,7 +38,7 @@ import { transitionBlits, transitionPhase, type TransitionKind } from '../engine
 import type { SpellDef } from './spells';
 import { addMagicAction } from './battle';
 import { areaCast, askWho, cast, createMagicState, getRuneEnable, getRuneName, getSpellColor, getSpellInfo, kouzlaAnm, kouzlaKola, loadSpells, magicTimers, mobCast, removeAllMobSpells, saveSpells, thingCast as magicThingCast, unaffectDemon, type FlySpec, type Magic, type MagicHost, type SavedSpell } from './magic';
-import { drawPowerBar, drawRuneBar, drawSmallIcon, drawSpellDef, powerRowAt, runeMaskAt, RUNE_PANEL, type RuneAssets } from './rune-bar';
+import { drawPowerBar, drawRuneBar, drawSpellDef, extractByMask, powerRowAt, runeMaskAt, RUNE_PANEL, type RuneAssets } from './rune-bar';
 import { getSpellTeleport, getSpellTrack } from './spells';
 import { checkNewLevel, demonDeath, playerCheckDeath, playerHit } from './fighters';
 import { addSpecTexture, checkNext, labyrinthFindPath, mobHit, refreshMobMap } from './mob-world';
@@ -63,12 +63,12 @@ import { MAGLOB_AFTERBOOK, MAGLOB_BEFOREBOOK, MAGLOB_CLICKSAVE } from './map-scr
 const MAGLOB_ONDEADALL = 16;
 const MOB_LIVE_FLAG = 0x80;
 import { animateCheckbox, changeSlider, clickCheckbox, defaultSettings, drawSetup, newSetup, setupObjectAt, sliderValue, TIMERSPEED, unwireSetup, type GameSettings, type SetupAssets, type SetupObject, type SetupScreen } from './setup-screen';
-import { BOTT_Y, bottDispText, bottTimerTick, drawBottText, type BottTimer } from './status-line';
+import { BOTT_Y, bottDispText, bottTimerTick, drawBottText, MSG_DELAY, type BottTimer } from './status-line';
 import { drawMessageBox, messageButtonAt, messageKey, openMessageWin, type MessageBox } from '../gui/message-box';
 import { callDialog, caseClick, createDialog, darkScreenRegen, darkScreenTime, dialogCont, dialogKey, doDialog, exitDialog, loadDialogInfo, resumeAskWho, saveDialogInfo, type Dialog, type DialogData, type DialogHost, type DialogStop } from './dialogs';
 import { createBackPic, dialogTextAt, drawDialogScreen, type DialogAssets } from './dialog-screen';
 import { blockBack, blockNext, buyItem, getSellPrice, haggleResult, keeperPrice, loadSavedShops, makeOffer, productIndex, rebuildKeepersItems, rerollAllShops, saveShops, sellItem, shopPriceSuffix, SHOP_SLOTS, type HaggleResult, type Shop } from './shops';
-import { displayKeepersItems, drawHaggle, haggleButtonAt, haggleKey, HAGGLE_CANCEL, HAGGLE_INPUT, keeperHoverAt, keeperSlotAt, openHaggle, showBuble, SHOP_BLOCK_BACK, SHOP_BLOCK_NEXT, SHOP_KEEPER_LEFT, SHOP_KEEPER_RECT, SHOP_PICTURE_X, SHOP_PICTURE_Y, type HaggleWindow, type ShopAssets } from './shop-screen';
+import { displayKeepersItems, drawHaggle, haggleButtonAt, haggleCursorTick, haggleKey, HAGGLE_CANCEL, HAGGLE_INPUT, keeperHoverAt, keeperSlotAt, openHaggle, showBuble, SHOP_BLOCK_BACK, SHOP_BLOCK_NEXT, SHOP_KEEPER_LEFT, SHOP_KEEPER_RECT, SHOP_PICTURE_X, SHOP_PICTURE_Y, type HaggleWindow, type ShopAssets } from './shop-screen';
 import { drawBag, drawInfoBox } from './inventory-view';
 import { HODINA, maxHlad, maxZizen } from './inventory';
 import { WEAPON_SKILL } from './fighters';
@@ -76,7 +76,7 @@ import { MAX_PARTY_SIZE } from './party';
 import { MOB_IN_BATTLE } from './mob-world';
 import { delayAction } from './map-script';
 import { addSpell, isDemon, spellTeleport } from './magic';
-import { bar32, zalamovani } from '../gui/primitives';
+import { bar32, createFrame, zalamovani } from '../gui/primitives';
 import { ANIM_HEIGHT, ANIM_WIDTH } from '../video/mgif-play';
 import { addToGroup, autoGroup as groupsAutoGroup, checkEndGame, chodSPostavama as groupsChod, enterMap, groupAll, mrtvaSkupina, onMap, sortGroups, zmenSkupinu, type GroupMember } from './groups';
 import { groupSortOf, zmenSkupinuBattle } from './battle';
@@ -188,6 +188,7 @@ export interface ScriptWorld {
 export interface DungeonChromeAssets {
   topbar?: ImageData;
   lodka?: ImageData;
+  fx?: ImageData;
   dpad?: ImageData;
   arrowStrips?: Partial<Record<ArrowButton, ImageData>>;
   compass?: ImageData;
@@ -1006,6 +1007,29 @@ export function runDungeonView(
     for (const mob of mobsInSector(encounter, cell.sector)) drawMob(cell, mob);
   }
 
+  let fxData: { x: number; y: number; phase: number }[] = [];
+
+  function playFxAt(where: number): void {
+    fxData = [{ x: [313, 290, 362, 336, 165][where] ?? 0, y: 1, phase: 0 }, ...fxData];
+  }
+
+  function drawFx(): void {
+    const c = chrome.fx;
+    if (!c) return;
+    for (const fx of fxData) ctx.drawImage(imageDataToCanvas(c), 0, fx.phase * 16, c.width, 16, fx.x, fx.y, c.width, 16);
+  }
+
+  function stepFx(): boolean {
+    if (!fxData.length) return false;
+    for (let i = 0; i < fxData.length; i++) {
+      if (++fxData[i]!.phase > 14) {
+        fxData = fxData.slice(0, i);
+        break;
+      }
+    }
+    return true;
+  }
+
   function drawTopBar(): void {
     if (chrome.topbar) ctx.putImageData(chrome.topbar, 0, 0);
     else {
@@ -1090,6 +1114,7 @@ export function runDungeonView(
           nameColor: g === curGroup && !battle ? 0x7fff : (BARVY_SKUPIN[g] ?? 0),
           groupLabel: sektor < 0 ? '-' : String(g),
           dim: sektor !== state.sector,
+          icons: [member.bonusPoints ? 0 : -1, member.spell ? 1 : -1, member.voda === 0 ? 2 : -1, member.jidlo === 0 ? 3 : -1].filter((n) => n >= 0),
         };
       }
       const maxHp = encounter.maxHp[i] ?? member.stats.maxHp;
@@ -1197,7 +1222,29 @@ export function runDungeonView(
     for (let i = 0, x = 156; i < 12; i++, x += 22) drawAlignedText(ctx, assets.tiny, texty(180 + i), x, BOTT_Y + 32, 1, 1, colors);
   }
 
+  let bottRune: { rune: number; item: number; counter: number } | null = null;
+
+  function drawBottRune(r: { rune: number; item: number }): void {
+    const background = battle && chrome.battle ? chrome.battle.bar : chrome.desk;
+    if (background) ctx.putImageData(background, 0, BOTT_Y);
+    if (!chrome.ramecek || !chrome.bold) return;
+    createFrame(ctx, chrome.ramecek, 70, BOTT_Y + 20, 400, 50, true);
+    const colors = fontColors(BG_BLEND);
+    drawBitmapText(ctx, chrome.bold, world.items?.[r.item]?.jmeno ?? '', 120, BOTT_Y + 30, colors);
+    const spell = ((Math.trunc(r.rune / 10) * 7 + (r.rune % 10)) * 3);
+    const z = magicData?.spells[spell];
+    drawBitmapText(ctx, chrome.bold, `${texty(11)} ${z?.um ?? 0}, ${texty(16)} ${z?.mge ?? 0}`, 120, BOTT_Y + 60, colors);
+    const bar = chrome.runes?.bars[Math.trunc(r.rune / 10)];
+    const rn = bar && chrome.runes ? extractByMask(bar, chrome.runes.mask, (r.rune % 10) + 6) : null;
+    if (rn) ctx.drawImage(imageDataToCanvas(rn), 80, BOTT_Y + 35);
+  }
+
   function drawBottomBar(): void {
+    if (!statusText && bottRune) {
+      drawBottRune(bottRune);
+      drawArrows();
+      return;
+    }
     if (statusText && chrome.ramecek && chrome.bold) {
       const background = battle && chrome.battle ? chrome.battle.bar : chrome.desk;
       drawBottText(ctx, { ...(background ? { background } : {}), ramecek: chrome.ramecek, font: chrome.bold }, statusText);
@@ -1214,7 +1261,7 @@ export function runDungeonView(
       return;
     }
     if (chrome.desk && chrome.okno) {
-      drawPartyBar(ctx, { desk: chrome.desk, okno: chrome.okno, faces: chrome.faces, nameFont: chrome.nameFont, death: chrome.death }, partyBarMembers());
+      drawPartyBar(ctx, { desk: chrome.desk, okno: chrome.okno, faces: chrome.faces, nameFont: chrome.nameFont, death: chrome.death, postup: chrome.runes?.postup }, partyBarMembers());
     } else {
       ctx.fillStyle = '#111';
       ctx.fillRect(BOTTOM_BAR.x, BOTTOM_BAR.y, BOTTOM_BAR.width, BOTTOM_BAR.height);
@@ -1284,7 +1331,7 @@ export function runDungeonView(
     const members = partyBarMembers();
     const shown = moving ? members.map((m) => (m.index === b.movingPlayer ? m : null)) : members;
     const visible = shown.filter((m): m is PartyBarMember => m !== null);
-    drawPartyBar(ctx, { desk: assets.bar, okno, faces: chrome.faces, nameFont: chrome.nameFont, death: chrome.death }, visible);
+    drawPartyBar(ctx, { desk: assets.bar, okno, faces: chrome.faces, nameFont: chrome.nameFont, death: chrome.death, postup: chrome.runes?.postup }, visible);
     const fighters = mobWorld?.combat?.fighters ?? [];
     let slot = 0;
     shown.forEach((member) => {
@@ -1543,8 +1590,10 @@ export function runDungeonView(
       if (character) {
         const items = world.items ?? [];
         drawInventoryScreen(ctx, { character, vls: computeVlastnosti(character, items, selected), items, statsMode, info }, inventoryAssets);
+        if (plusPressed && inventoryAssets.sheetFonts) drawPlusPressed(ctx, inventoryAssets.sheetFonts, plusPressed);
       }
       drawTopBar();
+      drawFx();
       drawBottomBar();
       ctx.fillStyle = '#000';
       ctx.fillRect(0, TOPBAR_HEIGHT, canvas.width, 1);
@@ -1558,6 +1607,7 @@ export function runDungeonView(
 
     if (battle || world.minimap) drawMediumMapOverlay();
     drawTopBar();
+    drawFx();
     drawBottomBar();
     drawMagicOverlay();
     ctx.fillStyle = '#000';
@@ -2759,6 +2809,7 @@ export function runDungeonView(
     snapshotMap();
     const { ok } = saveGameFile(slotId, name, isAutosave, buildSave());
     if (!ok && !isAutosave) message(['Failed to create savegame', texty(80)], '', 0, 0, () => undefined);
+    playFxAt(FX_SAVE);
   }
 
   function doAutosave(): void {
@@ -3086,6 +3137,8 @@ export function runDungeonView(
     }
   }
 
+  let plusPressed: { x: number; y: number } | null = null;
+
   function vlsClick(x: number, y: number): void {
     const character = party[selected];
     const fonts = inventoryAssets.sheetFonts;
@@ -3093,7 +3146,13 @@ export function runDungeonView(
     const rects = plusButtonRects(fonts, character);
     for (const [stat, rect] of Object.entries(rects) as [keyof typeof rects, { x: number; y: number; width: number; height: number }][]) {
       if (x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height) {
-        party = party.map((m, i) => (i === selected ? spendBonusPoint(character, stat, world.items ?? [], selected) : m));
+        const spent = spendBonusPoint(character, stat, world.items ?? [], selected);
+        if (spent.bonusPoints < character.bonusPoints) plusPressed = { x: rect.x, y: rect.y };
+        party = party.map((m, i) => (i === selected ? spent : m));
+        setTimeout(() => {
+          plusPressed = null;
+          draw();
+        }, (6 * 25 * settings.timerspeed) / TIMERSPEED);
       }
     }
   }
@@ -4047,6 +4106,7 @@ export function runDungeonView(
       const ticks = Math.floor((now - lastDialogTickAt) / timerMs);
       if (ticks > 0) {
         lastDialogTickAt = now;
+        if (shopUi?.haggle && haggleCursorTick(shopUi.haggle.win, ticks)) draw();
         dialogTick(now, ticks);
       }
       return;
@@ -4059,10 +4119,20 @@ export function runDungeonView(
   }
 
   function sceneTick(): void {
+    if (powerHighlight !== null) {
+      powerHighlight = null;
+      draw();
+    }
+    if (stepFx()) draw();
+    if (bottRune && (bottRune.counter -= TICK_MS / 25) <= 0) {
+      bottRune = null;
+      draw();
+    }
     if (!world.mobControl?.frozen) globalAnimCounter = (globalAnimCounter + 1) & 0xff;
     fluteTimerTick(TICK_MS / 25);
     if (statusText && statusText !== bott.text) {
       bottDispText(bott, statusText);
+      bottRune = null;
       fluteBar = false;
     }
     if (bottTimerTick(bott, TICK_MS / 25)) {
@@ -4285,6 +4355,12 @@ export function runDungeonView(
       if (!book || !scriptWorld) return;
       scriptWorld.bookPage = (book.countPages() & ~1) + 1;
       void addTextToBook(name || BOOK_TEXTS, pos);
+    },
+    fx: playFxAt,
+    rune: (rune, item) => {
+      bottRune = { rune, item, counter: MSG_DELAY };
+      statusText = '';
+      bott.text = '';
     },
   };
 
@@ -4907,8 +4983,11 @@ export function runDungeonView(
     }
   }
 
+  let powerHighlight: number | null = null;
+
   function selectPower(ui: RuneUi, id: number): void {
     if (!magicData || ui.powers[id] === 1) return;
+    powerHighlight = id;
     ui.data1 -= ui.data1 % 3;
     ui.data1 += id;
     const who = askWho(magicData.spells, ui.data1);
@@ -5054,16 +5133,9 @@ export function runDungeonView(
     if (okno) {
       const moving = battle?.phase === 'moving';
       let slot = 0;
-      party.forEach((m, i) => {
+      party.forEach((_, i) => {
         if (moving && battle && i !== battle.movingPlayer) return;
         const x = 54 + okno.width * slot++;
-        const lives = m.lives ?? 1;
-        if (lives > 0 && assets.postup) {
-          if (m.bonusPoints) drawSmallIcon(ctx, assets.postup, 0, x);
-          if (m.spell) drawSmallIcon(ctx, assets.postup, 1, x);
-          if (m.voda === 0) drawSmallIcon(ctx, assets.postup, 2, x);
-          if (m.jidlo === 0) drawSmallIcon(ctx, assets.postup, 3, x);
-        }
         if (spellIconMask & (1 << i) && assets.spellDef) drawSpellDef(ctx, assets.spellDef, x, spellIconPhase);
       });
     }
@@ -5076,7 +5148,7 @@ export function runDungeonView(
       if (runeInfo) drawAlignedText(ctx, chrome.battle.litt5, runeInfo, 580, 362, 1, 2, BATTLE_YELLOW);
     }
     if (ui.mode === 'runes') drawRuneBar(ctx, assets, selZivel, scriptWorld?.globals.runes[selZivel] ?? 0, (strnum) => runeEnabled(ui.caster, strnum));
-    else drawPowerBar(ctx, assets, ui.powers, null);
+    else drawPowerBar(ctx, assets, ui.powers, powerHighlight);
   }
 
   let dialogVm: Dialog | null = null;
@@ -5170,6 +5242,7 @@ export function runDungeonView(
       if (!book || !scriptWorld) return;
       scriptWorld.bookPage = (book.countPages() & ~1) + 1;
       void addTextToBook(BOOK_TEXTS, odst);
+      playFxAt(FX_BOOK);
     },
     startBattle: () => {
       const m = dialogVm && dialogVm.mob !== -1 ? mobWorld?.mobs[dialogVm.mob] : undefined;
@@ -5440,6 +5513,7 @@ export function runDungeonView(
     if (!vm || !ui || !chrome.dialog || !chrome.bold) return;
     drawDialogScreen(ctx, vm, chrome.dialog, chrome.bold, ui.backPic, () => {
       drawTopBar();
+      drawFx();
       drawBottomBar();
     }, ui.anim?.frame ?? null);
     if (ui.mode === 'dark') bar32(ctx, 0, 17, 639, 377, 0);
@@ -5711,6 +5785,7 @@ export function runDungeonView(
           if (xpos > x - HAGGLE_INPUT.x) break;
         }
         su.haggle.win.cursor = c;
+        su.haggle.win.cursorOn = false;
       }
       draw();
       return;
@@ -5801,6 +5876,7 @@ export function runDungeonView(
     if (character) drawBag(ctx, { character, vls: computeVlastnosti(character, items, selected), items, statsMode: false, info: null }, inventoryAssets);
     displayKeepersItems(ctx, su.shop, su.map, items, assets.panel, chrome.bold, (n) => inventoryAssets.icon?.(n));
     drawTopBar();
+    drawFx();
     drawBottomBar();
     if (!statusText && chrome.okno && party[selected]) {
       ctx.strokeStyle = '#fff';

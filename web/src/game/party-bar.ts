@@ -13,6 +13,7 @@ export interface PartyBarAssets {
   faces?: ReadonlyMap<number, ImageData> | undefined;
   nameFont?: BitmapFont | undefined;
   death?: ImageData | undefined;
+  postup?: ImageData | undefined;
 }
 
 export interface PartyBarMember {
@@ -26,6 +27,7 @@ export interface PartyBarMember {
   nameColor?: number;
   groupLabel?: string;
   dim?: boolean;
+  icons?: readonly number[];
 }
 
 function channel(v: number): number {
@@ -76,6 +78,9 @@ export function drawPartyBar(ctx: CanvasRenderingContext2D, assets: PartyBarAsse
     } else if (face) {
       const top = (member.faceFrame ?? 0) * FACE.height;
       ctx.drawImage(imageDataToCanvas(face), 0, top, FACE.width, FACE.height, x + FACE.x, PARTY_BAR_Y + FACE.y, FACE.width, FACE.height);
+    }
+    if (!member.dead && assets.postup) {
+      for (const num of member.icons ?? []) ctx.drawImage(imageDataToCanvas(assets.postup), num * 13, 0, 13, 13, x + FACE.x + 1 + num * 13, PARTY_BAR_Y + FACE.y + 1, 13, 13);
     }
     if (member.fill) {
       ctx.fillStyle = '#000';

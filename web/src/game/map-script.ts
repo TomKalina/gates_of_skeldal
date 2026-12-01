@@ -48,6 +48,11 @@ export const A_CODELOCK_LOG3 = 18;
 export const S_NORMAL = 1;
 export const S_SCHODY = 2;
 export const S_LODKA = 3;
+export const FX_MAGIC = 0;
+export const FX_BOOK = 1;
+export const FX_MONEY = 2;
+export const FX_MAP = 3;
+export const FX_SAVE = 4;
 export const S_LAVA = 4;
 export const S_VODA = 9;
 export const S_DIRA = 11;
@@ -162,6 +167,8 @@ export interface MapScriptHost {
   story?(text: string): void;
   book?(name: string, pos: number): void;
   bookScroll?(name: string, pos: number): void;
+  fx?(where: number): void;
+  rune?(rune: number, item: number): void;
   playAnim?(name: string, cls: number): void;
   music?(trackdef: string): void;
   identify?(): boolean;
@@ -455,6 +462,7 @@ function execMacro(s: MapScript, z: MacroAction, side: number, flags: number): b
     case MA.WBOOK: {
       const p = loadLevelParams(z);
       s.host.book?.(p.name, p.startPos);
+      s.host.fx?.(FX_BOOK);
       return;
     }
     case MA.ENDGM:
@@ -733,11 +741,14 @@ export function doItemsSpecs(s: MapScript): void {
       const xa = Math.trunc(p.userValue / 10);
       s.globals.runes[xa] = (s.globals.runes[xa] ?? 0) | (1 << (p.userValue % 10));
       destroy = true;
+      s.host.fx?.(FX_MAGIC);
+      s.host.rune?.(p.userValue, (picked[0] ?? 0) - 1);
       break;
     }
     case ItemType.PENIZE:
       s.globals.money += p.cena;
       destroy = true;
+      s.host.fx?.(FX_MONEY);
       break;
     case ItemType.PRACH:
       destroy = true;
@@ -746,6 +757,7 @@ export function doItemsSpecs(s: MapScript): void {
     case ItemType.SVITXT:
       destroy = true;
       s.host.bookScroll?.(p.popis, p.userValue);
+      s.host.fx?.(FX_BOOK);
       break;
   }
   if (destroy) {

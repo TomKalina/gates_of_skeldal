@@ -489,6 +489,8 @@ function loadDungeonChromeAssets(archive: DDLArchive, deskPanel: ImageData | und
   if (okno) assets.okno = okno;
   const lodka = decodeIfPresent(archive, 'LODKA.PCX', 0);
   if (lodka) assets.lodka = lodka;
+  const fx = decodeIfPresent(archive, 'FX.PCX', 0);
+  if (fx) assets.fx = fx;
   const death = decodeIfPresent(archive, 'DEATH.PCX', 0);
   if (death) assets.death = death;
   const faces = loadFaces(archive);

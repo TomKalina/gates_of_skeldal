@@ -92,3 +92,32 @@ export function drawSpellDef(ctx: CanvasRenderingContext2D, image: ImageData, x:
 export function drawSmallIcon(ctx: CanvasRenderingContext2D, image: ImageData, num: number, x: number): void {
   ctx.drawImage(imageDataToCanvas(image), num * 13, 0, 13, 13, x + 3 + 1 + num * 13, 378 + 12 + 1, 13, 13);
 }
+
+export function extractByMask(image: ImageData, mask: HotspotMask, index: number): ImageData | null {
+  let left = 0x7fff;
+  let right = 0;
+  let top = 0x7fff;
+  let bottom = 0;
+  for (let y = 0; y < mask.height; y++) {
+    for (let x = 0; x < mask.width; x++) {
+      if (mask.indices[y * mask.width + x] !== index) continue;
+      if (left > x) left = x;
+      if (right < x) right = x;
+      if (bottom < y) bottom = y;
+      if (top > y) top = y;
+    }
+  }
+  if (left > right || top > bottom) return null;
+  const nxs = right - left + 1;
+  const nys = bottom - top + 1;
+  const out = new ImageData(nxs, nys);
+  for (let y = top; y <= bottom; y++) {
+    for (let x = left; x <= right; x++) {
+      if (mask.indices[y * mask.width + x] !== index) continue;
+      const src = (y * image.width + x) * 4;
+      const dst = ((y - top) * nxs + (x - left)) * 4;
+      out.data.set(image.data.subarray(src, src + 4), dst);
+    }
+  }
+  return out;
+}
