@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SD_PLAY_IMPS, SD_PRIM_VIS, SD_TRANSPARENT, type DungeonMap, type MapSector, type MapSide } from '../formats/map-file';
-import { AC, addPcAction, battleTick, beginRound, createBattle, startBattle, type Battle } from './battle';
+import { AC, addPcAction, battleTick, beginRound, createBattle, endMoving, moverStepped, startBattle, type Battle } from './battle';
 import { checkNewLevel, createFighter, playerCheckDeath, type Fighter } from './fighters';
 import { loadEnemies, MOB_IN_BATTLE, MOB_LIVE, type MobWorld } from './mob-world';
 import { createMob, type Mob } from './mobs';
@@ -91,6 +91,48 @@ describe('zahajit_kolo', () => {
     expect(battle.order.slice(-2)).toEqual([-255, 0]);
     expect(battle.order.filter((n) => n > 0)).toHaveLength(1);
     expect(battle.order.filter((n) => n < 0 && n !== -255)).toHaveLength(2);
+  });
+});
+
+describe('the boat group flee', () => {
+  it('turns Run into a group flee on the boat, ignores Move and programs everybody to run', () => {
+    const { battle, fighters } = setup();
+    battle.lodka = () => true;
+    addPcAction(battle, AC.MOVE);
+    expect(fighters[0]!.programovano).toBe(0);
+    addPcAction(battle, AC.RUN);
+    expect(battle.groupFlee).toBe(true);
+    expect(fighters[0]!.programovano).toBe(0);
+    addPcAction(battle, AC.CANCEL);
+    expect(battle.groupFlee).toBe(false);
+    addPcAction(battle, AC.RUN);
+    beginRound(battle, false);
+    expect(fighters.map((f) => [f.programovano, f.program[0]!.action])).toEqual([
+      [1, AC.RUN],
+      [1, AC.RUN],
+    ]);
+  });
+
+  it('lets the first runner take the whole sector along like utek_postavy and presun_krok', () => {
+    const { battle, fighters } = setup();
+    battle.lodka = () => true;
+    addPcAction(battle, AC.RUN);
+    beginRound(battle, false);
+    const kondice = fighters.map((f) => f.kondice);
+    battle.order = [-1, -255, 0];
+    battle.orderPos = 0;
+    for (let i = 0; i < 50 && battle.phase === 'running'; i++) battleTick(battle);
+    expect(battle.phase).toBe('moving');
+    expect(battle.groupFlee).toBe(false);
+    expect(fighters[0]!.actions).toBe(5);
+    expect(fighters[1]!.programovano).toBe(0);
+    expect(fighters.map((f, i) => kondice[i]! - f.kondice)).toEqual([10, 10]);
+    fighters[0]!.sektor = 2;
+    moverStepped(battle);
+    expect(fighters[1]!.sektor).toBe(2);
+    expect(battle.hromadnyUtek).toBe(2);
+    endMoving(battle);
+    expect(battle.hromadnyUtek).toBe(0);
   });
 });
 

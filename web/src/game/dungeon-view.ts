@@ -1382,6 +1382,17 @@ export function runDungeonView(
 
   function drawProgram(b: Battle, assets: BattleChrome, okno: ImageData): void {
     const fighters = mobWorld?.combat?.fighters ?? [];
+    if (b.groupFlee) {
+      transBar(ctx, 0, 377 - 15, 640, 15, 0);
+      let x = 54 + (74 >> 1);
+      for (const f of fighters) {
+        if (f.groupnum !== curGroup) continue;
+        drawAlignedText(ctx, assets.litt5, assets.labels[AC.RUN + 40] ?? '', x, 386 - 10, 1, 2, PRG_COLORS);
+        x += 74;
+      }
+      drawProgramHelp(b, assets);
+      return;
+    }
     let maxy = 0;
     for (const f of fighters) maxy = Math.max(maxy, f.programovano * 10);
     if (b.pgmHelp || runeName !== null) maxy = Math.max(maxy, 10 * (runeName !== null && runeInfo ? 2 : 1));
@@ -1401,6 +1412,10 @@ export function runDungeonView(
       }
       x += okno.width;
     }
+    drawProgramHelp(b, assets);
+  }
+
+  function drawProgramHelp(b: Battle, assets: BattleChrome): void {
     if (b.pgmHelp || runeName !== null) {
       drawAlignedText(ctx, assets.litt5, runeName ?? assets.labels[40 + b.pgmHelp] ?? '', 580, 376, 1, 2, BATTLE_YELLOW);
       if (runeName !== null && runeInfo) drawAlignedText(ctx, assets.litt5, runeInfo, 580, 362, 1, 2, BATTLE_YELLOW);
@@ -1419,6 +1434,7 @@ export function runDungeonView(
     mobWorld.combat = { fighters: party.map((m, i) => createFighter(m, i, items)), items, selectPlayer: 0, vybranaZbran: -1, log: [] };
     syncParty(mobWorld);
     battle = createBattle(mobWorld);
+    battle.lodka = () => script?.lodka ?? false;
     battle.autoattack = settings.autoattack;
     battle.enableSort = settings.enableSort;
     battle.clock = () => performance.now();
@@ -4830,16 +4846,11 @@ export function runDungeonView(
   }
 
   function stepChveni(): boolean {
-    if (!chveniCount) {
-      if (chveniPos) {
-        chveniPos = 0;
-        canvas.style.transform = '';
-      }
-      return false;
-    }
+    if (!chveniCount) return false;
     chveniCount--;
     if (!chveniCount) chveniPos = 0;
-    canvas.style.transform = chveniPos ? 'translateX(-1.25%)' : '';
+    const rect = canvas.getBoundingClientRect();
+    canvas.style.transform = chveniPos ? `translateX(${8 * Math.min(rect.width / canvas.width, rect.height / canvas.height)}px)` : '';
     chveniPos = chveniPos ? 0 : 1;
     return true;
   }

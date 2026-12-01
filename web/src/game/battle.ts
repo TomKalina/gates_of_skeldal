@@ -32,6 +32,9 @@ export interface Battle {
   nowait: boolean;
   pgmHelp: number;
   movingPlayer: number;
+  groupFlee: boolean;
+  hromadnyUtek: number;
+  lodka?: () => boolean;
   autoattack: boolean;
   enableSort: boolean;
   attPlayer: number;
@@ -75,6 +78,8 @@ export function createBattle(world: MobWorld): Battle {
     nowait: false,
     pgmHelp: 0,
     movingPlayer: -1,
+    groupFlee: false,
+    hromadnyUtek: 0,
     autoattack: false,
     enableSort: false,
     attPlayer: attPlayer(world),
@@ -225,6 +230,7 @@ export function addPcAction(b: Battle, d: number): void {
   const items = b.world.combat!.items;
   if (d === AC.CANCEL) {
     cancelActions(b);
+    b.groupFlee = false;
     return;
   }
   if (d === AC.START) {
@@ -232,8 +238,13 @@ export function addPcAction(b: Battle, d: number): void {
     return;
   }
   if (d === AC.THROW) return;
+  const lodka = b.lodka?.() ?? false;
+  if (d === AC.RUN && lodka) {
+    b.groupFlee = true;
+    return;
+  }
   if (d === AC.RUN) p.utek = 5 + p.actions;
-  if (!p.actions) return;
+  if (!p.actions || (d === AC.MOVE && lodka)) return;
   p.direction = b.world.party.direction;
   if (d === AC.MAGIC) {
     b.onMagic?.();
@@ -298,7 +309,10 @@ export function beginRound(b: Battle, prekvapeni: boolean): void {
       w--;
       monster ||= monsterFar;
     }
-    if (!p.programovano && p.lives) {
+    if (b.groupFlee) {
+      p.programovano = 1;
+      p.program = [{ action: AC.RUN, data1: 0, data2: 0 }, ...p.program.slice(1)];
+    } else if (!p.programovano && p.lives) {
       if (prekvapeni || !p.actions || !b.autoattack || !monster) {
         p.programovano++;
         p.program = [{ action: AC.STAND, data1: 0, data2: 0 }];
@@ -439,7 +453,10 @@ function runPlayerAction(b: Battle, index: number): 'repeat' | 'done' {
   const action = p.program[p.cursor];
   if (action && (p.kondice || action.action === AC.STAND)) {
     const items = b.world.combat!.items;
-    switch (action.action) {
+    if (b.groupFlee) {
+      b.groupFlee = false;
+      groupFleeStart(b, p);
+    } else switch (action.action) {
       case AC.MOVE: {
         const wf = weightDefect(p, items) + 1;
         p.actions++;
@@ -499,6 +516,21 @@ function flee(b: Battle, p: Fighter): void {
       p.actions += Math.trunc(p.kondice / wf);
       p.kondice = 0;
     }
+  }
+  startMoving(b, p.index);
+  prejdiNaPohled(b, p);
+}
+
+function groupFleeStart(b: Battle, p: Fighter): void {
+  const items = b.world.combat!.items;
+  p.actions = 5;
+  b.hromadnyUtek = p.sektor;
+  for (const h of fighters(b)) {
+    if (h.sektor !== p.sektor || !onMap(h)) continue;
+    const wf = weightDefect(h, items) + 2;
+    h.kondice -= 5 * wf;
+    if (h.kondice < 0) h.kondice = 0;
+    if (h !== p) h.programovano = 0;
   }
   startMoving(b, p.index);
   prejdiNaPohled(b, p);
@@ -616,6 +648,7 @@ function leaveBattle(b: Battle): void {
 
 export function endMoving(b: Battle): void {
   if (b.phase === 'moving' || b.phase === 'armor') b.phase = 'running';
+  b.hromadnyUtek = 0;
 }
 
 export function moverCanStep(b: Battle): boolean {
@@ -625,5 +658,9 @@ export function moverCanStep(b: Battle): boolean {
 
 export function moverStepped(b: Battle): void {
   const p = fighters(b)[b.movingPlayer];
-  if (p) p.actions--;
+  if (!p) return;
+  p.actions--;
+  if (!b.hromadnyUtek) return;
+  for (const h of fighters(b)) if (h.lives && onMap(h) && h.sektor === b.hromadnyUtek) h.sektor = p.sektor;
+  b.hromadnyUtek = p.sektor;
 }
