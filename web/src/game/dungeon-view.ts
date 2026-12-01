@@ -4527,44 +4527,51 @@ export function runDungeonView(
     magicFrame();
   }
 
+  function redrawScene(): void {
+    draw();
+    if (!(battle && settings.fastBattle)) bumpAnimCounter();
+    magicFrame();
+  }
+
   function refreshScene(): void {
     if (powerHighlight !== null) {
       powerHighlight = null;
       draw();
     }
     if (stepFx()) draw();
-    if (!(battle && settings.fastBattle)) bumpAnimCounter();
     if (virSpin) {
+      if (!(battle && settings.fastBattle)) bumpAnimCounter();
       while (virSpin && !viewTransition) virTurn();
       return;
     }
-    if (endGame?.phase === 'load') return;
-    if (endGame) endGame.wait += TICK_MS / 25;
-    if (teleEffect) {
-      stepAllAnimations(state.map, animationMacros());
-      draw();
-      magicFrame();
+    if (endGame?.phase === 'load') {
+      bumpAnimCounter();
       return;
     }
+    if (endGame) endGame.wait += TICK_MS / 25;
+    if (teleEffect) {
+      if (!spellAnim) return;
+      redrawScene();
+      stepAllAnimations(state.map, animationMacros());
+      return;
+    }
+    redrawScene();
     pumpTick();
-    let changed = world.mobControl?.frozen ? false : stepAllAnimations(state.map, animationMacros());
+    if (!world.mobControl?.frozen) stepAllAnimations(state.map, animationMacros());
     const calcScript = script && !battle && !world.mobControl?.frozen && !levelLoading ? script : null;
     if (battle) {
       if (!settings.fastBattle) battleStep();
-      changed = true;
     } else {
       if (calcScript?.dActions) doDelayActions(calcScript);
       if (mobWorld && !world.mobControl?.frozen) {
         syncParty(mobWorld);
         calcMobs(mobWorld);
-        changed = true;
       }
     }
     runForcedDialog();
     if (calcScript) {
       checkPlayersPlace(calcScript, 0);
       afterScriptEvent();
-      changed = true;
     }
     if (!battle && mobWorld?.battle && !world.mobControl?.frozen) startBattleNow();
     if (encounter && !ending) {
@@ -4572,11 +4579,8 @@ export function runDungeonView(
       const message = events.map(describe).filter(Boolean).pop();
       if (message) statusText = message;
       if (!partyAlive(encounter)) ending = 'defeat';
-      if (events.length > 0 || encounter.memberCooldown.some((c) => c > 0)) changed = true;
+      if (events.length > 0 || encounter.memberCooldown.some((c) => c > 0)) draw();
     }
-    if (spellAnim || spellIconMask) changed = true;
-    if (changed) draw();
-    magicFrame();
   }
 
 
