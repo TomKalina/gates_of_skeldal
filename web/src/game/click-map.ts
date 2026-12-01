@@ -139,6 +139,31 @@ export function clkPower(who: boolean): ClkEntry<PowerProc>[] {
   return who ? map.slice(0, CLK_POWER_WHO) : map;
 }
 
+const INV_X = 285;
+const INV_Y = 17 + 29;
+const INV_XS = 55;
+const INV_YS = 60;
+
+export type InvViewProc = 'bag_click' | 'ring_place' | 'uloz_sip' | 'human_click' | 'inv_swap_desk' | 'start_invetory' | 'go_map' | 'game_setup' | 'konec' | 'exit_inv';
+
+export function clkInvView(cursor: number): ClkEntry<InvViewProc>[] {
+  return [
+    clk(-1, INV_X, INV_Y, INV_X + INV_XS * 6, INV_Y + INV_YS * 5, 'bag_click', 2, -1),
+    clk(0, 236, 185, 255, 204, 'ring_place', 2, -1),
+    clk(1, 236, 220, 255, 239, 'ring_place', 2, -1),
+    clk(2, 236, 255, 255, 274, 'ring_place', 2, -1),
+    clk(3, 236, 290, 255, 309, 'ring_place', 2, -1),
+    clk(0, 0, 200, 29, 309, 'uloz_sip', MS_EVENT_MOUSE_LPRESS, -1),
+    clk(-1, 37, 34, 225, 336, 'human_click', 2, -1),
+    clk(-1, 45, 339, 212, 358, 'inv_swap_desk', 2, cursor),
+    clk(-1, 54, 378, 497, 479, 'start_invetory', 2 + 8, -1),
+    clk(-1, 337, 0, 357, 14, 'go_map', 2, cursor),
+    clk(-1, 87, 0, 142, 14, 'game_setup', 2, cursor),
+    clk(-1, 30, 0, 85, 14, 'konec', 2, cursor),
+    clk(-1, 0, 0, 639, 479, 'exit_inv', 8, -1),
+  ];
+}
+
 export interface ClickResult {
   cursor: number;
   evtype: number;

@@ -1,7 +1,7 @@
 import { behind, canStep, computeVisibleGrid, stepToward, passageTextTrigger, pendingTransition, pickUpFloorItem, putBackFloorItem, runConfiguredAction, stepBackward, stepForward, touchFrontWall, turnLeft, turnRight, type DungeonState, type FloorItem, type ViewCell } from './dungeon';
 import { createSoundTable } from '../audio/sound-bank';
 import { sanitizeMap, SD_PLAY_IMPS, SD_PRIM_VIS, SD_SEC_VIS, type DungeonMap } from '../formats/map-file';
-import { BAG_RECT, drawInventoryScreen, HUMAN_RECT, INV_X, INV_Y, QUIVER_RECT, RING_RECTS, SWAP_DESK_RECT, wornSlotAt, type InfoBox, type InventoryAssets } from './inventory-view';
+import { BAG_RECT, drawInventoryScreen, INV_X, INV_Y, QUIVER_RECT, wornSlotAt, type InfoBox, type InventoryAssets } from './inventory-view';
 import { bagClick, bagSlotAt, canWear, computeVlastnosti, humanClick, itemRequirements, ringClick, ulozSipAction, VLS, type CombRule, type InventoryResult, type ItemUse } from './inventory';
 import type { ItemDef } from './items';
 import { primaryWallRect, secondaryWallRect, type WallRect } from './wall-textures';
@@ -13,7 +13,7 @@ import { barEmpty, drawPartyBar, faceFrameForLives, partySlotRect, type PartyBar
 import { BG_BLEND, drawAlignedText, drawGlyphs16, fontColors, rgb555, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
 import { stepAllAnimations } from './animation';
 import { pumpTick } from '../platform/events';
-import { clkMainView, clkPower, clkPresun, clkRunes, clkSouboje, findInClickMap, gameClkMap, H_SIPKY_J, H_SIPKY_S, H_SIPKY_SV, H_SIPKY_SZ, H_SIPKY_V, H_SIPKY_Z, msClicker, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_MOVE, MS_EVENT_MOUSE_RPRESS, type ClkProc, type GameProc, type MainViewProc, type PowerProc, type PresunProc, type RunesProc, type SoubojeProc } from './click-map';
+import { clkInvView, clkMainView, clkPower, clkPresun, clkRunes, clkSouboje, findInClickMap, gameClkMap, H_SIPKY_J, H_SIPKY_S, H_SIPKY_SV, H_SIPKY_SZ, H_SIPKY_V, H_SIPKY_Z, msClicker, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_MOVE, MS_EVENT_MOUSE_RPRESS, type ClkProc, type GameProc, type InvViewProc, type MainViewProc, type PowerProc, type PresunProc, type RunesProc, type SoubojeProc } from './click-map';
 import { addToTimer, createTimerTree, deleteFromTimer, holdTimer, timming, TM_BOTT_MESSAGE, TM_CHECKBOX, TM_CLEAR_ZASAHY, TM_FAST_TIMER, TM_FLETNA, TM_FLY, TM_REGEN, TM_SCENE, TM_SCENE2, TM_VZPLANUTI, userTimer } from '../platform/timer-tree';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
@@ -304,6 +304,7 @@ const GAME_CLK_MAP = gameClkMap(H_MS_DEFAULT);
 const CLK_SOUBOJE = clkSouboje(H_MS_DEFAULT);
 const CLK_PRESUN = clkPresun(H_MS_DEFAULT);
 const CLK_RUNES = clkRunes(H_MS_DEFAULT);
+const CLK_INV_VIEW = clkInvView(H_MS_DEFAULT);
 const TOPBAR_CLK = [
   [337, 0, 357, 14],
   [291, 0, 313, 14],
@@ -322,7 +323,6 @@ const ARROWS_CLK = [
   [605, 420, 632, 454],
   [565, 408, 593, 447],
 ] as const;
-const INV_SWAP_DESK_CLK = [45, 339, 212, 358] as const;
 const SAVELOAD_ZARE = [
   [59, 31, 306, 63],
   [59, 327, 306, 349],
@@ -1692,6 +1692,7 @@ export function runDungeonView(
       ctx.fillStyle = '#000';
       ctx.fillRect(0, TOPBAR_HEIGHT, canvas.width, 1);
       ctx.fillRect(0, BOTTOM_BAR.y - 1, canvas.width, 1);
+      if (messageBox && chrome.bold) drawMessageBox(ctx, messageBox.box, { font: chrome.bold, ...(chrome.wintxtr ? { texture: chrome.wintxtr } : {}) });
       drawHeldItemCursor();
       return;
     }
@@ -1800,7 +1801,7 @@ export function runDungeonView(
 
   function gameSetup(): void {
     if (!chrome.setup || !scriptWorld) return;
-    automapView = null;
+    unwireOverlay();
     runeUi = null;
     spellCast = false;
     muteAllTracks();
@@ -1920,7 +1921,7 @@ export function runDungeonView(
 
   function clkSleep(): void {
     if (!scriptWorld || !script || sleeping) return;
-    automapView = null;
+    if (automapCtx?.another) closeAutomap();
     if ((state.map.mapEffector ?? 0) === ME_MESTO) {
       statusText = scriptWorld.systemTexts.get(120) ?? '';
       draw();
@@ -1929,6 +1930,7 @@ export function runDungeonView(
     if (battle) return;
     const st = startSleep(sleepHost(scriptWorld.globals));
     if (!st) return;
+    unwireOverlay();
     soundSleepStart();
     autosave();
     sleeping = { state: st, text: '', wait: 0, broken: false };
@@ -1991,7 +1993,7 @@ export function runDungeonView(
   function goBook(): void {
     if (!scriptWorld?.book || !chrome.book) return;
     if (script && !globEvent(script, MAGLOB_BEFOREBOOK, state.sector, state.direction)) return;
-    automapView = null;
+    unwireOverlay();
     spellCast = false;
     const xa = bookPageCount();
     let page = scriptWorld.bookPage ?? 1;
@@ -2047,7 +2049,11 @@ export function runDungeonView(
   function konec(): void {
     const t = (i: number) => scriptWorld?.systemTexts.get(i) ?? '';
     message([t(76), t(77), t(78)], t(118), 0, 1, (id) => {
-      if (id) return;
+      if (id) {
+        unwireOverlay();
+        draw();
+        return;
+      }
       dispose();
       resolveResult();
     });
@@ -2868,12 +2874,18 @@ export function runDungeonView(
 
   const gameClkProcs: Partial<Record<GameProc, ClkProc>> = {
     clk_group_all: () => {
+      unwireOverlay();
       groupAllNow();
       draw();
       return true;
     },
     go_map: () => {
-      openAutomap();
+      spellCast = false;
+      if (automapCtx?.another) {
+        closeAutomap();
+        return true;
+      }
+      onKeydown(new KeyboardEvent('keydown', { code: 'Tab', key: 'Tab' }));
       return true;
     },
     go_book: () => {
@@ -2966,6 +2978,7 @@ export function runDungeonView(
       clearBott();
       return true;
     }
+    if (automapCtx?.another) closeAutomap();
     const slot = partySlotAt(xa, ya);
     if (slot === null || !party[slot]) return false;
     const off = (party[slot].sektor ?? state.sector) !== state.sector;
@@ -2978,12 +2991,12 @@ export function runDungeonView(
         draw();
         return true;
       }
-      if (battle && battle.selectPlayer !== slot && battle.selectPlayer !== -1 && !heldItem) {
+      if (battle && battle.selectPlayer !== slot && battle.selectPlayer !== -1 && !heldItem && !(inventoryOpen && battle.phase === 'armor')) {
         battle.selectPlayer = slot;
         if (mobWorld?.combat) mobWorld.combat.selectPlayer = slot;
         zmenSkupinuMember(slot);
         draw();
-        return true;
+        if (!inventoryOpen) return true;
       }
       if ((party[slot].groupnum ?? 1) !== curGroup || spellCast) {
         if (heldItem && off) return false;
@@ -2994,12 +3007,13 @@ export function runDungeonView(
           return true;
         }
         zmenSkupinuMember(slot);
-        if (!battle && (party[slot].groupnum ?? 1)) {
+        if (!battle && !inventoryOpen && !automapView && !globalMap && !saveLoad && (party[slot].groupnum ?? 1)) {
           draw();
           return true;
         }
       }
       if (!(party[slot].groupnum ?? 1) && off) return true;
+      if (!inventoryOpen) unwireOverlay();
       openInventory(slot);
       draw();
       return false;
@@ -3011,6 +3025,7 @@ export function runDungeonView(
       party = party.map((m, idx) => (idx === slot ? character : m));
       heldItem = leftover.length > 0 ? [...leftover] : null;
     }
+    if (inventoryOpen) openInventory(selected);
     draw();
     return true;
   }
@@ -3075,7 +3090,10 @@ export function runDungeonView(
     const inside = (r: readonly number[]) => x >= r[0]! && x <= r[2]! && y >= r[1]! && y <= r[3]!;
     if (saveLoad) return SAVELOAD_ZARE.some((r) => inside(saveLoad?.mode === 1 ? [r[0] + 274, r[1], r[2] + 274, r[3]] : r)) ? H_MS_ZARE : H_MS_DEFAULT;
     if (automapView || teleportPick) return y >= 17 || TOPBAR_CLK.some(inside) ? H_MS_DEFAULT : null;
-    if (inventoryOpen) return inside(INV_SWAP_DESK_CLK) || [0, 2, 3].some((i) => inside(TOPBAR_CLK[i]!)) ? H_MS_DEFAULT : null;
+    if (inventoryOpen) {
+      const r = msClicker(Math.floor(x), Math.floor(y), MS_EVENT_MOUSE_MOVE, CLK_INV_VIEW, GAME_CLK_MAP, -1);
+      return r.cursor === -1 ? null : r.cursor;
+    }
     if (battle?.phase === 'moving') return ARROWS_CLK.some(inside) || TOPBAR_CLK.slice(3, 6).some(inside) ? H_MS_DEFAULT : null;
     if (battle) return TOPBAR_CLK.slice(0, 6).some(inside) ? H_MS_DEFAULT : null;
     if (dialogUi || shopUi || setup || globalMap) return null;
@@ -3198,9 +3216,7 @@ export function runDungeonView(
       return;
     }
     if (id && script && !globEvent(script, MAGLOB_CLICKSAVE, state.sector, state.direction)) return;
-    if (inventoryOpen) closeInventory();
-    automapView = null;
-    globalMap = null;
+    unwireOverlay();
     wireSaveLoad(id ? SAVELOAD_SAVE : SAVELOAD_LOAD);
   }
 
@@ -3490,14 +3506,20 @@ export function runDungeonView(
     muteAllTracks();
     selected = index;
     inventoryOpen = true;
-    statsMode = member.bonusPoints !== 0 && !heldItem;
+    if (member.bonusPoints !== 0 && !heldItem) statsMode = true;
     info = null;
+  }
+
+  function unwireOverlay(): void {
+    if (inventoryOpen) closeInventory();
+    if (automapView && automapCtx) closeAutomap();
+    if (globalMap) globalMap = null;
+    if (saveLoad && !endGame) closeSaveLoad();
   }
 
   function closeInventory(): void {
     inventoryOpen = false;
     recalcVolumes();
-    statsMode = false;
     info = null;
     const fighters = mobWorld?.combat?.fighters;
     if (fighters) {
@@ -3514,36 +3536,60 @@ export function runDungeonView(
     }
   }
 
+  const invProcs: Partial<Record<InvViewProc, ClkProc>> = {
+    bag_click: (_id, xa, ya, xr, yr) => {
+      const character = party[selected];
+      if (!character) return false;
+      if (statsMode || demonOrStoned(character, selected)) {
+        if (!character.bonusPoints) return false;
+        vlsClick(xa, ya);
+        return true;
+      }
+      const result = bagClick(character, heldItem, bagSlotAt(xr, yr), world.items ?? [], selected, world.combinations ? { combinations: world.combinations } : {});
+      applyInventory(result, 'PUT_INV.WAV');
+      return result !== null;
+    },
+    ring_place: (id) => {
+      const character = party[selected];
+      if (!character || neprezbrojit() || demonOrStoned(character, selected)) return false;
+      const result = ringClick(character, heldItem, id, world.items ?? [], selected);
+      applyInventory(result);
+      return result !== null;
+    },
+    uloz_sip: () => {
+      ulozSip(clickEvent?.ctrlKey ?? false);
+      return true;
+    },
+    human_click: (_id, xa, ya, xr) => {
+      const character = party[selected];
+      if (!character || neprezbrojit() || demonOrStoned(character, selected)) return false;
+      const items = world.items ?? [];
+      const pointed = heldItem ? null : wornSlotAt(character, items, inventoryAssets, xa, ya);
+      const result = humanClick(character, heldItem, xr, pointed, items, selected, { flute: specials.flute });
+      applyInventory(result, 'OBLECI.WAV');
+      return result !== null;
+    },
+    inv_swap_desk: () => {
+      statsMode = !statsMode;
+      return true;
+    },
+    start_invetory: (_id, xa, ya) => startInvetory(xa, ya),
+    go_map: (id, xa, ya, xr, yr) => gameClkProcs.go_map!(id, xa, ya, xr, yr),
+    game_setup: (id, xa, ya, xr, yr) => gameClkProcs.game_setup!(id, xa, ya, xr, yr),
+    konec: (id, xa, ya, xr, yr) => gameClkProcs.konec!(id, xa, ya, xr, yr),
+    exit_inv: () => {
+      statsMode = false;
+      if (!battle || battle.phase !== 'armor' || !heldItem) closeInventory();
+      return true;
+    },
+  };
+
   function onInventoryMouseDown(e: MouseEvent, x: number, y: number): void {
-    const items = world.items ?? [];
-    const character = party[selected];
-    const slot = partySlotAt(x, y);
-    if (e.button === 2) {
-      if (slot !== null && heldItem && !characterIsDemon(party[slot]!)) {
-        const { character: member, leftover } = depositItems(party[slot]!, heldItem, items, neprezbrojit());
-        party = party.map((m, idx) => (idx === slot ? member : m));
-        heldItem = leftover.length > 0 ? [...leftover] : null;
-      } else if (slot === null) {
-        closeInventory();
-      }
-    } else if (e.button === 0 && character) {
-      if (rectContains(BAG_RECT, x, y)) {
-        if (statsMode || demonOrStoned(character, selected)) vlsClick(x, y);
-        else applyInventory(bagClick(character, heldItem, bagSlotAt(x - INV_X, y - INV_Y), items, selected, world.combinations ? { combinations: world.combinations } : {}), 'PUT_INV.WAV');
-      } else if (RING_RECTS.some((r) => rectContains(r, x, y))) {
-        if (!neprezbrojit() && !demonOrStoned(character, selected)) applyInventory(ringClick(character, heldItem, RING_RECTS.findIndex((r) => rectContains(r, x, y)), items, selected));
-      } else if (rectContains(QUIVER_RECT, x, y)) {
-        ulozSip(e.ctrlKey);
-      } else if (rectContains(HUMAN_RECT, x, y)) {
-        const pointed = heldItem ? null : wornSlotAt(character, items, inventoryAssets, x, y);
-        if (!neprezbrojit() && !demonOrStoned(character, selected)) applyInventory(humanClick(character, heldItem, x - HUMAN_RECT.x, pointed, items, selected, { flute: specials.flute }), 'OBLECI.WAV');
-      } else if (rectContains(SWAP_DESK_RECT, x, y)) {
-        statsMode = !statsMode;
-      } else if (slot !== null && slot !== selected) {
-        openInventory(slot);
-      }
-    }
-    updateInventoryInfo(x, y);
+    const mask = e.button === 0 ? MS_EVENT_MOUSE_LPRESS : e.button === 2 ? MS_EVENT_MOUSE_RPRESS : 0;
+    clickEvent = e;
+    msClicker(Math.floor(x), Math.floor(y), mask, CLK_INV_VIEW, GAME_CLK_MAP, H_MS_DEFAULT, invProcs, gameClkProcs);
+    clickEvent = null;
+    if (inventoryOpen) updateInventoryInfo(x, y);
     cursorX = x;
     cursorY = y;
     draw();
@@ -4397,6 +4443,7 @@ export function runDungeonView(
     if (inventoryOpen) {
       if (e.code === 'Escape' || e.code === 'KeyI') {
         closeInventory();
+        statsMode = false;
         draw();
       } else if (e.code === 'Space') {
         e.preventDefault();

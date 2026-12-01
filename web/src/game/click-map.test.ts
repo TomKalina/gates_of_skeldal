@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clkMainView, clkPower, clkPresun, clkSouboje, findInClickMap, gameClkMap, msClicker, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_MOVE, MS_EVENT_MOUSE_RPRESS } from './click-map';
+import { clkInvView, clkMainView, clkPower, clkPresun, clkSouboje, findInClickMap, gameClkMap, msClicker, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_MOVE, MS_EVENT_MOUSE_RPRESS } from './click-map';
 
 const CUR = 7;
 
@@ -78,5 +78,28 @@ describe('battle click maps', () => {
     const log: string[] = [];
     msClicker(505, 385, MS_EVENT_MOUSE_LPRESS, clkPower(true), gameClkMap(CUR), -1, {}, { clk_group_all: () => (log.push('group'), true) });
     expect(log).toEqual(['group']);
+  });
+});
+
+describe('inventory click map', () => {
+  it('falls through to exit_inv when start_invetory refuses a right click', () => {
+    const log: string[] = [];
+    const procs = { start_invetory: () => (log.push('inv'), false), exit_inv: () => (log.push('exit'), true) };
+    expect(findInClickMap(100, 400, clkInvView(CUR), MS_EVENT_MOUSE_RPRESS, procs).evtype).toBe(0);
+    expect(log).toEqual(['inv', 'exit']);
+  });
+
+  it('reaches the global book, save and sleep buttons through game_clk_map', () => {
+    const log: string[] = [];
+    msClicker(300, 5, MS_EVENT_MOUSE_LPRESS, clkInvView(CUR), gameClkMap(CUR), -1, {}, { go_book: () => (log.push('book'), true) });
+    msClicker(340, 5, MS_EVENT_MOUSE_LPRESS, clkInvView(CUR), gameClkMap(CUR), -1, { go_map: () => (log.push('map'), true) }, { go_map: () => (log.push('global map'), true) });
+    msClicker(510, 385, MS_EVENT_MOUSE_LPRESS, clkInvView(CUR), gameClkMap(CUR), -1, {}, { clk_group_all: () => (log.push('group'), true) });
+    expect(log).toEqual(['book', 'map', 'group']);
+  });
+
+  it('takes the swap desk and top bar cursors from the inventory map', () => {
+    expect(msClicker(100, 345, MS_EVENT_MOUSE_MOVE, clkInvView(CUR), gameClkMap(CUR), -1).cursor).toBe(CUR);
+    expect(msClicker(300, 100, MS_EVENT_MOUSE_MOVE, clkInvView(CUR), gameClkMap(CUR), -1).cursor).toBe(-1);
+    expect(msClicker(300, 5, MS_EVENT_MOUSE_MOVE, clkInvView(CUR), gameClkMap(CUR), -1).cursor).toBe(CUR);
   });
 });
