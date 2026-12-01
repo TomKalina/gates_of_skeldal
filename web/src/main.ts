@@ -843,12 +843,19 @@ async function prefetchMapMusic(map: DungeonMap, levelTexts: ReadonlyMap<number,
   void Promise.all(next.map((name) => loadLevelTexts(name))).then((texts) => soundSystem?.prefetchMusic('next', texts.map((t) => t.get(0))));
 }
 
-let prefetchedFirstTrack = '';
+const prefetchedFirstTrack = new Map<string, string>();
 
-function prefetchFirstTrack(mapName: string): void {
-  if (mapName.toUpperCase() === prefetchedFirstTrack) return;
-  prefetchedFirstTrack = mapName.toUpperCase();
-  void loadLevelTexts(mapName).then((texts) => soundSystem?.prefetchMusic('glob', [texts.get(0)]));
+function prefetchFirstTrack(mapName: string, group = 'glob'): void {
+  if (mapName.toUpperCase() === prefetchedFirstTrack.get(group)) return;
+  prefetchedFirstTrack.set(group, mapName.toUpperCase());
+  void loadLevelTexts(mapName).then((texts) => soundSystem?.prefetchMusic(group, [texts.get(0)]));
+}
+
+function readStoryPrefetching(file: string | null): string | null {
+  if (!file) return null;
+  const save = readSaveFile(file)?.save;
+  if (save?.fileName) prefetchFirstTrack(save.fileName, 'load');
+  return save?.script?.story || null;
 }
 
 async function loadLevelTexts(mapName: string): Promise<ReadonlyMap<number, string>> {
@@ -1059,7 +1066,7 @@ async function loadSavedGame(ctx: CanvasRenderingContext2D, archive: DDLArchive,
   let error = false;
   for (;;) {
     const slots = getAllSavegames(getCurrentCampaign(), false).map((e) => ({ file: e.file, name: getSavegameName(e.file, texty(75)), autosave: e.autosave }));
-    const file = await runLoadMenu(ctx, { ...chrome, ...(topbarE ? { topbarE } : {}) }, slots, texty, (f) => (f ? readSaveFile(f)?.save.script?.story || null : null), error);
+    const file = await runLoadMenu(ctx, { ...chrome, ...(topbarE ? { topbarE } : {}) }, slots, texty, readStoryPrefetching, error);
     if (file === null) return true;
     const save = loadGameFile(file);
     if (save && save.party.length > 0) return enterDungeon(ctx, archive, save.party, chrome, { sector: save.sector, direction: save.direction as Direction }, save.fileName ?? START_MAP, undefined, undefined, save);
@@ -1181,7 +1188,10 @@ async function boot(): Promise<void> {
     sys.changeMusic(null);
   };
   const menuMusic = sys.prefetchMusic('menu', [menuTexts.get(1)]);
-  if (!anySave()) await playAnim(ctx, archive, menuTexts, 7);
+  if (!anySave()) {
+    prefetchFirstTrack(START_MAP, 'start');
+    await playAnim(ctx, archive, menuTexts, 7);
+  }
   await menuMusic;
   enterMenuMusic();
   let openning = false;
@@ -1194,6 +1204,7 @@ async function boot(): Promise<void> {
     const selected = await choice;
 
     if (selected === 0) {
+      prefetchFirstTrack(START_MAP, 'start');
       const { result } = runCharacterCreation(ctx, chargenAssets);
       const party = await result;
       if (party) {

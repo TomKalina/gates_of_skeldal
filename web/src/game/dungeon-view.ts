@@ -148,7 +148,7 @@ export interface DungeonWorld {
   weaponAnims?: readonly string[];
   itemSounds?: readonly string[];
   playVideo?: (name: string, posy: number) => Promise<void>;
-  prefetchMapMusic?: (mapName: string) => void;
+  prefetchMapMusic?: (mapName: string, group?: string) => void;
 }
 
 export interface IndexedSprite {
@@ -3306,7 +3306,9 @@ export function runDungeonView(
 
   function readStoryFor(file: string | null): string | null {
     if (file === null) return scriptWorld?.story || null;
-    return readSaveFile(file)?.save.script?.story || null;
+    const save = readSaveFile(file)?.save;
+    if (save?.fileName && saveLoad && !saveLoad.force) world.prefetchMapMusic?.(save.fileName, 'load');
+    return save?.script?.story || null;
   }
 
   function wireSaveLoad(mode: number): void {
