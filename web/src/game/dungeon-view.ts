@@ -1882,6 +1882,7 @@ export function runDungeonView(
   }
 
   let msPending: GameMsg | null = null;
+  let msLastEvent: MouseEvent | null = null;
   const keyboardQueue: number[] = [];
 
   function queueMouse(e: MouseEvent, type: number): void {
@@ -1903,7 +1904,9 @@ export function runDungeonView(
     gui.tree.zavora()();
     const ev = msPending;
     msPending = null;
-    if (ev) guiSend(ev);
+    if (!ev) return;
+    if (ev.dom instanceof MouseEvent) msLastEvent = ev.dom;
+    guiSend(ev);
   }
 
   function userTimerProc(m: GuiMsg): void {
@@ -6905,6 +6908,7 @@ export function runDungeonView(
         if (putToSelected(selected)) heldItem = null;
         rebuildKeepers();
         su.curOwner = heldItem !== null ? 1 : 0;
+        redrawShop();
       }
       draw();
       return true;
@@ -6917,13 +6921,13 @@ export function runDungeonView(
     }
     const items = world.items ?? [];
     if (heldItem.length > 1) {
-      message([texty(100), texty(80)], '', 0, 0, () => draw());
+      message([texty(100), texty(80)], '', 0, 0, () => redrawShop());
       return true;
     }
     const z = heldItem[0]!;
     let price = makeOffer(su.shop, z);
     if (!price) {
-      message([texty(103).replace('%s', items[z - 1]?.jmeno ?? ''), texty(80)], '', 0, 0, () => draw());
+      message([texty(103).replace('%s', items[z - 1]?.jmeno ?? ''), texty(80)], '', 0, 0, () => redrawShop());
       return true;
     }
     const pp = productIndex(su.shop, z);
@@ -6936,7 +6940,7 @@ export function runDungeonView(
         globals.money += finalPrice;
         rebuildKeepers();
       }
-      draw();
+      redrawShop();
     };
     message([texty(102).replace('%d', String(price)), texty(77), texty(230), texty(78)], texty(118), 0, 2, (p) => {
       if (p === 2) price = -1;
@@ -6971,6 +6975,7 @@ export function runDungeonView(
           heldItem = null;
           globals.money += price;
           rebuildKeepers();
+          redrawShop();
         }
       }
       draw();
@@ -6992,7 +6997,7 @@ export function runDungeonView(
         if (ch) applyInventory(bagClick(ch, heldItem, bagSlotAt(xr, yr), items, selected, world.combinations ? { combinations: world.combinations } : {}));
         shopUi.curOwner = heldItem !== null ? 1 : 0;
       } else shopKeeperAction(0, 0, false);
-      draw();
+      redrawShop();
     };
     const choose = (p: number) => {
       if (p === 1) {
@@ -7033,6 +7038,16 @@ export function runDungeonView(
       if (putToSelected(slot)) heldItem = null;
       draw();
     } else if (!heldItem) exitShop();
+  }
+
+  function redrawShop(): void {
+    info = null;
+    const e = msLastEvent;
+    if (e) {
+      const move = new MouseEvent('mousemove', { clientX: e.clientX, clientY: e.clientY, buttons: e.buttons, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey });
+      guiSend({ msg: GUI_E_MOUSE, ms: msEventOf(move, GUI_MOVE), dom: move, doms: [move] });
+    }
+    draw();
   }
 
   function shopHover(x: number, y: number): void {
