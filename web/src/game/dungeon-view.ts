@@ -6,14 +6,14 @@ import { bagClick, bagSlotAt, canWear, computeVlastnosti, humanClick, itemRequir
 import type { ItemDef } from './items';
 import { primaryWallRect, secondaryWallRect, type WallRect } from './wall-textures';
 import { defaultGameName, doAutosaveCleanup, getAllSavegames, getCurrentCampaign, getSaveGameSlotId, getSavegameName, loadGameFile, loadSettingsInto, readSaveFile, removeSaveFile, restoreGlobals, saveGameFile, saveSettingsOf, type DungeonSave } from './save';
-import { askSaveButtonAt, askSaveKey, askSaveResult, drawAskSave, drawSaveLoad, openAskSave, openSaveLoad, saveLoadHoldTick, saveLoadKey, saveLoadMouseDown, saveLoadMouseMove, saveLoadMouseUp, SAVELOAD_ERROR, SAVELOAD_LOAD, SAVELOAD_SAVE, type AskSaveDialog, type SaveLoadAction, type SaveLoadScreen } from './saveload-screen';
+import { askSaveButtonAt, askSaveKey, askSaveResult, drawAskSave, drawSaveLoad, openAskSave, openSaveLoad, saveLoadHoldTick, brightSlot, saveLoadKey, saveLoadMouseMove, saveLoadMouseUp, SAVELOAD_ERROR, SAVELOAD_LOAD, SAVELOAD_SAVE, updownScroll, type AskSaveDialog, type SaveLoadAction, type SaveLoadScreen } from './saveload-screen';
 import { depositItems, spendBonusPoint, type Character } from './party';
 import { faceThumbnail, imageDataToCanvas } from './portraits';
 import { barEmpty, drawPartyBar, faceFrameForLives, partySlotRect, type PartyBarMember } from './party-bar';
 import { BG_BLEND, drawAlignedText, drawGlyphs16, fontColors, rgb555, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
 import { stepAllAnimations } from './animation';
 import { pumpTick } from '../platform/events';
-import { clkInvView, clkMainView, clkPower, clkPresun, clkRunes, clkSouboje, findInClickMap, gameClkMap, H_SIPKY_J, H_SIPKY_S, H_SIPKY_SV, H_SIPKY_SZ, H_SIPKY_V, H_SIPKY_Z, msClicker, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_MOVE, MS_EVENT_MOUSE_RPRESS, type ClkProc, type GameProc, type InvViewProc, type MainViewProc, type PowerProc, type PresunProc, type RunesProc, type SoubojeProc } from './click-map';
+import { clkDialog, clkDlgWho, clkEndGame, clkGlobMap, clkInvView, clkKniha, clkLoad, clkLoadError, clkMainView, clkMapView, clkPower, clkSave, clkSetup, clkShop, clkTeleportView, mapDisabled, messageWin, clkPresun, clkRunes, clkSouboje, findInClickMap, gameClkMap, H_SIPKY_J, H_SIPKY_S, H_SIPKY_SV, H_SIPKY_SZ, H_SIPKY_V, H_SIPKY_Z, msClicker, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_MOVE, MS_EVENT_MOUSE_RPRESS, type ClkEntry, type ClkProc, type DialogProc, type DlgWhoProc, type EndGameProc, type GameProc, type GlobMapProc, type InvViewProc, type KnihaProc, type MainViewProc, type MapViewProc, type SaveLoadProc, type SetupProc, type ShopProc, type TeleportViewProc, type PowerProc, type PresunProc, type RunesProc, type SoubojeProc } from './click-map';
 import { addToTimer, createTimerTree, deleteFromTimer, holdTimer, timming, TM_BOTT_MESSAGE, TM_CHECKBOX, TM_CLEAR_ZASAHY, TM_FAST_TIMER, TM_FLETNA, TM_FLY, TM_REGEN, TM_SCENE, TM_SCENE2, TM_VZPLANUTI, userTimer } from '../platform/timer-tree';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
@@ -78,7 +78,7 @@ import { drawMessageBox, messageButtonAt, messageKey, openMessageWin, type Messa
 import { callDialog, caseClick, createDialog, darkScreenRegen, darkScreenTime, dialogCont, dialogKey, doDialog, exitDialog, loadDialogInfo, resumeAskWho, saveDialogInfo, type Dialog, type DialogData, type DialogHost, type DialogStop } from './dialogs';
 import { createBackPic, dialogTextAt, drawDialogScreen, type DialogAssets } from './dialog-screen';
 import { blockBack, blockNext, buyItem, getSellPrice, haggleResult, keeperPrice, loadSavedShops, makeOffer, productIndex, rebuildKeepersItems, rerollAllShops, saveShops, sellItem, shopPriceSuffix, SHOP_SLOTS, type HaggleResult, type Shop } from './shops';
-import { displayKeepersItems, drawHaggle, haggleButtonAt, inputLineCursorTick, haggleKey, HAGGLE_CANCEL, HAGGLE_INPUT, keeperHoverAt, keeperSlotAt, openHaggle, showBuble, SHOP_BLOCK_BACK, SHOP_BLOCK_NEXT, SHOP_KEEPER_LEFT, SHOP_KEEPER_RECT, SHOP_PICTURE_X, SHOP_PICTURE_Y, type HaggleWindow, type ShopAssets } from './shop-screen';
+import { displayKeepersItems, drawHaggle, haggleButtonAt, inputLineCursorTick, haggleKey, HAGGLE_CANCEL, HAGGLE_INPUT, keeperHoverAt, keeperSlotAt, openHaggle, showBuble, SHOP_KEEPER_LEFT, SHOP_KEEPER_RECT, SHOP_PICTURE_X, SHOP_PICTURE_Y, type HaggleWindow, type ShopAssets } from './shop-screen';
 import { drawBag, drawInfoBox } from './inventory-view';
 import { HODINA, maxHlad, maxZizen } from './inventory';
 import { WEAPON_SKILL } from './fighters';
@@ -305,6 +305,19 @@ const CLK_SOUBOJE = clkSouboje(H_MS_DEFAULT);
 const CLK_PRESUN = clkPresun(H_MS_DEFAULT);
 const CLK_RUNES = clkRunes(H_MS_DEFAULT);
 const CLK_INV_VIEW = clkInvView(H_MS_DEFAULT);
+const CLK_MAP_VIEW = clkMapView(H_MS_DEFAULT);
+const CLK_GLOB_MAP = clkGlobMap(H_MS_DEFAULT);
+const CLK_TELEPORT_VIEW = clkTeleportView(H_MS_DEFAULT);
+const CLK_KNIHA = clkKniha();
+const CLK_SETUP = clkSetup(H_MS_DEFAULT);
+const CLK_LOAD = clkLoad(H_MS_ZARE, H_MS_DEFAULT);
+const CLK_SAVE = clkSave(H_MS_ZARE, H_MS_DEFAULT);
+const CLK_LOAD_ERROR = clkLoadError(H_MS_ZARE, H_MS_DEFAULT);
+const CLK_END_GAME = clkEndGame(H_MS_DEFAULT);
+const MAP_DISABLED = mapDisabled();
+const CLK_DIALOG = clkDialog(H_MS_DEFAULT);
+const CLK_DLG_WHO = clkDlgWho();
+const CLK_SHOP = clkShop(H_MS_DEFAULT);
 const TOPBAR_CLK = [
   [337, 0, 357, 14],
   [291, 0, 313, 14],
@@ -322,10 +335,6 @@ const ARROWS_CLK = [
   [599, 387, 628, 418],
   [605, 420, 632, 454],
   [565, 408, 593, 447],
-] as const;
-const SAVELOAD_ZARE = [
-  [59, 31, 306, 63],
-  [59, 327, 306, 349],
 ] as const;
 const BOTTOM_BAR = { x: 0, y: 480 - BOTTOM_BAR_HEIGHT, width: 640, height: BOTTOM_BAR_HEIGHT };
 
@@ -1665,6 +1674,8 @@ export function runDungeonView(
     }
     if (!inventoryOpen && shopUi) {
       drawShop();
+      drawSleep();
+      drawBook();
       if (automapView) drawAutomapScreen(automapView);
       if (setup && chrome.setup) drawSetup(ctx, setup.screen, chrome.setup);
       if (messageBox && chrome.bold) drawMessageBox(ctx, messageBox.box, { font: chrome.bold, ...(chrome.wintxtr ? { texture: chrome.wintxtr } : {}) });
@@ -1739,8 +1750,13 @@ export function runDungeonView(
     m.done(id);
   }
 
+  function messageClickMap(box: MessageBox): readonly ClkEntry<'empty_clk'>[] {
+    return messageWin(box.x, box.y, box.xs, box.ys, H_MS_DEFAULT);
+  }
+
   function onMessageMouseDown(e: MouseEvent, x: number, y: number): void {
     if (!messageBox) return;
+    dispatchClick(e, x, y, messageClickMap(messageBox.box), { empty_clk: () => true });
     if (e.button === 2) {
       closeMessage(messageBox.box.canc);
       return;
@@ -1830,13 +1846,17 @@ export function runDungeonView(
     applySettings();
   }
 
+  const setupProcs: Partial<Record<SetupProc, ClkProc>> = {
+    exit_setup: () => {
+      exitSetup();
+      return false;
+    },
+  };
+
   function onSetupMouseDown(e: MouseEvent, x: number, y: number): void {
     if (!setup) return;
-    if (e.button === 2) {
-      exitSetup();
-      return;
-    }
-    if (e.button !== 0) return;
+    dispatchClick(e, x, y, CLK_SETUP, setupProcs);
+    if (!setup || e.button !== 0) return;
     const o = y >= 17 && y <= 376 ? setupObjectAt(setup.screen, x, y) : null;
     if (o?.kind === 'checkbox') {
       clickCheckbox(setup.screen, o, settings);
@@ -1847,9 +1867,6 @@ export function runDungeonView(
     } else if (o?.kind === 'ok') {
       o.value = 1;
       setup.drag = o;
-    } else if (y <= 14) {
-      exitSetup();
-      return;
     }
     draw();
   }
@@ -2023,6 +2040,11 @@ export function runDungeonView(
     if (page > xa) page = xa;
     scriptWorld.bookPage = page;
     if (page !== oldp) playAtChannel('KNIHA.WAV', 1);
+    if (script) {
+      if (!globEvent(script, MAGLOB_BEFOREBOOK, state.sector, state.direction)) return;
+      globEvent(script, MAGLOB_AFTERBOOK, state.sector, state.direction);
+      afterScriptEvent();
+    }
     draw();
   }
 
@@ -2035,9 +2057,19 @@ export function runDungeonView(
     if (page) drawBookPage(ctx, page, assets.font, fontColors(BG_BLEND), (n) => assets.picture(n));
   }
 
-  function onBookMouseDown(e: MouseEvent, x: number): void {
-    if (e.button === 2) exitBook();
-    else if (e.button === 0) pageChange(x >= 320 ? 2 : -2);
+  const knihaProcs: Partial<Record<KnihaProc, ClkProc>> = {
+    page_change: (id) => {
+      pageChange(id);
+      return true;
+    },
+    exit_kniha: () => {
+      exitBook();
+      return true;
+    },
+  };
+
+  function onBookMouseDown(e: MouseEvent, x: number, y: number): void {
+    dispatchClick(e, x, y, CLK_KNIHA, knihaProcs);
   }
 
   function onBookKeydown(e: KeyboardEvent): void {
@@ -2242,30 +2274,54 @@ export function runDungeonView(
       if (e.button === 2) finishNote(true);
       return;
     }
-    if (e.button === 2) {
+    dispatchClick(e, x, y, CLK_MAP_VIEW, mapViewProcs);
+  }
+
+  function mapMenuProc(xa: number, ya: number): boolean {
+    const button = automapButtonAt(xa, ya);
+    if (button === null) {
+      if (globalMap?.selectMode) {
+        globalMap.selectMode = false;
+        draw();
+      }
+      return true;
+    }
+    mapMenu(button);
+    return true;
+  }
+
+  const mapViewProcs: Partial<Record<MapViewProc, ClkProc>> = {
+    psani_poznamek: (_id, xa, ya) => {
+      if (automapCtx?.another) return false;
+      psaniPoznamek(xa, ya);
+      return false;
+    },
+    start_invetory: (_id, xa, ya) => startInvetory(xa, ya),
+    go_map: (id, xa, ya, xr, yr) => gameClkProcs.go_map!(id, xa, ya, xr, yr),
+    map_menu: (_id, xa, ya) => mapMenuProc(xa, ya),
+    return_game: () => {
       closeAutomap();
-      return;
-    }
-    if (e.button !== 0) return;
-    if (rectContains(TOPBAR_BUTTONS.map, x, y)) {
-      closeAutomap();
-      return;
-    }
-    const button = automapButtonAt(x, y);
-    if (button !== null) {
-      mapMenu(button);
-      return;
-    }
-    if (x >= AUTOMAP_PANEL.x && y >= AUTOMAP_PANEL.y) return;
-    const slot = partySlotAt(x, y);
-    if (slot !== null) {
-      automapView = null;
-      automapCtx = null;
-      openInventory(slot);
+      return false;
+    },
+  };
+
+  const globMapProcs: Partial<Record<GlobMapProc, ClkProc>> = {
+    start_invetory: (_id, xa, ya) => startInvetory(xa, ya),
+    go_map: (id, xa, ya, xr, yr) => gameClkProcs.go_map!(id, xa, ya, xr, yr),
+    map_menu: (_id, xa, ya) => mapMenuProc(xa, ya),
+    map_menu_glob_map: () => {
+      if (!globalMap?.selectMode) return false;
+      globalMap.selectMode = false;
       draw();
-      return;
-    }
-    if (y >= 17 && y <= 377) psaniPoznamek(x | 0, y | 0);
+      return true;
+    },
+  };
+
+  function dispatchClick<P extends string>(e: MouseEvent, x: number, y: number, map: readonly ClkEntry<P>[], procs: Partial<Record<P, ClkProc>>): void {
+    const mask = e.button === 0 ? MS_EVENT_MOUSE_LPRESS : e.button === 2 ? MS_EVENT_MOUSE_RPRESS : 0;
+    clickEvent = e;
+    msClicker(Math.floor(x), Math.floor(y), mask, map, GAME_CLK_MAP, H_MS_DEFAULT, procs, gameClkProcs);
+    clickEvent = null;
   }
 
   function onAutomapKeydown(e: KeyboardEvent, view: AutomapView): void {
@@ -2417,38 +2473,19 @@ export function runDungeonView(
   function onGlobalMapMouseDown(e: MouseEvent, x: number, y: number): void {
     const gm = globalMap;
     if (!gm) return;
-    if (e.button === 2) {
-      if (gm.selectMode) {
-        gm.selectMode = false;
-        draw();
-      } else backToGame();
-      return;
-    }
-    if (e.button !== 0) return;
-    if (rectContains(TOPBAR_BUTTONS.map, x, y)) {
-      backToGame();
-      return;
-    }
-    const button = automapButtonAt(x, y);
-    if (button !== null) {
-      mapMenu(button);
-      return;
-    }
-    if (y >= AUTOMAP_PANEL.y && x >= AUTOMAP_PANEL.x) return;
-    const slot = partySlotAt(x, y);
-    if (slot !== null) {
-      globalMap = null;
-      openInventory(slot);
-      draw();
-      return;
-    }
-    if (y > 17 && y < 378) {
+    if (e.button === 0 && y > 17 && y < 378) {
       const i = globIndexAt(x, y);
       if (i > 0 && gm.result.index[i]?.defined) {
         if (loadIndexMap(i)) return;
         backToGame();
+        return;
       }
     }
+    if (e.button === 2) {
+      backToGame();
+      return;
+    }
+    dispatchClick(e, x, y, CLK_GLOB_MAP, globMapProcs);
   }
 
   function loadIndexMap(index: number): boolean {
@@ -2732,13 +2769,19 @@ export function runDungeonView(
     }
   }
 
+  const endGameProcs: Partial<Record<EndGameProc, ClkProc>> = {
+    clk_goon: () => {
+      onKeydown(new KeyboardEvent('keydown', { code: 'Enter', key: 'Enter' }));
+      return true;
+    },
+    empty_clk: () => true,
+  };
+
   function onEndGameMouseDown(e: MouseEvent, x: number, y: number): void {
     const eg = endGame;
     if (!eg) return;
     if (eg.phase === 'dead') {
-      if (eg.wait < 3) return;
-      eg.phase = 'load';
-      wireSaveLoad(SAVELOAD_ERROR);
+      dispatchClick(e, x, y, eg.wait >= 3 ? CLK_END_GAME : MAP_DISABLED, endGameProcs);
       return;
     }
     onSaveLoadMouseDown(e, x, y);
@@ -3088,17 +3131,24 @@ export function runDungeonView(
 
   function cursorRegion(x: number, y: number): number | null {
     const inside = (r: readonly number[]) => x >= r[0]! && x <= r[2]! && y >= r[1]! && y <= r[3]!;
-    if (saveLoad) return SAVELOAD_ZARE.some((r) => inside(saveLoad?.mode === 1 ? [r[0] + 274, r[1], r[2] + 274, r[3]] : r)) ? H_MS_ZARE : H_MS_DEFAULT;
-    if (automapView || teleportPick) return y >= 17 || TOPBAR_CLK.some(inside) ? H_MS_DEFAULT : null;
-    if (inventoryOpen) {
-      const r = msClicker(Math.floor(x), Math.floor(y), MS_EVENT_MOUSE_MOVE, CLK_INV_VIEW, GAME_CLK_MAP, -1);
+    const region = <P extends string>(map: readonly ClkEntry<P>[]): number | null => {
+      const r = msClicker(Math.floor(x), Math.floor(y), MS_EVENT_MOUSE_MOVE, map, GAME_CLK_MAP, -1);
       return r.cursor === -1 ? null : r.cursor;
-    }
+    };
+    if (messageBox) return region(messageClickMap(messageBox.box));
+    if (endGame?.phase === 'dead') return region(endGame.wait >= 3 ? CLK_END_GAME : MAP_DISABLED);
+    if (saveLoad) return region(saveLoadClickMap(saveLoad));
+    if (bookOpen) return region(CLK_KNIHA);
+    if (setup) return region(CLK_SETUP);
+    if (inventoryOpen) return region(CLK_INV_VIEW);
+    if (teleportPick) return region(CLK_TELEPORT_VIEW);
+    if (automapView) return region(CLK_MAP_VIEW);
+    if (globalMap) return region(CLK_GLOB_MAP);
+    if (shopUi) return region(CLK_SHOP);
+    if (dialogUi) return region(dialogUi.mode === 'who' ? CLK_DLG_WHO : CLK_DIALOG);
     if (battle?.phase === 'moving') return ARROWS_CLK.some(inside) || TOPBAR_CLK.slice(3, 6).some(inside) ? H_MS_DEFAULT : null;
     if (battle) return TOPBAR_CLK.slice(0, 6).some(inside) ? H_MS_DEFAULT : null;
-    if (dialogUi || shopUi || setup || globalMap) return null;
-    const r = msClicker(Math.floor(x), Math.floor(y), MS_EVENT_MOUSE_MOVE, CLK_MAIN_VIEW, GAME_CLK_MAP, -1);
-    return r.cursor === -1 ? null : r.cursor;
+    return region(CLK_MAIN_VIEW);
   }
 
   function playTimeNow(): number {
@@ -3323,8 +3373,60 @@ export function runDungeonView(
       }
       return;
     }
-    onSaveLoadAction(saveLoadMouseDown(sl, x, y, e.button, chrome.font6, readStoryFor));
+    dispatchClick(e, x, y, saveLoadClickMap(sl), saveLoadProcs);
   }
+
+  function saveLoadClickMap(sl: SaveLoadScreen): readonly ClkEntry<SaveLoadProc>[] {
+    if (sl.clickMode === SAVELOAD_ERROR) return CLK_LOAD_ERROR;
+    return sl.force ? CLK_SAVE : CLK_LOAD;
+  }
+
+  function saveLoadSlotProc(yr: number, act: (id: number, sl: SaveLoadScreen) => boolean): boolean {
+    const sl = saveLoad;
+    if (!sl) return true;
+    const id = brightSlot(sl, yr - 18, chrome.font6, readStoryFor);
+    if (clickEvent?.button !== 0 || !act(id, sl)) draw();
+    return true;
+  }
+
+  const saveLoadProcs: Partial<Record<SaveLoadProc, ClkProc>> = {
+    clk_load_proc: (_id, _xa, _ya, _xr, yr) =>
+      saveLoadSlotProc(yr, (id, sl) => {
+        if (id < 0 || id >= sl.slots.length) return false;
+        loadSavePosIngame(id);
+        return true;
+      }),
+    clk_save_proc: (_id, _xa, _ya, _xr, yr) =>
+      saveLoadSlotProc(yr, (id) => {
+        if (id < 0) return false;
+        saveAsDialog(id);
+        return true;
+      }),
+    updown_scroll: (id, xa, ya) => {
+      const sl = saveLoad;
+      if (!sl || !updownScroll(sl, id)) return false;
+      sl.hold = { id, x: xa, y: ya };
+      draw();
+      return true;
+    },
+    start_invetory: (_id, xa, ya) => startInvetory(xa, ya),
+    go_map: (id, xa, ya, xr, yr) => gameClkProcs.go_map!(id, xa, ya, xr, yr),
+    go_book: (id, xa, ya, xr, yr) => gameClkProcs.go_book!(id, xa, ya, xr, yr),
+    game_setup: (id, xa, ya, xr, yr) => gameClkProcs.game_setup!(id, xa, ya, xr, yr),
+    konec: (id, xa, ya, xr, yr) => gameClkProcs.konec!(id, xa, ya, xr, yr),
+    clk_saveload: (id, xa, ya, xr, yr) => gameClkProcs.clk_saveload!(id, xa, ya, xr, yr),
+    clk_sleep: (id, xa, ya, xr, yr) => gameClkProcs.clk_sleep!(id, xa, ya, xr, yr),
+    close_saveload: () => {
+      if (clickEvent?.button === 2) closeSaveLoad();
+      return true;
+    },
+    clk_load_konec: () => {
+      dispose();
+      resolveResult();
+      return true;
+    },
+    empty_clk: () => true,
+  };
 
   function onSaveLoadMouseUp(e: MouseEvent, x: number, y: number): void {
     const sl = saveLoad;
@@ -3511,6 +3613,7 @@ export function runDungeonView(
   }
 
   function unwireOverlay(): void {
+    if (setup) exitSetup();
     if (inventoryOpen) closeInventory();
     if (automapView && automapCtx) closeAutomap();
     if (globalMap) globalMap = null;
@@ -3627,7 +3730,7 @@ export function runDungeonView(
       return;
     }
     if (bookOpen) {
-      onBookMouseDown(e, x);
+      onBookMouseDown(e, x, y);
       return;
     }
     if (setup) {
@@ -4463,10 +4566,7 @@ export function runDungeonView(
       return;
     }
     if (globalMap) {
-      if (e.code === 'Escape' || e.code === 'Tab' || e.code === 'KeyM') {
-        e.preventDefault();
-        backToGame();
-      }
+      if (e.code === 'Tab') e.preventDefault();
       return;
     }
     if (shopUi) {
@@ -5850,13 +5950,21 @@ export function runDungeonView(
   }
 
   function onTeleportPickMouseDown(e: MouseEvent, x: number, y: number): void {
+    dispatchClick(e, x, y, CLK_TELEPORT_VIEW, teleportProcs);
+  }
+
+  const teleportProcs: Partial<Record<TeleportViewProc, ClkProc>> = {
+    map_target_select: (_id, xa, ya) => mapTargetSelect(xa, ya),
+    map_target_cancel: () => {
+      teleportPick?.done(0);
+      return true;
+    },
+    empty_clk: () => true,
+  };
+
+  function mapTargetSelect(x: number, y: number): boolean {
     const pick = teleportPick;
-    if (!pick) return;
-    if (e.button === 2 || (e.button === 0 && y > 377)) {
-      pick.done(0);
-      return;
-    }
-    if (e.button !== 0 || y < 17) return;
+    if (!pick) return false;
     const here = state.map.sectors[state.sector];
     const xp = (here?.x ?? 0) * 8;
     const yp = (here?.y ?? 0) * 8;
@@ -5868,9 +5976,10 @@ export function runDungeonView(
       const y1 = (sec.y ?? 0) * 8 + pick.view.yr * 8 - yp + 197;
       if (x >= x1 && x <= x1 + 8 && y >= y1 && y <= y1 + 8) {
         pick.done(id);
-        return;
+        return true;
       }
     }
+    return false;
   }
 
   function onTeleportPickKeydown(e: KeyboardEvent, view: AutomapView): void {
@@ -6212,36 +6321,36 @@ export function runDungeonView(
     const vm = dialogVm;
     if (!ui || !vm) return;
     if (ui.mode === 'who') {
-      if (e.button === 2) {
-        dialogStep(() => resumeAskWho(vm, dialogHost, ui.p1, -1));
-        return;
-      }
-      if (e.button !== 0) return;
-      const slot = partySlotAt(x, y);
-      if (slot !== null && canSelectDialogPlayer(party[slot]!)) {
-        ui.mode = 'text';
-        dialogStep(() => resumeAskWho(vm, dialogHost, ui.p1, slot));
-      }
+      dispatchClick(e, x, y, CLK_DLG_WHO, {
+        ask_who_proc: (id, xa, ya) => {
+          if (id === 2) {
+            dialogStep(() => resumeAskWho(vm, dialogHost, ui.p1, -1));
+            return true;
+          }
+          const slot = partySlotAt(xa, ya);
+          if (slot !== null && canSelectDialogPlayer(party[slot]!)) {
+            ui.mode = 'text';
+            dialogStep(() => resumeAskWho(vm, dialogHost, ui.p1, slot));
+          }
+          return true;
+        },
+        empty_clk: () => true,
+      } satisfies Partial<Record<DlgWhoProc, ClkProc>>);
       return;
     }
-    if (ui.mode !== 'text' || e.button !== 0) return;
-    if (rectContains(TOPBAR_BUTTONS.konec, x, y)) {
-      konec();
-      return;
-    }
-    if (rectContains(TOPBAR_BUTTONS.nastaveni, x, y)) {
-      gameSetup();
-      return;
-    }
-    if (rectContains(TOPBAR_BUTTONS.obnov, x, y)) {
-      clkSaveload(0);
-      return;
-    }
-    const yr = dialogTextAt(x, y);
-    if (yr === null) return;
-    const r = caseClick(vm, yr, true);
-    if (r === 'cont') dialogContinue();
-    else if (r === 'redraw') draw();
+    if (ui.mode !== 'text') return;
+    dispatchClick(e, x, y, CLK_DIALOG, {
+      case_click: (_id, _xa, _ya, _xr, yr) => {
+        const r = caseClick(vm, yr, clickEvent?.button === 0);
+        if (r === 'cont') dialogContinue();
+        else if (r === 'redraw') draw();
+        return r !== null || clickEvent?.button === 0;
+      },
+      konec: (id, xa, ya, xr, yr) => gameClkProcs.konec!(id, xa, ya, xr, yr),
+      game_setup: (id, xa, ya, xr, yr) => gameClkProcs.game_setup!(id, xa, ya, xr, yr),
+      clk_saveload: (id, xa, ya, xr, yr) => gameClkProcs.clk_saveload!(id, xa, ya, xr, yr),
+      empty_clk: () => true,
+    } satisfies Partial<Record<DialogProc, ClkProc>>);
   }
 
   function onDialogMouseMove(x: number, y: number): void {
@@ -6570,39 +6679,30 @@ export function runDungeonView(
       draw();
       return;
     }
-    const slot = partySlotAt(x, y);
-    const fast = e.ctrlKey;
-    if (y >= 378 && x >= 54 && x <= 497 && (e.button === 0 || e.button === 2)) {
-      if (slot !== null) {
-        shopChangePlayer(slot, e.button);
-        return;
-      }
-    }
-    if (e.button === 2) {
-      exitShop();
-      return;
-    }
-    if (e.button !== 0) return;
-    if (rectContains(BAG_RECT, x, y) && shopBagAction(x - INV_X, y - INV_Y, fast)) return;
-    if (rectContains(SHOP_BLOCK_BACK, x, y)) {
-      shopBlockClick(1);
-      return;
-    }
-    if (rectContains(SHOP_BLOCK_NEXT, x, y)) {
-      shopBlockClick(2);
-      return;
-    }
-    if ((rectContains(SHOP_KEEPER_RECT, x, y) || rectContains(SHOP_KEEPER_LEFT, x, y)) && shopKeeperAction(x, y, fast)) return;
-    if (rectContains(TOPBAR_BUTTONS.map, x, y)) {
-      openAutomap();
-      return;
-    }
-    if (rectContains(TOPBAR_BUTTONS.nastaveni, x, y)) {
-      gameSetup();
-      return;
-    }
-    if (rectContains(TOPBAR_BUTTONS.konec, x, y)) konec();
+    dispatchClick(e, x, y, CLK_SHOP, shopProcs);
   }
+
+  const shopProcs: Partial<Record<ShopProc, ClkProc>> = {
+    shop_change_player: (_id, xa, ya) => {
+      const slot = partySlotAt(xa, ya);
+      const p = slot !== null ? party[slot] : undefined;
+      if (slot !== null && p && (p.sektor ?? state.sector) === state.sector) shopChangePlayer(slot, clickEvent?.button ?? 0);
+      return true;
+    },
+    shop_bag_click: (_id, _xa, _ya, xr, yr) => shopBagAction(xr, yr, clickEvent?.ctrlKey ?? false),
+    shop_block_click: (id) => {
+      shopBlockClick(id);
+      return true;
+    },
+    shop_keeper_click: (_id, xa, ya) => shopKeeperAction(xa, ya, clickEvent?.ctrlKey ?? false),
+    go_map: (id, xa, ya, xr, yr) => gameClkProcs.go_map!(id, xa, ya, xr, yr),
+    game_setup: (id, xa, ya, xr, yr) => gameClkProcs.game_setup!(id, xa, ya, xr, yr),
+    konec: (id, xa, ya, xr, yr) => gameClkProcs.konec!(id, xa, ya, xr, yr),
+    _exit_shop: () => {
+      exitShop();
+      return true;
+    },
+  };
 
   function onShopMouseUp(x: number, y: number): boolean {
     const hg = shopUi?.haggle;

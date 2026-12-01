@@ -3,6 +3,7 @@ import { BAR_COLOR, drawMessageBox, messageButtonAt, messageKey, openMessageWin,
 import { clientToCanvasPoint } from '../platform/canvas-transform';
 import { bar32, drawBorder, highlight, transBar32, zalamovani, type IndexedImage } from '../gui/primitives';
 import { guiButton, texturedWindow } from './shop-screen';
+import { clkLoadMenu, findInClickMap, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_RPRESS } from './click-map';
 
 export const SCREEN_OFFLINE = 17;
 export const SLOTS_MAX = 10;
@@ -484,6 +485,8 @@ export interface LoadMenuAssets extends SaveLoadAssets {
   wintxtr?: IndexedImage;
 }
 
+const CLK_LOAD_MENU = clkLoadMenu(-1, -1);
+
 export function runLoadMenu(ctx: CanvasRenderingContext2D, assets: LoadMenuAssets, slots: SaveSlot[], texty: (n: number) => string, reader: StoryReader, error: boolean): Promise<string | null> {
   const canvas = ctx.canvas;
   const s = openSaveLoad(SAVELOAD_MENU, slots, texty(75));
@@ -536,7 +539,26 @@ export function runLoadMenu(ctx: CanvasRenderingContext2D, assets: LoadMenuAsset
       draw();
       return;
     }
-    act(saveLoadMouseDown(s, x, y, e.button, assets.font6, reader));
+    const mask = e.button === 0 ? MS_EVENT_MOUSE_LPRESS : e.button === 2 ? MS_EVENT_MOUSE_RPRESS : 0;
+    findInClickMap(Math.floor(x), Math.floor(y), CLK_LOAD_MENU, mask, {
+      updown_scroll: (id, xa, ya) => {
+        if (!updownScroll(s, id)) return false;
+        s.hold = { id, x: xa, y: ya };
+        draw();
+        return true;
+      },
+      clk_load_proc_menu: (_id, _xa, _ya, _xr, yr) => {
+        const id = brightSlot(s, yr - 18, assets.font6, reader);
+        if (e.button === 0 && id >= 0 && id < s.slots.length) finish(s.slots[id]?.file ?? null);
+        else draw();
+        return true;
+      },
+      clk_load_konec: () => {
+        finish(null);
+        return true;
+      },
+      empty_clk: () => true,
+    });
   }
 
   function onMouseUp(e: MouseEvent): void {
