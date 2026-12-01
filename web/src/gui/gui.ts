@@ -301,6 +301,10 @@ export class Gui {
     for (const o of w.objects) o.xors = [];
   }
 
+  coverAll(): void {
+    for (const w of this.desktop) if (w.xs || w.ys || w.objects.length) this.cover(w);
+  }
+
   paint(tag: string): void {
     for (const w of this.desktop) {
       if (w.xs === 0 && w.ys === 0 && !w.objects.length) continue;

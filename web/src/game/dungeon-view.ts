@@ -4902,7 +4902,7 @@ export function runDungeonView(
   }
 
   function syncMainWiring(): void {
-    const open = !world.mobControl?.paused && !liana && !inventoryOpen && !automapView && !globalMap && !bookOpen && !setup && !saveLoad && !dialogUi && !shopUi && !sleeping;
+    const open = !world.mobControl?.paused && !liana && !inventoryOpen && !automapView && !globalMap && !bookOpen && !setup && !saveLoad && !dialogUi && !shopUi && !sleeping && !messageBox;
     const wired = open ? (runeUi ? (runeUi.mode === 'runes' ? 'rune' : 'power') : battle ? battleScene(battle) : 'main') : null;
     if (wired !== mainWired) {
       mainWired = wired;
@@ -5005,6 +5005,7 @@ export function runDungeonView(
 
   function redrawScene(): void {
     battlePress = null;
+    gui.coverAll();
     draw();
     bumpAnimCounter();
     magicFrame();

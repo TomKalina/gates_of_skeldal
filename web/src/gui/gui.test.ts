@@ -201,6 +201,71 @@ describe('Gui focus and objects', () => {
   });
 });
 
+describe('Gui paint over screens wired behind', () => {
+  it('paints the whole window until the screen behind changes, then only what C redrew', () => {
+    const gui = new Gui(fakeCtx());
+    dialog(gui);
+    gui.gotoControl(10);
+    const w = gui.waktual!;
+    const line = gui.findObject(w, 10)!;
+    const ok = gui.findObject(w, 30)!;
+    let lineDraws = 0;
+    let okDraws = 0;
+    const lineDraw = line.callDraw;
+    const okDraw = ok.callDraw;
+    line.callDraw = (...a) => {
+      lineDraws++;
+      lineDraw(...a);
+    };
+    ok.callDraw = (...a) => {
+      okDraws++;
+      okDraw(...a);
+    };
+    gui.paint('S');
+    expect([lineDraws, okDraws]).toEqual([1, 1]);
+    gui.paint('B');
+    expect(w.covered).toBe(true);
+    expect([lineDraws, okDraws]).toEqual([1, 1]);
+    key(gui, 0x61, 'a');
+    const afterKey = lineDraws;
+    gui.paint('B');
+    expect(lineDraws).toBe(afterKey + 1);
+    expect(okDraws).toBe(1);
+  });
+
+  it('keeps the cursor xor over the screen behind once it blinks there', () => {
+    const gui = new Gui(fakeCtx());
+    dialog(gui);
+    gui.gotoControl(10);
+    const line = gui.findObject(gui.waktual!, 10)!;
+    for (let i = 0; i < 6; i++) gui.tree.send({ msg: E_TIMER });
+    expect(line.xors.length).toBe(1);
+    gui.paint('S');
+    gui.paint('B');
+    expect(line.xors.length).toBe(0);
+    for (let i = 0; i < 6; i++) gui.tree.send({ msg: E_TIMER });
+    expect(line.xors.length).toBe(1);
+  });
+
+  it('gives a release to an older dialog after a newer handler stopped the press', () => {
+    const gui = new Gui(fakeCtx());
+    dialog(gui);
+    const seen: string[] = [];
+    gui.tree.add(E_MOUSE, (m) => {
+      if (m.ms && m.ms.eventType & 16) seen.push('outer release');
+    });
+    gui.tree.add(E_MOUSE, (m) => {
+      if (m.ms && m.ms.eventType & 8) {
+        seen.push('inner press');
+        m.msg = -1;
+      }
+    });
+    gui.tree.send({ msg: E_MOUSE, ms: { eventType: 8, x: 0, y: 0, tl1: false, tl2: true, tl3: false } });
+    gui.tree.send({ msg: E_MOUSE, ms: { eventType: 16, x: 0, y: 0, tl1: false, tl2: false, tl3: false } });
+    expect(seen).toEqual(['inner press', 'outer release']);
+  });
+});
+
 describe('applyBytes', () => {
   it('copies a one byte value over the first character', () => {
     expect(applyBytes('Hra', { data: 0x41, datasize: 1 })).toBe('Ara');
