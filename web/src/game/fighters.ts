@@ -194,6 +194,7 @@ export function sendWeaponSkill(f: Fighter, druh: number): void {
 }
 
 export const demonDeath: { handler?: (f: Fighter) => void } = {};
+export const playerEvents: { died?: (f: Fighter) => void; hit?: (f: Fighter) => boolean; audible: boolean } = { audible: true };
 
 export function playerCheckDeath(f: Fighter, battle: boolean, afterRound: boolean, items: readonly ItemDef[]): boolean {
   f.dying = false;
@@ -211,6 +212,7 @@ export function playerCheckDeath(f: Fighter, battle: boolean, afterRound: boolea
       f.groupnum = 0;
       f.lives = 0;
       f.mana = 0;
+      playerEvents.died?.(f);
       return true;
     }
     if (f.lives < 0) f.lives = 0;
@@ -229,6 +231,7 @@ export function playerHit(f: Fighter, zraneni: number, battle: boolean, items: r
       f.mana -= f.mana > zraneni ? zraneni : f.mana;
       if (!f.mana) f.vlastnosti[VLS.KOUZLA] = f.vlastnosti[VLS.KOUZLA]! & ~SPL_MANASHIELD;
     } else f.lives -= zraneni;
+    playerEvents.audible = playerEvents.hit ? playerEvents.hit(f) : true;
     return playerCheckDeath(f, battle, false, items);
   }
   f.lives -= zraneni;

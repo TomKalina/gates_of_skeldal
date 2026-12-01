@@ -1,5 +1,5 @@
 import { pushFloorItemGroup, type DungeonMap } from '../formats/map-file';
-import { checkNewLevel, playerCheckDeath, playerHit, sendWeaponSkill, SPL_DRAIN, SPL_KNOCK, SPL_OKO, SPL_TVAR, TPW_OST, type Fighter } from './fighters';
+import { checkNewLevel, playerCheckDeath, playerEvents, playerHit, sendWeaponSkill, SPL_DRAIN, SPL_KNOCK, SPL_OKO, SPL_TVAR, TPW_OST, type Fighter } from './fighters';
 import type { ItemDef } from './items';
 import type { Fly } from './fly';
 import { VLS } from './inventory';
@@ -1188,7 +1188,7 @@ export function mobsHit(world: MobWorld, p: Mob, hit?: (att: readonly number[], 
     if (p.lives > p.vlastnosti[VLS_MAXHIT]!) p.lives = p.vlastnosti[VLS_MAXHIT]!;
   }
   const dead = playerHit(h, dostal, world.battle, combat.items, true);
-  if (dostal > 0) world.sound?.(`JAUU${world.rnd(2) + 1}${h.character.female ? 'F' : 'M'}.WAV`, world.party.sector, h.sektor);
+  if (dostal > 0 && playerEvents.audible) world.sound?.(`JAUU${world.rnd(2) + 1}${h.character.female ? 'F' : 'M'}.WAV`, world.party.sector, h.sektor);
   if (h.lives > h.vlastnosti[VLS_MAXHIT]!) h.lives = h.vlastnosti[VLS_MAXHIT]!;
   if (spec & SPL_TVAR && spec & SPL_OKO) h.lives = 0;
   combat.log.push({ kind: 'partyHit', member: i, amount: dostal });

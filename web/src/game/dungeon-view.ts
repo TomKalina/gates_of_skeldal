@@ -15,7 +15,7 @@ import { pumpTick } from '../platform/events';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
 import { loadMacros, MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroFireball, type MacroHost, type MacroLoadLevel, type MacroSound, type MacroTable } from './macros';
-import { aPass, aTouch, buildPlayerMap, callMacro, canStepSide, checkPlayersPlace, checkPostavyTeleport, createMapScript, destroyItems, doDelayActions, doItemsSpecs, emptyGlobalEvents, globEvent, MAGLOB_ONROUND, MAGLOB_ONSTEP, MAGLOB_ONTURN, MAX_SLEEP, moveLodka, popItem, postavyPropadnout, pushItem, recheckButton, S_SCHODY, specialItems, startLevel, timerEvents, type GlobalEventDef, type MapScript, type MapScriptHost, type ScriptGlobals } from './map-script';
+import { aPass, aTouch, buildPlayerMap, callMacro, canStepSide, checkPlayersPlace, checkPostavyTeleport, createMapScript, destroyItems, doDelayActions, doItemsSpecs, emptyGlobalEvents, globEvent, MAGLOB_ONROUND, MAGLOB_ONSTEP, MAGLOB_ONTURN, MAX_SLEEP, moveLodka, popItem, postavyPropadnout, pushItem, recheckButton, S_LAVA, S_SCHODY, S_VIR, S_VODA, specialItems, startLevel, timerEvents, type GlobalEventDef, type MapScript, type MapScriptHost, type ScriptGlobals } from './map-script';
 import { applyMobState, applyScriptState, capturePristine, deserializeStore, loadMapState, saveMapState, serializeStore, type MapStore, type Pristine } from './map-state';
 import { FLY_DESTROY, FLY_IN_FLY, FLY_NEDULEZITA, FLY_NEHMOTNA } from './fly';
 import { parseLegacyMobTable, parseMobPlacements, type Mob } from './mobs';
@@ -40,7 +40,7 @@ import { addMagicAction } from './battle';
 import { areaCast, askWho, cast, createMagicState, getRuneEnable, getRuneName, getSpellColor, getSpellInfo, kouzlaAnm, kouzlaKola, loadSpells, magicTimers, mobCast, removeAllMobSpells, saveSpells, thingCast as magicThingCast, unaffectDemon, type FlySpec, type Magic, type MagicHost, type SavedSpell } from './magic';
 import { drawPowerBar, drawRuneBar, drawSpellDef, extractByMask, powerRowAt, runeMaskAt, RUNE_PANEL, type RuneAssets } from './rune-bar';
 import { getSpellTeleport, getSpellTrack } from './spells';
-import { checkNewLevel, demonDeath, playerCheckDeath, playerHit } from './fighters';
+import { checkNewLevel, demonDeath, playerCheckDeath, playerEvents, playerHit } from './fighters';
 import { addSpecTexture, checkNext, labyrinthFindPath, mobHit, refreshMobMap } from './mob-world';
 import { tracePath } from './fly';
 import { globEvents, postavyTeleportEffect } from './map-script';
@@ -61,6 +61,11 @@ import { MOB_START } from './mobs';
 import { MOB_PASSABLE } from './mob-world';
 import { MAGLOB_AFTERBOOK, MAGLOB_BEFOREBOOK, MAGLOB_CLICKSAVE } from './map-script';
 const MAGLOB_ONDEADALL = 16;
+const MAGLOB_ONDEADMAN = 14;
+const MAGLOB_ONHITMAN = 17;
+const MAGLOB_AFTERBATTLE = 10;
+const MAGLOB_BEFOREBATTLE = 9;
+const MAGLOB_AFTERSAVE = 4;
 const MOB_LIVE_FLAG = 0x80;
 import { animateCheckbox, changeSlider, clickCheckbox, defaultSettings, drawSetup, newSetup, setupObjectAt, sliderValue, TIMERSPEED, unwireSetup, type GameSettings, type SetupAssets, type SetupObject, type SetupScreen } from './setup-screen';
 import { BOTT_Y, bottDispText, bottTimerTick, drawBottText, MSG_DELAY, type BottTimer } from './status-line';
@@ -1431,6 +1436,11 @@ export function runDungeonView(
 
   function startBattleNow(): void {
     if (!mobWorld || battle || !chrome.battle) return;
+    if (script && !globEvent(script, MAGLOB_BEFOREBATTLE, state.sector, state.direction)) {
+      mobWorld.battle = false;
+      for (const m of mobWorld.mobs) m.vlajky &= ~MOB_IN_BATTLE;
+      return;
+    }
     const items = world.items ?? [];
     mobWorld.combat = { fighters: party.map((m, i) => createFighter(m, i, items)), items, selectPlayer: 0, vybranaZbran: -1, log: [] };
     syncParty(mobWorld);
@@ -1523,6 +1533,7 @@ export function runDungeonView(
       battle = null;
       if (mobWorld) delete mobWorld.combat;
       recalcVolumes();
+      if (script) globEvent(script, MAGLOB_AFTERBATTLE, state.sector, state.direction);
       autosave();
     }
   }
@@ -2933,6 +2944,7 @@ export function runDungeonView(
       saveGameNow(getSaveGameSlotId(), a.dlg.text, false);
       if (a.todel) removeSaveFile(a.todel);
       closeSaveLoad();
+      if (script) globEvent(script, MAGLOB_AFTERSAVE, state.sector, state.direction);
       return;
     }
     if (r === 2 && a.todel) removeSaveFile(a.todel);
@@ -4355,6 +4367,7 @@ export function runDungeonView(
         draw();
       });
       video = done;
+      return done;
     },
     fireball: scriptFireball,
     dialog: (dialog, mob) => startDialog(dialog, mob),
@@ -4649,7 +4662,7 @@ export function runDungeonView(
         globEvents: (first, last, sector, dir, param) => (script ? globEvents(script, first, last, sector, dir, param) : true),
         playerHit: (f, dmg, manashield) => {
           const dead = playerHit(f, dmg, battle !== null, world.items ?? [], manashield);
-          if (dmg > 0) playAtSector(`JAUU${(mobWorld?.rnd(2) ?? 0) + 1}${f.character.female ? 'F' : 'M'}.WAV`, f.sektor, state.sector);
+          if (dmg > 0 && playerEvents.audible) playAtSector(`JAUU${(mobWorld?.rnd(2) ?? 0) + 1}${f.character.female ? 'F' : 'M'}.WAV`, f.sektor, state.sector);
           return dead;
         },
         playerCheckDeath: (f, afterRound) => {
@@ -4860,6 +4873,16 @@ export function runDungeonView(
     canvas.style.transform = chveniPos ? `translateX(${8 * Math.min(rect.width / canvas.width, rect.height / canvas.height)}px)` : '';
     chveniPos = chveniPos ? 0 : 1;
     return true;
+  }
+
+  function onPlayerDied(f: Fighter): void {
+    const mp = state.map.sectors[f.sektor]?.sectorType;
+    if (mp === S_VODA || mp === S_LAVA || mp === S_VIR) f.sektor = 0;
+    if (script) globEvent(script, MAGLOB_ONDEADMAN + (f.character.female ? 1 : 0), state.sector, state.direction);
+  }
+
+  function onPlayerHit(f: Fighter): boolean {
+    return script ? globEvent(script, MAGLOB_ONHITMAN + (f.character.female ? 1 : 0), f.sektor, f.direction) : true;
   }
 
   function onDemonDeath(f: Fighter): void {
@@ -5910,6 +5933,8 @@ export function runDungeonView(
 
   function dispose(): void {
     if (demonDeath.handler === onDemonDeath) delete demonDeath.handler;
+    if (playerEvents.died === onPlayerDied) delete playerEvents.died;
+    if (playerEvents.hit === onPlayerHit) delete playerEvents.hit;
     canvas.style.transform = '';
     canvas.removeEventListener('mousedown', onMouseDown);
     window.removeEventListener('mouseup', onMouseUp);
@@ -5920,6 +5945,8 @@ export function runDungeonView(
   }
 
   demonDeath.handler = onDemonDeath;
+  playerEvents.died = onPlayerDied;
+  playerEvents.hit = onPlayerHit;
   if (mobWorld) attachMagicHooks(mobWorld);
   applySavedSpells(undefined);
   applySettings();

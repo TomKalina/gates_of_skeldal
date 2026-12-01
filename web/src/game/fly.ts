@@ -1,6 +1,6 @@
 import { pushFloorItemGroup } from '../formats/map-file';
 import { vypocetZasahu } from './combat';
-import { playerHit, type Fighter } from './fighters';
+import { playerEvents, playerHit, type Fighter } from './fighters';
 import { VLS } from './inventory';
 import { ItemPlace, ItemType, type ItemDef } from './items';
 import { MOB_START, type Mob } from './mobs';
@@ -115,7 +115,7 @@ function hitParty(ctx: FlyContext, sector: number, fl: Fly, it: ItemDef, all: bo
       const m = ctx.world.mobs[-fl.owner - 1];
       if (m) m.lives = 0;
     }
-    if (amount > 0) ctx.world.sound?.(`JAUU${ctx.world.rnd(2) + 1}${p.character.female ? 'F' : 'M'}.WAV`, ctx.world.party.sector, sector);
+    if (amount > 0 && playerEvents.audible) ctx.world.sound?.(`JAUU${ctx.world.rnd(2) + 1}${p.character.female ? 'F' : 'M'}.WAV`, ctx.world.party.sector, sector);
   }
   return targets.length > 0;
 }
