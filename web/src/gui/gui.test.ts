@@ -253,6 +253,30 @@ describe('Gui paint over screens wired behind', () => {
     expect(okDraws).toBe(1);
   });
 
+  it('covers the redrawn objects again when the same screen behind redraws itself', () => {
+    const gui = new Gui(fakeCtx());
+    dialog(gui);
+    gui.gotoControl(10);
+    const w = gui.waktual!;
+    const line = gui.findObject(w, 10)!;
+    let lineDraws = 0;
+    const lineDraw = line.callDraw;
+    line.callDraw = (...a) => {
+      lineDraws++;
+      lineDraw(...a);
+    };
+    gui.paint('B');
+    gui.coverAll();
+    gui.paint('B');
+    key(gui, 0x61, 'a');
+    const afterKey = lineDraws;
+    gui.paint('B');
+    expect(lineDraws).toBe(afterKey + 1);
+    gui.coverAll();
+    gui.paint('B');
+    expect(lineDraws).toBe(afterKey + 1);
+  });
+
   it('keeps the cursor xor over the screen behind once it blinks there', () => {
     const gui = new Gui(fakeCtx());
     dialog(gui);

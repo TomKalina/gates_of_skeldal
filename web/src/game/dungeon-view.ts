@@ -2159,6 +2159,7 @@ export function runDungeonView(
       globEvent(script, MAGLOB_AFTERBOOK, state.sector, state.direction);
       afterScriptEvent();
     }
+    gui.coverAll();
     draw();
   }
 
@@ -2476,6 +2477,7 @@ export function runDungeonView(
         closeAutomap();
         return;
     }
+    gui.coverAll();
     draw();
   }
 
