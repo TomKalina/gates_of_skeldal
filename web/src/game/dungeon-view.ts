@@ -4125,6 +4125,7 @@ export function runDungeonView(
     const timerMs = (25 * settings.timerspeed) / TIMERSPEED;
     if (battle && settings.fastBattle && !dialogUi && !shopUi && now - lastBattleAt >= GAMESPEED_FASTBATTLE * timerMs) {
       lastBattleAt = now;
+      if (!world.mobControl?.frozen) globalAnimCounter = (globalAnimCounter + 1) & 0xff;
       battleStep();
       draw();
     }
@@ -4162,7 +4163,7 @@ export function runDungeonView(
       bottRune = null;
       draw();
     }
-    if (!world.mobControl?.frozen) globalAnimCounter = (globalAnimCounter + 1) & 0xff;
+    if (!world.mobControl?.frozen && !(battle && settings.fastBattle)) globalAnimCounter = (globalAnimCounter + 1) & 0xff;
     fluteTimerTick(TICK_MS / 25);
     if (statusText && statusText !== bott.text) {
       bottDispText(bott, statusText);
@@ -6059,6 +6060,23 @@ export function runDungeonView(
         break;
     }
     draw();
+  }
+
+  if (import.meta.env.DEV) {
+    Object.assign(window, {
+      skeldalDebug: {
+        dialog: callDialogNow,
+        shop: enterShop,
+        enterLevel: (name: string, startPos: number, dir: number) => enterLevel({ name, startPos, dir }),
+        callMacro: (side: number, flags: number) => script && callMacro(script, side, flags),
+        script: () => script,
+        mobs: () => mobWorld,
+        world: () => scriptWorld,
+        party: () => party,
+        state: () => state,
+        draw,
+      },
+    });
   }
 
   return { result, dispose, snapshot, tick: sceneTick };
