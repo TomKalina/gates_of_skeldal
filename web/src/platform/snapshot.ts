@@ -10,7 +10,7 @@ export interface SnapshotRequest {
   screen?: string;
 }
 
-export const SNAPSHOT_SCREENS = ['setup', 'book', 'book2', 'globmap', 'globbtn', 'sleep', 'notes', 'quit', 'text', 'longtext', 'minimap', 'dialog', 'shop', 'split', 'stoned', 'dead', 'save', 'load', 'flute', 'truesee', 'blind'];
+export const SNAPSHOT_SCREENS = ['setup', 'book', 'book2', 'globmap', 'globbtn', 'sleep', 'notes', 'quit', 'text', 'longtext', 'minimap', 'dialog', 'shop', 'split', 'stoned', 'dead', 'save', 'load', 'flute', 'truesee', 'blind', 'inv', 'invstoned', 'invinvis'];
 
 const SCREEN_TICKS: Record<string, number> = { text: 2, longtext: 2, minimap: 2, split: 2, stoned: 2, truesee: 2, blind: 2 };
 

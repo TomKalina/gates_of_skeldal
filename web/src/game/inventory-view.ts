@@ -1,6 +1,8 @@
 import { drawStatsSheet, type SheetFonts } from './chargen-sheet';
 import { BG_BLEND, drawAlignedText, drawBitmapText, fontColors, FONT_TSHADOW, rgb555, type BitmapFont } from '../gfx/bitmap-font';
-import { PO } from './inventory';
+import { stonedPalette } from '../engine/view3d';
+import { buildItemsWearing, type HumanPicture, type HumanSpriteSource } from './human-sprite';
+import { PO, VLS } from './inventory';
 import type { ItemDef } from './items';
 import type { Character } from './party';
 import { imageDataToCanvas } from './portraits';
@@ -17,6 +19,7 @@ export interface InventoryAssets {
   wornFemale?: ReadonlyMap<number, ImageData> | undefined;
   boldFont?: BitmapFont | undefined;
   sheetFonts?: SheetFonts | undefined;
+  humans?: HumanSpriteSource | undefined;
 }
 
 export interface InfoBox {
@@ -116,9 +119,53 @@ function drawStats(ctx: CanvasRenderingContext2D, scene: InventoryScene, assets:
   if (assets.sheetFonts) drawStatsSheet(ctx, assets.sheetFonts, scene.character, scene.vls);
 }
 
+function expand5(c: number): number {
+  return (c << 3) | (c >> 2);
+}
+
+export function enemyDrawPicture(image: ImageData, pic: HumanPicture, x0: number, bottom: number, maxspace: number): void {
+  const lut = new Uint16Array(256);
+  for (let i = 0; i < 256; i++) lut[i] = rgb555((pic.palette[i * 3] ?? 0) >> 3, (pic.palette[i * 3 + 1] ?? 0) >> 3, (pic.palette[i * 3 + 2] ?? 0) >> 3);
+  const palette = pic.stoned ? stonedPalette(lut) : lut;
+  const d = image.data;
+  for (let yi = 0; yi < maxspace && yi < pic.height; yi++) {
+    const y = bottom - yi;
+    if (y < 0 || y >= image.height) continue;
+    const row = (pic.height - 1 - yi) * pic.width;
+    for (let x = 0; x < pic.width; x++) {
+      const p = pic.indices[row + x]!;
+      if (!p) continue;
+      const sx = x0 + x;
+      if (sx < 0 || sx >= image.width) continue;
+      const at = (y * image.width + sx) * 4;
+      let c: number;
+      if (p === 1) c = (rgb555(d[at]! >> 3, d[at + 1]! >> 3, d[at + 2]! >> 3) & 0x7bde) >> 1;
+      else c = palette[p]!;
+      d[at] = expand5((c >> 10) & 31);
+      d[at + 1] = expand5((c >> 5) & 31);
+      d[at + 2] = expand5(c & 31);
+      d[at + 3] = 255;
+    }
+  }
+}
+
 function drawHuman(ctx: CanvasRenderingContext2D, scene: InventoryScene, assets: InventoryAssets): void {
   const { character, items } = scene;
   if (assets.arch) ctx.putImageData(assets.arch, 4, TOP_OFS);
+  const spells = scene.vls[VLS.KOUZLA] ?? 0;
+  const pic = assets.humans ? buildItemsWearing(character, spells, items, assets.humans) : undefined;
+  if (pic) {
+    const image = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
+    enemyDrawPicture(image, pic, HUMAN_X, HUMAN_Y, HUMAN_Y);
+    ctx.putImageData(image, 0, 0);
+    const id = character.wearing[PO.BATOH] ?? 0;
+    const sprite = id ? wornSprite(character, items, assets, id) : undefined;
+    if (sprite) {
+      const r = wornRect(sprite, wornPosition(items, id, PO.BATOH));
+      ctx.drawImage(imageDataToCanvas(sprite), r.x, r.y + 1);
+    }
+    return;
+  }
   const body = assets.bodySprites?.get(character.portraitIndex);
   if (body) ctx.drawImage(imageDataToCanvas(body), HUMAN_X + PO_XSS - Math.trunc(body.width / 2), HUMAN_Y - body.height - 20);
   const order = [...Array.from({ length: character.wearing.length - 1 }, (_, i) => i + 1), PO.BATOH];

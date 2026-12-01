@@ -1662,7 +1662,7 @@ export function runDungeonView(
       const character = party[selected];
       if (character) {
         const items = world.items ?? [];
-        drawInventoryScreen(ctx, { character, vls: computeVlastnosti(character, items, selected), items, statsMode: statsMode || demonOrStoned(character, selected), info }, inventoryAssets);
+        drawInventoryScreen(ctx, { character, vls: computeVlastnosti(character, items, selected), items, statsMode: statsMode || demonOrStoned(character, selected), info }, world.humans ? { ...inventoryAssets, humans: world.humans } : inventoryAssets);
         if (plusPressed && inventoryAssets.sheetFonts) drawPlusPressed(ctx, inventoryAssets.sheetFonts, plusPressed);
       }
       drawTopBar();
@@ -6305,6 +6305,15 @@ export function runDungeonView(
         withParty((fighters) => {
           for (const h of fighters) h.stareVls[VLS.KOUZLA] = (h.stareVls[VLS.KOUZLA] ?? 0) | SPL_BLIND;
         });
+        break;
+      case 'inv':
+      case 'invstoned':
+      case 'invinvis':
+        if (screen !== 'inv') withParty((fighters) => {
+          const h = fighters[0];
+          if (h) h.stareVls[VLS.KOUZLA] = (h.stareVls[VLS.KOUZLA] ?? 0) | (screen === 'invstoned' ? 0x2000 : 0x1);
+        });
+        openInventory(0);
         break;
       case 'stoned':
         for (const m of mobWorld?.mobs ?? []) if (m.vlajky & 0x80) m.vlastnosti[VLS.KOUZLA] = (m.vlastnosti[VLS.KOUZLA] ?? 0) | 0x2000;
