@@ -32,6 +32,10 @@ export function domMsEvent(buttons: number, eventType: number, x: number, y: num
   return { eventType, x: Math.floor(x), y: Math.floor(y), tl1: (buttons & 1) !== 0, tl2: (buttons & 2) !== 0, tl3: (buttons & 4) !== 0 };
 }
 
+export function mergeMsEvent(pending: MsEvent | null, next: MsEvent): MsEvent {
+  return pending ? { ...next, eventType: pending.eventType | next.eventType } : next;
+}
+
 export function sendGuiMouse(gui: Gui, ms: MsEvent): void {
   gui.tree.send({ msg: E_MOUSE, ms });
   gui.poll();

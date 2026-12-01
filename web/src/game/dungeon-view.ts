@@ -73,7 +73,7 @@ const MOB_LIVE_FLAG = 0x80;
 const EX_ALWAYS_MINIMAP = 256;
 import { changeTurnGui, changeZoomGui, defaultSettings, doSetupChange, newSetupWindow, TIMERSPEED, unwireSetupGui, type GameSettings, type SetupAssets } from './setup-screen';
 import { animateCheckbox, askSaveWindow, message as runMessage, smlouvatWindow } from './interfac-gui';
-import { keyboardCode, keyText } from '../gui/dom-input';
+import { keyboardCode, keyText, mergeMsEvent } from '../gui/dom-input';
 import { createKeyboardDevice, getBiosCode, keyboardDevice, SDL_SCANCODE_DOWN, SDL_SCANCODE_UP } from '../platform/keyboard-map';
 import { getCapslockState, getShiftKeyState, updateKeyState } from '../platform/input-context';
 import { isJoystickUsed } from '../platform/joystick';
@@ -1876,22 +1876,31 @@ export function runDungeonView(
   function onMouseUp(e: MouseEvent): void {
     if (video) return;
     const type = e.button === 0 ? GUI_LRELEASE : e.button === 2 ? GUI_RRELEASE : GUI_MRELEASE;
-    queueMouse({ msg: GUI_E_MOUSE, ms: msEventOf(e, type), dom: e });
+    queueMouse(e, type);
   }
 
-  const mouseQueue: GameMsg[] = [];
+  let msPending: GameMsg | null = null;
   const keyboardQueue: number[] = [];
 
-  function queueMouse(m: GameMsg): void {
-    const last = mouseQueue[mouseQueue.length - 1];
-    if (last && last.ms?.eventType === GUI_MOVE && m.ms?.eventType === GUI_MOVE) mouseQueue[mouseQueue.length - 1] = m;
-    else mouseQueue.push(m);
+  function queueMouse(e: MouseEvent, type: number): void {
+    const ms = msEventOf(e, type);
+    const p = msPending;
+    if (!p?.ms || !p.doms) {
+      msPending = { msg: GUI_E_MOUSE, ms, dom: e, doms: [e] };
+      return;
+    }
+    p.ms = mergeMsEvent(p.ms, ms);
+    p.dom = e;
+    const last = p.doms[p.doms.length - 1];
+    if (type === GUI_MOVE && last?.type === 'mousemove') p.doms[p.doms.length - 1] = e;
+    else p.doms.push(e);
   }
 
   function msIdleEvent(m: GuiMsg): void {
     if (m.msg !== GUI_E_WATCH) return;
     gui.tree.zavora()();
-    const ev = mouseQueue.shift();
+    const ev = msPending;
+    msPending = null;
     if (ev) guiSend(ev);
   }
 
@@ -1919,7 +1928,7 @@ export function runDungeonView(
     dialogDarkCheck(timerValue);
   }
 
-  type GameMsg = GuiMsg & { dom?: MouseEvent | KeyboardEvent };
+  type GameMsg = GuiMsg & { dom?: MouseEvent | KeyboardEvent; doms?: MouseEvent[] };
   let guiDepth = 0;
   const keyboardState = createKeyboardDevice();
 
@@ -1937,18 +1946,19 @@ export function runDungeonView(
   }
 
   function msClickerProc(m: GuiMsg): void {
-    const e = (m as GameMsg).dom;
-    if (!(e instanceof MouseEvent) || !m.ms) return;
-    const t = m.ms.eventType;
-    const behindSave = askSave !== null && askSaveBehind(askSave) && !messageBox;
-    if (t & (GUI_LPRESS | GUI_RPRESS | GUI_MPRESS)) {
-      if (behindSave) {
-        const pt = canvasPoint(e);
-        dispatchClick(e, pt.x, pt.y, [] as readonly ClkEntry<GameProc>[], {});
-      } else routeMouseDown(e);
-    } else if (t & (GUI_LRELEASE | GUI_RRELEASE | GUI_MRELEASE)) {
-      if (!behindSave) routeMouseUp(e);
-    } else if (t & GUI_MOVE) routeMouseMove(e);
+    const doms = (m as GameMsg).doms;
+    if (!doms || !m.ms) return;
+    for (const e of doms) {
+      const behindSave = askSave !== null && askSaveBehind(askSave) && !messageBox;
+      if (e.type === 'mousedown') {
+        if (behindSave) {
+          const pt = canvasPoint(e);
+          dispatchClick(e, pt.x, pt.y, [] as readonly ClkEntry<GameProc>[], {});
+        } else routeMouseDown(e);
+      } else if (e.type === 'mouseup') {
+        if (!behindSave) routeMouseUp(e);
+      } else routeMouseMove(e);
+    }
   }
 
   function updownScrollHoldProc(m: GuiMsg): void {
@@ -3965,7 +3975,7 @@ export function runDungeonView(
   function onMouseDown(e: MouseEvent): void {
     if (video || teleEffect || virSpin || liana) return;
     const type = e.button === 0 ? GUI_LPRESS : e.button === 2 ? GUI_RPRESS : GUI_MPRESS;
-    queueMouse({ msg: GUI_E_MOUSE, ms: msEventOf(e, type), dom: e });
+    queueMouse(e, type);
   }
 
   function routeMouseDown(e: MouseEvent): void {
@@ -4551,7 +4561,7 @@ export function runDungeonView(
   }
 
   function onMouseMove(e: MouseEvent): void {
-    queueMouse({ msg: GUI_E_MOUSE, ms: msEventOf(e, GUI_MOVE), dom: e });
+    queueMouse(e, GUI_MOVE);
   }
 
   function routeMouseMove(e: MouseEvent): void {
