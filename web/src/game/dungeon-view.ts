@@ -2138,12 +2138,11 @@ export function runDungeonView(
 
   function konec(): void {
     const t = (i: number) => scriptWorld?.systemTexts.get(i) ?? '';
+    const screen = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    unwireOverlay();
+    ctx.putImageData(screen, 0, 0);
     message([t(76), t(77), t(78)], t(118), 0, 1, (id) => {
-      if (id) {
-        unwireOverlay();
-        draw();
-        return;
-      }
+      if (id) return;
       dispose();
       resolveResult();
     });
