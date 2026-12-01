@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MA, MC, loadMacros, runMacros, textIndex, twoParms, type MacroHost } from './macros';
+import { afterPending, decodeLock, hasMacroAction, loadLevelParams, loadLevelTargets, MA, MC, loadMacros, musicTextIndexes, runMacros, sendActionParams, soundParams, textIndex, twoParms, type MacroHost } from './macros';
 
 function gen(action: number, flags: number, cancel = false, once = false): number[] {
   const b0 = action | (cancel ? 0x40 : 0) | (once ? 0x80 : 0);
@@ -71,6 +71,47 @@ describe('runMacros', () => {
     expect(h.log).toEqual([2]);
   });
 
+  it('waits for a video before running the rest of the list like ma_play_anim', async () => {
+    const t = loadMacros(file([[4, [text(MA.TEXTG, 1, 1), [...gen(MA.PLAYA, 1), ...new Array<number>(20).fill(0)], text(MA.TEXTG, 1, 2)]]]));
+    let release!: () => void;
+    const video = new Promise<void>((r) => (release = r));
+    const resumed: string[] = [];
+    const h = host({ resume: (run) => { resumed.push('in'); run(); resumed.push('out'); } });
+    h.exec = (a) => (a.action === MA.PLAYA ? (h.log.push(-MA.PLAYA), { wait: video }) : void h.log.push(textIndex(a)));
+    runMacros(t, new Uint8Array(t.count), 4, 1, h);
+    expect(h.log).toEqual([1, -MA.PLAYA]);
+    release();
+    await video;
+    await Promise.resolve();
+    expect(h.log).toEqual([1, -MA.PLAYA, 2]);
+    expect(resumed).toEqual(['in', 'out']);
+  });
+
+  it('runs the caller continuation after the video and the resumed list', async () => {
+    const t = loadMacros(file([[4, [[...gen(MA.PLAYA, 1), ...new Array<number>(20).fill(0)], text(MA.TEXTG, 1, 2)]]]));
+    let release!: () => void;
+    let video: Promise<void> | null = new Promise<void>((r) => (release = r)).then(() => {
+      video = null;
+    });
+    const h = host();
+    const wait = video;
+    h.exec = (a) => (a.action === MA.PLAYA ? (h.log.push(-MA.PLAYA), { wait }) : void h.log.push(textIndex(a)));
+    runMacros(t, new Uint8Array(t.count), 4, 1, h);
+    afterPending(() => video, () => h.log.push(99));
+    expect(h.log).toEqual([-MA.PLAYA]);
+    release();
+    await wait;
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(h.log).toEqual([-MA.PLAYA, 2, 99]);
+  });
+
+  it('runs the continuation at once without a video', () => {
+    const log: number[] = [];
+    afterPending(() => null, () => log.push(1));
+    expect(log).toEqual([1]);
+  });
+
   it('respects once and cancel', () => {
     const t = loadMacros(
       file([[4, [[...gen(MA.SOUND, 1, false, true)], gen(MA.GEN, 1, true), text(MA.TEXTG, 1, 7)]]]),
@@ -103,5 +144,75 @@ describe('runMacros', () => {
     runMacros(t, new Uint8Array(t.count), 4, 1, h);
     expect(h.log).toEqual([2]);
     expect(calls).toBe(1);
+  });
+});
+
+describe('macro payload readers', () => {
+  it('decodes SENDA, SOUND and LOADL payloads', () => {
+    const name = [...'x.map'].map((c) => c.charCodeAt(0));
+    const wav = [...'A.WAV'].map((c) => c.charCodeAt(0));
+    const t = loadMacros(
+      file([
+        [
+          4,
+          [
+            [...gen(MA.SENDA, 1), 0x1e, ...i16(233), ...i16(1), ...i16(1), 3],
+            [...gen(MA.SOUND, 1), 5, 100, 17, ...i16(11025), ...u32(1), ...u32(2), ...u32(3), ...wav, 0, 0, 0, 0, 0, 0, 0],
+            [...gen(MA.LOADL, 2), ...i16(53), 1, ...name, 0],
+          ],
+        ],
+      ]),
+    );
+    const [s, snd, l] = t.records.get(4)!;
+    expect(sendActionParams(s!)).toEqual({ changeBits: 0x1e, sector: 233, side: 1, action: 1, delay: 3 });
+    expect(soundParams(snd!)).toEqual({ bit16: 5, volume: 100, soundid: 17, freq: 11025, startLoop: 1, endLoop: 2, offset: 3, filename: 'A.WAV' });
+    expect(loadLevelParams(l!)).toEqual({ startPos: 53, dir: 1, name: 'x.map' });
+  });
+});
+
+describe('decodeLock', () => {
+  it('matches the code against the tail of the typed keys', () => {
+    const mem = new Uint8Array(8);
+    const code = [0x31, 0x32, 0x33, 0, 0, 0, 0, 0];
+    expect(decodeLock(mem, 0x31, code)).toBe(true);
+    expect(decodeLock(mem, 0x32, code)).toBe(true);
+    expect(decodeLock(mem, 0x33, code)).toBe(false);
+    expect(decodeLock(mem, 0x33, code)).toBe(true);
+  });
+
+  it('an empty code always cancels', () => {
+    expect(decodeLock(new Uint8Array(8), 0x31, [0, 0, 0, 0, 0, 0, 0, 0])).toBe(true);
+  });
+});
+
+describe('runMacros IFACT', () => {
+  it('compares against the last send action captured when the run started', () => {
+    const t = loadMacros(file([[4, [twop(MA.IFACT, 1, 4, 2), text(MA.TEXTG, 1, 1), text(MA.TEXTG, 1, 2)]]]));
+    const h = host({ lastSendAction: 3 });
+    runMacros(t, new Uint8Array(t.count), 4, 1, h);
+    expect(h.log).toEqual([2]);
+  });
+});
+
+describe('music prefetch helpers', () => {
+  it('lists the level texts MA_MUSIC can request and finds MA_ENDGM', () => {
+    const t = loadMacros(
+      file([
+        [9, [text(MA.MUSIC, MC.TOUCHSUC, 12), text(MA.TEXTG, MC.TOUCHSUC, 5)]],
+        [17, [text(MA.MUSIC, MC.EXIT, 12), text(MA.MUSIC, MC.EXIT, 14), gen(MA.ENDGM, MC.EXIT)]],
+      ]),
+    );
+    expect(musicTextIndexes(t)).toEqual([12, 14]);
+    expect(hasMacroAction(t, MA.ENDGM)).toBe(true);
+    expect(hasMacroAction(t, MA.PLAYA)).toBe(false);
+  });
+});
+
+describe('loadLevelTargets', () => {
+  it('lists every map an MA_LOADL of the table can enter, once', () => {
+    const loadl = (flags: number, name: string) => [...gen(MA.LOADL, flags), ...i16(5), 1, ...[...name.padEnd(13, '\0')].map((c) => c.charCodeAt(0))];
+    const t = loadMacros(file([[9, [loadl(MC.EXIT, 'lespred.map'), text(MA.TEXTG, MC.EXIT, 3)]], [12, [loadl(MC.PASSSUC, 'LESPRED.MAP'), loadl(MC.EXIT, 'HRAD.MAP')]]]));
+    expect(loadLevelTargets(t)).toEqual(['LESPRED.MAP', 'HRAD.MAP']);
+    expect(loadLevelTargets(loadMacros(file([])))).toEqual([]);
   });
 });

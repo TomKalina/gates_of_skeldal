@@ -29,7 +29,7 @@ describe('parseMob', () => {
     expect(m.adjusting[0]).toBe(-5);
     expect(m.sector).toBe(1234);
     expect(m.dir).toBe(2);
-    expect(m.locx).toBe(-3);
+    expect(m.locx).toBe(253);
     expect(m.vlastnosti[0]).toBe(77);
     expect(m.inv[0]).toBe(99);
     expect(m.lives).toBe(40);

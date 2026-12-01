@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseEncFile } from './enc-file';
+import { parseEncFile, parseStringList } from './enc-file';
 
 // Builds a synthetic .ENC buffer: applies the *forward* running-sum
 // cipher (the inverse of enc-file.ts's decode step) to raw Kamenický-
@@ -45,5 +45,14 @@ describe('parseEncFile', () => {
     // real LESPRED.ENC/SKRETI.ENC decode in the codebase's own history).
     const buffer = encodeEnc([...bytes('4 '), 0xa0, ...bytes('no'), 0x9d, 0x0d, 0x0a, ...bytes('-1'), 0x0d, 0x0a]);
     expect(parseEncFile(buffer).get(4)).toBe('ánoÝ');
+  });
+});
+
+describe('parseStringList', () => {
+  it('parses plain load_string_list_ex text like INTRO.TXT', () => {
+    const list = parseStringList('331 |\r\n332 Nádherná|druhá  \r\n-1\r\n400 x');
+    expect(list.get(331)).toBe('\n');
+    expect(list.get(332)).toBe('Nádherná\ndruhá');
+    expect(list.has(400)).toBe(false);
   });
 });

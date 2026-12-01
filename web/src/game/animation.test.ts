@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { A_OPEN_CLOSE, SD_PLAY_IMPS, SD_PRIM_ANIM, SD_PRIM_FORV, SD_PRIM_GAB, SD_SEC_FORV, SD_SEC_GAB, toggleDoor, type DungeonMap, type MapSide } from '../formats/map-file';
+import { A_OPEN_CLOSE, flagMapOf, SD_PLAY_IMPS, SD_PRIM_ANIM, SD_PRIM_FORV, SD_PRIM_GAB, SD_SEC_ANIM, SD_SEC_FORV, SD_SEC_GAB, toggleDoor, type DungeonMap, type MapSide } from '../formats/map-file';
 import { stepAllAnimations, stepSide } from './animation';
+import { MC } from './macros';
 
 // A door like the real sector 14/15 one: prim unused (pk=0), sec is a
 // 7-frame sequence (sk=7) starting closed (sj=0), SD_PLAY_IMPS set.
@@ -46,42 +47,48 @@ describe('stepSide — one-shot (door) animation', () => {
     expect(side.secAnim >> 4).toBe(2);
   });
 
-  it('clamps at the frame count (fully open) and clears SD_PLAY_IMPS exactly on that step', () => {
+  const PASS_MASK = SD_PLAY_IMPS << 24;
+
+  it('applies the flag_map byte when the door reaches the open frame', () => {
     const side = closedDoor();
     const map = singleSideMap(side);
-    toggleDoor(map, 0, 0);
-    // 7 steps: secAnim goes 0->1->2->3->4->5->6->7. Stays blocked (SD_PLAY_IMPS
-    // set) for all of them except the very last, which reaches the frame
-    // count (7) and is where passability actually flips.
+    toggleDoor(map, 0, 0, PASS_MASK);
     for (let i = 0; i < 7; i++) {
       expect(side.flags & SD_PLAY_IMPS).toBe(SD_PLAY_IMPS);
-      stepSide(side);
+      stepSide(side, flagMapOf(map)[0]);
     }
     expect(side.secAnim >> 4).toBe(7);
     expect(side.flags & SD_PLAY_IMPS).toBe(0);
-
-    // Further steps stay clamped, not overshooting.
-    expect(stepSide(side)).toBe(false);
+    expect(stepSide(side, flagMapOf(map)[0])).toBe(false);
     expect(side.secAnim >> 4).toBe(7);
   });
 
-  it('reversing direction after fully opening steps back down and re-blocks on reaching 0', () => {
+  it('blocks again on the first closing step, like calc_animations', () => {
     const side = closedDoor();
     const map = singleSideMap(side);
-    toggleDoor(map, 0, 0); // opening
-    for (let i = 0; i < 7; i++) stepSide(side);
-    expect(side.secAnim >> 4).toBe(7);
-    expect(side.flags & SD_PLAY_IMPS).toBe(0); // fully open, passable
+    toggleDoor(map, 0, 0, PASS_MASK);
+    for (let i = 0; i < 7; i++) stepSide(side, flagMapOf(map)[0]);
+    toggleDoor(map, 0, 0, PASS_MASK);
+    expect(side.flags & SD_PLAY_IMPS).toBe(0);
+    stepSide(side, flagMapOf(map)[0]);
+    expect(side.secAnim >> 4).toBe(6);
+    expect(side.flags & SD_PLAY_IMPS).toBe(SD_PLAY_IMPS);
+  });
 
-    toggleDoor(map, 0, 0); // reverse: now closing
-    expect(side.flags & SD_PLAY_IMPS).toBe(0); // still passable, hasn't moved yet
-    for (let i = 0; i < 6; i++) {
-      stepSide(side);
-      expect(side.flags & SD_PLAY_IMPS).toBe(0); // still passable until fully closed
-    }
-    expect(side.secAnim >> 4).toBe(1);
-    stepSide(side);
-    expect(side.secAnim >> 4).toBe(0);
+  it('opens a side animated on the primary channel, such as a curtain', () => {
+    const side: MapSide = { prim: 3, sec: 0, oblouk: 0, sectorTag: 0, sideTag: 0, flags: SD_PLAY_IMPS, primAnim: 3, secAnim: 0, action: A_OPEN_CLOSE };
+    const map = singleSideMap(side);
+    toggleDoor(map, 0, 0, PASS_MASK);
+    for (let i = 0; i < 3; i++) stepSide(side, flagMapOf(map)[0]);
+    expect(side.primAnim >> 4).toBe(3);
+    expect(side.flags & SD_PLAY_IMPS).toBe(0);
+  });
+
+  it('keeps the flags when the trigger carries no flag mask', () => {
+    const side = closedDoor();
+    const map = singleSideMap(side);
+    toggleDoor(map, 0, 0);
+    for (let i = 0; i < 7; i++) stepSide(side, flagMapOf(map)[0]);
     expect(side.flags & SD_PLAY_IMPS).toBe(SD_PLAY_IMPS);
   });
 
@@ -136,5 +143,44 @@ describe('stepAllAnimations', () => {
   it('reports false once every side has settled (no more frames to advance)', () => {
     const map = singleSideMap(blankSide());
     expect(stepAllAnimations(map)).toBe(false);
+  });
+});
+
+describe('stepAllAnimations macro triggers', () => {
+  function blankSide(): MapSide {
+    return { prim: 0, sec: 0, oblouk: 0, sectorTag: 0, sideTag: 0, flags: 0, primAnim: 0, secAnim: 0, action: 0 };
+  }
+
+  it('fires MC_ANIM with MC_OPENDOOR on the last primary frame', () => {
+    const door: MapSide = { ...blankSide(), prim: 1, primAnim: 2, flags: SD_PRIM_FORV };
+    const map: DungeonMap = { ...singleSideMap(door), sides: [door, blankSide(), blankSide(), blankSide()] };
+    const calls: number[] = [];
+    stepAllAnimations(map, (side, flags) => calls.push(side, flags));
+    stepAllAnimations(map, (side, flags) => calls.push(side, flags));
+    stepAllAnimations(map, (side, flags) => calls.push(side, flags));
+    expect(calls).toEqual([0, MC.ANIM | MC.ANIM2, 0, MC.ANIM | MC.OPENDOOR]);
+  });
+
+  it('fires MC_CLOSEDOOR for secondary-only doors', () => {
+    const door = closedDoor();
+    const map: DungeonMap = { ...singleSideMap(door), sides: [door, blankSide(), blankSide(), blankSide()] };
+    toggleDoor(map, 0, 0);
+    const calls: number[] = [];
+    stepAllAnimations(map, (side, flags) => calls.push(side, flags));
+    expect(calls).toEqual([0, MC.ANIM | MC.ANIM2 | MC.CLOSEDOOR]);
+  });
+});
+
+describe('stepSide — macro order', () => {
+  it('fires the primary macro before the secondary channel steps, like calc_animations', () => {
+    const side: MapSide = { prim: 0, sec: 0, oblouk: 0, sectorTag: 0, sideTag: 0, flags: SD_PRIM_FORV | SD_SEC_ANIM | SD_SEC_FORV, primAnim: 3, secAnim: 0x13, action: 0 };
+    const seen: number[] = [];
+    stepSide(side, undefined, () => {
+      seen.push(side.primAnim, side.secAnim);
+      side.flags &= ~SD_SEC_FORV;
+    });
+    expect(seen).toEqual([3, 0x13]);
+    expect(side.primAnim).toBe(0x13);
+    expect(side.secAnim).toBe(0x03);
   });
 });

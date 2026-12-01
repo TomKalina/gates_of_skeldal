@@ -42,7 +42,22 @@ function buildKamenickyToWindows1250Table(): Uint8Array {
 }
 const KAMENICKY_TABLE = buildKamenickyToWindows1250Table();
 
-function decodeRunningSumCipher(bytes: Uint8Array): Uint8Array {
+let unicodeToKamenickyTable: Map<string, number> | undefined;
+
+export function unicodeToKamenicky(text: string): Uint8Array {
+  if (!unicodeToKamenickyTable) {
+    unicodeToKamenickyTable = new Map();
+    const decoder = new TextDecoder('windows-1250');
+    for (let code = 0; code < 0x80; code++) unicodeToKamenickyTable.set(String.fromCharCode(code), code);
+    for (const [kamenicky, windows] of KAMENICKY_TO_WINDOWS_1250) unicodeToKamenickyTable.set(decoder.decode(new Uint8Array([windows])), kamenicky);
+  }
+  const out = new Uint8Array(text.length);
+  let n = 0;
+  for (const ch of text) out[n++] = unicodeToKamenickyTable.get(ch) ?? 0x3f;
+  return out.subarray(0, n);
+}
+
+export function decodeRunningSumCipher(bytes: Uint8Array): Uint8Array {
   const out = new Uint8Array(bytes.length);
   let last = 0;
   for (let i = 0; i < bytes.length; i++) {
@@ -52,7 +67,18 @@ function decodeRunningSumCipher(bytes: Uint8Array): Uint8Array {
   return out;
 }
 
-function kamenickyToUnicode(bytes: Uint8Array): string {
+let windowsToKamenickyTable: Uint8Array | undefined;
+
+export function windows2kamenikChr(c: number): number {
+  if (!windowsToKamenickyTable) {
+    windowsToKamenickyTable = new Uint8Array(256);
+    for (let i = 0; i < 256; i++) windowsToKamenickyTable[i] = i;
+    for (const [kamenicky, windows] of KAMENICKY_TO_WINDOWS_1250) windowsToKamenickyTable[windows] = kamenicky;
+  }
+  return windowsToKamenickyTable[c & 255]!;
+}
+
+export function kamenickyToUnicode(bytes: Uint8Array): string {
   const windows1250 = new Uint8Array(bytes.length);
   for (let i = 0; i < bytes.length; i++) windows1250[i] = KAMENICKY_TABLE[bytes[i]!]!;
   return new TextDecoder('windows-1250').decode(windows1250);
@@ -61,8 +87,10 @@ function kamenickyToUnicode(bytes: Uint8Array): string {
 const ENTRY_LINE = /^(-?\d+)\s*(.*)$/;
 
 export function parseEncFile(buffer: ArrayBuffer): ReadonlyMap<number, string> {
-  const decoded = decodeRunningSumCipher(new Uint8Array(buffer));
-  const text = kamenickyToUnicode(decoded);
+  return parseStringList(kamenickyToUnicode(decodeRunningSumCipher(new Uint8Array(buffer))));
+}
+
+export function parseStringList(text: string): ReadonlyMap<number, string> {
   const entries = new Map<number, string>();
 
   for (const rawLine of text.split(/\r\n|\r|\n/)) {

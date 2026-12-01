@@ -9,16 +9,27 @@ import {
   createEmptyRoster,
   firstEmptySlot,
   isPartyReady,
+  MAX_PARTY_SIZE,
   spendBonusPoint,
-  validateCharacterName,
+  finishGenerator,
   withMember,
   type Character,
   type PartyRoster,
   type PrimaryStat,
 } from './party';
-import { canvasRectToClientRect, clientToCanvasPoint } from '../platform/canvas-transform';
+import { clientToCanvasPoint } from '../platform/canvas-transform';
+import { typeTextKey, typeTextStart } from '../gui/type-text';
 import { faceThumbnail as sharedFaceThumbnail, imageDataToCanvas } from './portraits';
 import { hotspotAt, type HotspotMask } from '../gui/hotspot-mask';
+import { drawAlignedText, drawBitmapText, fontColors, rgb555, textWidth, transBar, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
+import { drawPartyBar, PARTY_SLOT, type PartyBarMember } from './party-bar';
+import { deviceKeyCode, domMsEvent, mouseEventType, sendGuiKey, sendGuiMouse } from '../gui/dom-input';
+import { Gui, MS_EVENT_MOUSE_MOVE } from '../gui/gui';
+import { message } from './interfac-gui';
+import type { IndexedImage } from '../gui/primitives';
+import { effectShow } from '../gui/effect-show';
+import { drawStatsSheet, plusButtonRects } from './chargen-sheet';
+import { H_MS_DEFAULT, H_MS_WHO, mouseSetDefault } from '../platform/mouse-cursor';
 
 // chargen.c displays its 8 portraits in this file-index order (poradi[]) —
 // see party.ts's PORTRAIT_DISPLAY_ORDER comment for why this isn't 0..7.
@@ -30,14 +41,9 @@ const FACE_GRID = { x: 294, y: 35, step: 40, hitWidth: 27, height: 37 };
 const WHEEL_RECT = { x: 344, y: 114, width: 236, height: 243 };
 const PEARL_CENTER = { x: 455, y: 234 };
 const PANEL = { x: 0, y: 378, width: 640, height: 102 };
-// chargen.c's edit_name() calls add_task(16384, type_text_v2,
-// postavy[cur_edited].jmeno, 120, 2, 104, ...), but the black field actually
-// drawn in the topbar art is a different rect — measured by decoding
-// TOPBAR_P.PCX directly and scanning for the black box's exact pixel
-// bounds (not estimated from a screenshot): x:[117,226] (width 110),
-// spanning the full 16px bar height.
-const NAME_INPUT_RECT = { x: 117, y: 0, width: 110, height: 16 };
 
+const NAME_MAX_SIZE = 104;
+const NAME_MAX_CHARS = 14;
 const BUTTON_HEIGHT = 18;
 const BUTTONS_X = 520;
 // Labels and stacked order match the real b_texty[0..3] captured from a
@@ -79,6 +85,8 @@ const ROSTER_NAME_STRIP_GAP = 2;
 // from the reference screenshots since it always reads full).
 const ROSTER_BAR = { x: 113, y: 389, width: 4, height: 75 };
 
+const CHARMIN = 3;
+const CHARMAX = 3;
 const DEFAULT_ANGLE = 315;
 const DEFAULT_RADIUS = 0;
 
@@ -100,7 +108,45 @@ export interface CharacterCreationAssets {
   // CHARGENM.PCX's raw palette-index data (see gui/hotspot-mask.ts) — the
   // real per-pixel button hit-test. Falls back to BUTTONS' rects if missing.
   hotspotMask?: HotspotMask;
+  pearlMask?: HotspotMask;
+  desk?: ImageData;
+  okno?: ImageData;
+  faces?: ReadonlyMap<number, ImageData>;
+  buttonPanel?: ImageData;
+  buttonPanelDisabled?: ImageData;
+  fonts?: ChargenFonts;
+  texts?: ReadonlyMap<number, string>;
+  bold?: BitmapFont;
+  wintxtr?: IndexedImage;
+  muteAllTracks?: () => void;
 }
+
+export interface ChargenFonts {
+  tiny: BitmapFont;
+  font6: BitmapFont;
+  font7: BitmapFont;
+  litt: BitmapFont;
+  symbols: BitmapFont;
+}
+
+const NAME_FIELD = { x: 120, y: 2, width: 105, height: 15 };
+const NAME_COLORS = fontColors(rgb555(31, 31, 0));
+const TOPBAR_COLORS: FontColors = [0, rgb555(22, 14, 4), rgb555(24, 16, 6), rgb555(25, 17, 7), 0, 0, 0];
+const BUTTON_ON_COLORS: FontColors = [0, rgb555(31, 27, 4), rgb555(30, 26, 4), rgb555(29, 25, 4), 0, 0, 0];
+const BUTTON_OFF_COLORS: FontColors = [0, rgb555(10, 10, 10), rgb555(10, 10, 10), rgb555(10, 10, 10), 0, 0, 0];
+const BUTTON_PANEL = { x: 520, y: 378 };
+const BUTTON_DISABLED_ORIGIN = { x: 524, y: 392 };
+const BUTTON_ROWS = [
+  { y: 0, height: 18 },
+  { y: 18, height: 20 },
+  { y: 37, height: 20 },
+  { y: 55, height: 21 },
+];
+const CHARGEN_BAR_FILL = { lives: 1, stamina: 0, mana: 0 };
+const ERROR_BAR = { y: 362, height: 16, textX: 10, textY: 364 };
+const TEXT_NAME_REQUIRED = 'Tvá postava by se měla nějak jmenovat! Napiš její jméno na klávesnici.';
+const TEXT_RESET_ALL = 'Opravdu si přeješ vymazat navolené postavy a začít znovu?';
+const TEXT_BACK_TO_MENU = 'Opravdu si přeješ vrátit se do úvodní nabídky? Volba "ano" navíc vymaže všechny nadefinované postavy!';
 
 export interface CharacterCreationHandle {
   result: Promise<Character[] | null>;
@@ -133,50 +179,45 @@ function faceThumbnail(assets: CharacterCreationAssets, portraitIndex: number): 
   return sharedFaceThumbnail(assets.deskPanel, portraitIndex);
 }
 
-// TS counterpart of chargen.c's enter_generator(): pick a portrait, drag the
-// "pearl" around the attribute wheel to pick a stat-range archetype, name the
-// character, allocate bonus points on a stat-review screen, and repeat until
-// the party (up to MAX_PARTY_SIZE) is ready. Rebuilt against reference
-// screenshots of the real game — see docs/port-graph.md for exactly what's
-// still simplified (no per-pixel button masks, native <input>/confirm()
-// instead of the real GUI toolkit; equipment/food/water/resistance are
-// rendered as the fixed values a fresh level-1 character always has, not
-// modeled per-character state, since there's no inventory or game-clock
-// system yet).
+export function redrawSvitekDisables(roster: PartyRoster, bonus: number, delMode: boolean, current: number): number {
+  if (bonus !== 0) return current;
+  let mode = 7;
+  if (roster[CHARMIN - 1]) mode &= ~2;
+  if (!roster[CHARMAX - 1]) mode &= ~1;
+  if (!delMode) mode &= ~4;
+  return mode;
+}
+
 export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: CharacterCreationAssets = {}): CharacterCreationHandle {
   const canvas = ctx.canvas;
-  const root = canvas.parentElement;
-  if (!root) throw new Error('canvas must be attached to a parent element');
 
   let roster: PartyRoster = createEmptyRoster();
   let mode: 'select' | 'review' = 'select';
   let selectedPortrait: number | null = null;
-  let pendingCharacter: Character | null = null;
   let angleDeg = DEFAULT_ANGLE;
   let radius = DEFAULT_RADIUS;
   let dragging = false;
   let statusText = '';
+  let curEdited = 0;
+  let bDisables = 0x7;
+  let delMode = false;
+  let wasEnter = false;
+  let saveValues = Array.from({ length: MAX_PARTY_SIZE }, () => ({ angle: 0, radius: 0 }));
+  const gui = new Gui(ctx);
+  let box = false;
+  let disposed = false;
+  const texty = (n: number, fallback = ''): string => assets.texts?.get(n) ?? fallback;
+
+  function edited(): Character | null {
+    return mode === 'review' ? (roster[curEdited] ?? null) : null;
+  }
 
   let resolveResult!: (value: Character[] | null) => void;
   const result = new Promise<Character[] | null>((resolve) => {
     resolveResult = resolve;
   });
 
-  const nameInput = document.createElement('input');
-  nameInput.type = 'text';
-  nameInput.maxLength = 20;
-  nameInput.style.position = 'absolute';
-  nameInput.style.font = '11px monospace';
-  nameInput.style.padding = '0 2px';
-  // Reference shows the name field as a solid black box with bright yellow
-  // bitmap-font text and a blinking underscore cursor; a native <input>'s
-  // caret is a plain vertical bar and can't reproduce the underscore look,
-  // but background/text/caret color should still match.
-  nameInput.style.background = '#000';
-  nameInput.style.color = '#eee84c';
-  nameInput.style.border = 'none';
-  nameInput.style.caretColor = '#eee84c';
-  root.appendChild(nameInput);
+  let nameEdit = typeTextStart('');
 
   function currentRanges(): AttributeRanges {
     return computeAttributeRanges(angleDeg, radius);
@@ -187,14 +228,6 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     for (const member of roster) if (member) used.add(member.portraitIndex);
     if (selectedPortrait !== null) used.add(selectedPortrait);
     return used;
-  }
-
-  function positionNameInput(): void {
-    const rect = canvasRectToClientRect(canvas, NAME_INPUT_RECT.x, NAME_INPUT_RECT.y, NAME_INPUT_RECT.width, NAME_INPUT_RECT.height);
-    nameInput.style.left = `${rect.left}px`;
-    nameInput.style.top = `${rect.top}px`;
-    nameInput.style.width = `${rect.width}px`;
-    nameInput.style.height = `${rect.height}px`;
   }
 
   // The reference never changes the button frame/border color by state —
@@ -230,10 +263,59 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     // shows these as ranges, not the pending character's exact rolled
     // stats — those only appear in the parchment stat sheet.
     const ranges = currentRanges();
-    ctx.fillText(`SÍLA: ${ranges.strengthLow}-${ranges.strengthHigh}`, 230, 2);
-    ctx.fillText(`U.MAG: ${ranges.magicLow}-${ranges.magicHigh}`, 330, 2);
-    ctx.fillText(`POHYB: ${ranges.speedLow}-${ranges.speedHigh}`, 430, 2);
-    ctx.fillText(`OBRAT: ${ranges.dexterityLow}-${ranges.dexterityHigh}`, 530, 2);
+    const range = (n: number, fallback: string, low: number, high: number): string => {
+      const v = [low, high];
+      let k = 0;
+      return texty(n, fallback).replace(/%d/g, () => String(v[k++] ?? 0));
+    };
+    const labels: [string, number][] = [
+      [range(2, 'SÍLA: %d-%d', ranges.strengthLow, ranges.strengthHigh), 230],
+      [range(3, 'U.MAG: %d-%d', ranges.magicLow, ranges.magicHigh), 330],
+      [range(4, 'POHYB: %d-%d', ranges.speedLow, ranges.speedHigh), 430],
+      [range(5, 'OBRAT: %d-%d', ranges.dexterityLow, ranges.dexterityHigh), 530],
+    ];
+    const fonts = assets.fonts;
+    for (const [text, x] of labels) {
+      if (fonts) drawBitmapText(ctx, fonts.tiny, text, x, 2, TOPBAR_COLORS);
+      else ctx.fillText(text, x, 2);
+    }
+    if (fonts) drawNameField(fonts.font6);
+  }
+
+  function drawNameField(font: BitmapFont): void {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(NAME_FIELD.x, NAME_FIELD.y, NAME_FIELD.width, NAME_FIELD.height);
+    const text = nameEdit.text;
+    drawBitmapText(ctx, font, text, NAME_FIELD.x, NAME_FIELD.y, NAME_COLORS);
+    const cursor = nameEdit.pos;
+    drawBitmapText(ctx, font, '_', NAME_FIELD.x + textWidth(font, text.slice(0, cursor)), NAME_FIELD.y + 3, NAME_COLORS);
+  }
+
+  function drawPearl(pearl: ImageData, mask: HotspotMask, x: number, y: number): void {
+    const under = ctx.getImageData(x, y, mask.width, mask.height);
+    for (let i = 0; i < mask.width * mask.height; i++) {
+      const index = mask.indices[i]!;
+      if (index === 0) continue;
+      const at = i * 4;
+      if (index < 128) {
+        under.data[at] = pearl.data[at]!;
+        under.data[at + 1] = pearl.data[at + 1]!;
+        under.data[at + 2] = pearl.data[at + 2]!;
+      } else {
+        for (let c = 0; c < 3; c++) {
+          const v = ((under.data[at + c]! >> 3) & 30) >> 1;
+          under.data[at + c] = (v << 3) | (v >> 2);
+        }
+      }
+    }
+    ctx.putImageData(under, x, y);
+  }
+
+  function pearlRect(): { x: number; y: number; width: number; height: number } {
+    const width = assets.pearl?.width ?? 12;
+    const height = assets.pearl?.height ?? 12;
+    const offset = pearlOffsetFromAngle(angleDeg, radius);
+    return { x: PEARL_CENTER.x + offset.dx - (width >> 1), y: PEARL_CENTER.y + offset.dy - (height >> 1), width, height };
   }
 
   function drawSelectPage(): void {
@@ -246,7 +328,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     const used = usedPortraitSet();
     ctx.fillStyle = 'rgba(0,0,0,0.55)';
     PORTRAIT_DISPLAY_ORDER.forEach((portrait, slot) => {
-      if (used.has(portrait) && portrait !== selectedPortrait) {
+      if (used.has(portrait)) {
         ctx.fillRect(FACE_GRID.x + slot * FACE_GRID.step, FACE_GRID.y, FACE_GRID.hitWidth, FACE_GRID.height);
       }
     });
@@ -258,7 +340,10 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     const pearlOffset = pearlOffsetFromAngle(angleDeg, radius);
     const pearlX = PEARL_CENTER.x + pearlOffset.dx;
     const pearlY = PEARL_CENTER.y + pearlOffset.dy;
-    if (assets.pearl) {
+    if (assets.pearl && assets.pearlMask) {
+      const rect = pearlRect();
+      drawPearl(assets.pearl, assets.pearlMask, rect.x, rect.y);
+    } else if (assets.pearl) {
       // drawImage, not putImageData — the pearl's colorkey-punched corners
       // need to composite over the wheel art already drawn, not overwrite it.
       ctx.drawImage(
@@ -362,7 +447,11 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
   // compute it from yet.
   function drawReviewPage(character: Character): void {
     if (assets.svitek) ctx.putImageData(assets.svitek, DESK.x, DESK.y);
-    else {
+    if (assets.fonts) {
+      drawStatsSheet(ctx, { text: assets.fonts.font7, symbols: assets.fonts.symbols, ...(assets.texts ? { texts: assets.texts } : {}) }, character);
+      return;
+    }
+    if (!assets.svitek) {
       ctx.strokeStyle = '#665';
       ctx.strokeRect(DESK.x, DESK.y, DESK.width, DESK.height);
     }
@@ -472,6 +561,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
   }
 
   function bonusButtonRects(character: Character): Partial<Record<PrimaryStat, { x: number; y: number; width: number; height: number }>> {
+    if (assets.fonts) return plusButtonRects({ text: assets.fonts.font7, symbols: assets.fonts.symbols, ...(assets.texts ? { texts: assets.texts } : {}) }, character);
     const rects: Partial<Record<PrimaryStat, { x: number; y: number; width: number; height: number }>> = {};
     for (const row of computeLeftRows(character)) {
       if (row.stat) rects[row.stat] = bonusButtonRect(row);
@@ -508,7 +598,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     ctx.fillStyle = '#eee';
     ctx.font = '11px monospace';
     ctx.textBaseline = 'top';
-    ctx.fillText(String(pendingCharacter?.level ?? 1), boxX + 3, boxY + ROSTER_PORTRAIT_HEIGHT - 11);
+    ctx.fillText(String(edited()?.level ?? 1), boxX + 3, boxY + ROSTER_PORTRAIT_HEIGHT - 11);
 
     // Name strip: a separate bordered sub-panel below the portrait, not
     // overlaid on it.
@@ -521,7 +611,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     ctx.fillStyle = '#ccc';
     ctx.font = '11px monospace';
     ctx.textAlign = 'center';
-    ctx.fillText(nameInput.value.slice(0, 10), boxX + ROSTER_BOX.width / 2, stripY + 2);
+    ctx.fillText(nameEdit.buffer.slice(0, 10), boxX + ROSTER_BOX.width / 2, stripY + 2);
     ctx.textAlign = 'left';
   }
 
@@ -541,25 +631,30 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
       ctx.strokeRect(ARCH.x, ARCH.y, ARCH.width, ARCH.height);
     }
 
-    const bodySprite = selectedPortrait !== null ? assets.bodySprites?.get(selectedPortrait) : undefined;
+    const shown = mode === 'review' ? (edited()?.portraitIndex ?? null) : selectedPortrait;
+    const bodySprite = shown !== null ? assets.bodySprites?.get(shown) : undefined;
     if (bodySprite) {
       ctx.drawImage(imageDataToCanvas(bodySprite), 70, 328 - bodySprite.height);
     }
 
+    const sheet = edited();
     if (mode === 'select') drawSelectPage();
-    else if (pendingCharacter) drawReviewPage(pendingCharacter);
+    else if (sheet) drawReviewPage(sheet);
 
     drawTopbar();
 
+    if (assets.desk && assets.okno) {
+      drawPartyBar(ctx, { desk: assets.desk, okno: assets.okno, faces: assets.faces, nameFont: assets.fonts?.litt }, partyBarMembers());
+    } else {
     ctx.fillStyle = '#111';
     ctx.fillRect(PANEL.x, PANEL.y, PANEL.width, PANEL.height);
-    // The reference renders this whole strip as carved-stone panel art (a
-    // chain-and-skull column left of the portrait box, rope/carving around
-    // it, a separate frame around "Vše znovu") — there's no asset hook for
-    // that yet in CharacterCreationAssets, so it stays a flat fill.
     drawRosterBox();
+    }
 
-    if (statusText) {
+    if (statusText && assets.fonts) {
+      transBar(ctx, 0, ERROR_BAR.y, canvas.width, ERROR_BAR.height, 0);
+      drawBitmapText(ctx, assets.fonts.font6, statusText, ERROR_BAR.textX, ERROR_BAR.textY, NAME_COLORS);
+    } else if (statusText) {
       ctx.fillStyle = '#ff8080';
       ctx.font = '12px monospace';
       ctx.fillText(statusText, ROSTER_BOX.x + ROSTER_BOX.width + 10, PANEL.y + PANEL.height - 14);
@@ -573,127 +668,228 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     // needed to click it. (One reference screenshot happens to show it gray
     // in review mode, but that shouldn't take priority over the flow
     // actually being usable in this port's interaction model.)
-    const canAccept = mode === 'select' ? selectedPortrait !== null && validateCharacterName(nameInput.value) : true;
-    const canStart = mode === 'select' && isPartyReady(roster);
+    const canAccept = !(bDisables & 1);
+    const canStart = !(bDisables & 2);
     // Same affordance issue as Přijmout above: eraseCurrent() only ever
     // does anything in review mode (discards the current roll, back to
     // select), so it must read as clickable there too.
-    const canErase = mode === 'review';
-    drawButton(BUTTONS.accept, canAccept);
-    drawButton(BUTTONS.start, canStart);
-    drawButton(BUTTONS.erase, canErase);
-    drawButton(BUTTONS.resetAll, true);
+    const canErase = !(bDisables & 4);
+    drawButtons([canAccept, canStart, canErase, true]);
+    if (box) gui.paint('C');
+  }
 
-    // The reference keeps the typed name visible in the topbar on the
-    // review/stat-sheet page too (e.g. "Sir Rogen_") — it's never hidden.
-    positionNameInput();
+  function barSlots(): number[] {
+    const slots: number[] = [];
+    for (let i = 0; i < roster.length; i++) if (roster[i] || (mode === 'select' && i === curEdited)) slots.push(i);
+    return slots;
+  }
+
+  function partyBarMembers(): PartyBarMember[] {
+    return barSlots().map((i) => {
+      const m = roster[i];
+      if (m && !(mode === 'select' && i === curEdited)) return { name: m.name, portraitIndex: m.portraitIndex, group: 1, fill: CHARGEN_BAR_FILL };
+      return { name: nameEdit.buffer, portraitIndex: selectedPortrait ?? -1, group: 1, fill: CHARGEN_BAR_FILL };
+    });
+  }
+
+  function drawButtons(enabled: readonly boolean[]): void {
+    const panel = assets.buttonPanel;
+    const font = assets.fonts?.tiny;
+    if (!panel || !font) {
+      CHARGENM_BUTTON_ORDER.forEach((key, i) => drawButton(BUTTONS[key], enabled[i]!));
+      return;
+    }
+    ctx.drawImage(imageDataToCanvas(panel), BUTTON_PANEL.x, BUTTON_PANEL.y);
+    CHARGENM_BUTTON_ORDER.forEach((key, i) => {
+      const row = BUTTON_ROWS[i]!;
+      const on = enabled[i]!;
+      if (!on && assets.buttonPanelDisabled) {
+        const source = imageDataToCanvas(assets.buttonPanelDisabled);
+        ctx.drawImage(source, 0, row.y, source.width, row.height, BUTTON_DISABLED_ORIGIN.x, BUTTON_DISABLED_ORIGIN.y + row.y, source.width, row.height);
+      }
+      drawAlignedText(ctx, font, texty(170 + i, BUTTONS[key].label), BUTTON_PANEL.x + 50, BUTTON_PANEL.y + 27 + i * 19, 1, 2, on ? BUTTON_ON_COLORS : BUTTON_OFF_COLORS);
+    });
   }
 
   function selectPortraitAtSlot(slot: number): void {
     if (mode !== 'select') return;
     const portrait = PORTRAIT_DISPLAY_ORDER[slot];
     if (portrait === undefined) return;
-    if (usedPortraitSet().has(portrait) && portrait !== selectedPortrait) return;
+    if (usedPortraitSet().has(portrait)) return;
     selectedPortrait = portrait;
+    bDisables = 0x6;
+    if (!wasEnter) nameEdit = typeTextStart(texty(160 + slot));
     statusText = '';
+    draw();
+  }
+
+  function enterPage1(): void {
+    mode = 'select';
+    angleDeg = saveValues[curEdited]!.angle;
+    radius = saveValues[curEdited]!.radius;
+    selectedPortrait = null;
+    nameEdit = typeTextStart('');
+    bDisables = 0x7;
+    wasEnter = false;
+    draw();
+  }
+
+  function svitekDisables(): void {
+    const m = edited();
+    if (m) bDisables = redrawSvitekDisables(roster, m.bonusPoints, delMode, bDisables);
+  }
+
+  function redrawSvitek(): void {
+    svitekDisables();
     draw();
   }
 
   function rollPendingCharacter(): void {
-    if (selectedPortrait === null) {
-      statusText = 'Pick a portrait first.';
-      draw();
-      return;
-    }
-    if (!validateCharacterName(nameInput.value)) {
-      statusText = 'Name is required.';
-      draw();
-      return;
-    }
-    if (firstEmptySlot(roster) === -1) {
-      statusText = 'Party is full.';
-      draw();
-      return;
-    }
-    pendingCharacter = createCharacter(nameInput.value.trim(), selectedPortrait, currentRanges());
-    mode = 'review';
+    if (selectedPortrait === null) return;
+    saveValues[curEdited] = { angle: angleDeg, radius };
     statusText = '';
-    draw();
+    roster = withMember(roster, curEdited, createCharacter(nameEdit.buffer, selectedPortrait, currentRanges()));
+    mode = 'review';
+    bDisables = 0x7;
+    redrawSvitek();
+  }
+
+  function validateEdited(): boolean {
+    const m = roster[curEdited];
+    statusText = m && m.name !== '' ? '' : texty(111, TEXT_NAME_REQUIRED);
+    return statusText === '';
   }
 
   function acceptPendingCharacter(): void {
-    if (!pendingCharacter) return;
-    const slot = firstEmptySlot(roster);
-    if (slot === -1) {
-      statusText = 'Party is full.';
-      draw();
+    delMode = false;
+    mouseSetDefault(H_MS_DEFAULT);
+    if (!validateEdited()) {
+      redrawSvitek();
       return;
     }
-    roster = withMember(roster, slot, { ...pendingCharacter, name: nameInput.value.trim() || pendingCharacter.name });
-    pendingCharacter = null;
-    selectedPortrait = null;
-    angleDeg = DEFAULT_ANGLE;
-    radius = DEFAULT_RADIUS;
-    nameInput.value = '';
-    mode = 'select';
-    statusText = '';
-    draw();
+    curEdited = firstEmptySlot(roster);
+    enterPage1();
   }
 
   function eraseCurrent(): void {
-    if (mode !== 'review') return;
-    pendingCharacter = null;
-    selectedPortrait = null;
-    mode = 'select';
-    draw();
+    delMode = true;
+    mouseSetDefault(H_MS_WHO);
+    bDisables |= 0x4;
+    redrawSvitek();
   }
 
   function resetAll(): void {
-    if (!window.confirm('Reset the whole party and start over?')) return;
-    roster = createEmptyRoster();
-    pendingCharacter = null;
-    selectedPortrait = null;
-    angleDeg = DEFAULT_ANGLE;
-    radius = DEFAULT_RADIUS;
-    mode = 'select';
-    nameInput.value = '';
-    statusText = '';
-    draw();
+    confirm(texty(116, TEXT_RESET_ALL), (yes) => {
+      if (!yes) return;
+      roster = createEmptyRoster();
+      saveValues = Array.from({ length: MAX_PARTY_SIZE }, () => ({ angle: 0, radius: 0 }));
+      curEdited = 0;
+      delMode = false;
+      mouseSetDefault(H_MS_DEFAULT);
+      statusText = '';
+      enterPage1();
+    });
   }
 
   function startGame(): void {
-    if (!isPartyReady(roster)) {
-      statusText = 'Add at least one character first.';
-      draw();
+    delMode = false;
+    mouseSetDefault(H_MS_DEFAULT);
+    if (!validateEdited() || !isPartyReady(roster)) {
+      redrawSvitek();
       return;
     }
-    const members = roster.filter((m): m is Character => m !== null);
+    const members = finishGenerator(roster.filter((m): m is Character => m !== null));
     dispose();
     resolveResult(members);
   }
 
   function cancel(): void {
-    if (!window.confirm('Cancel character creation?')) return;
-    dispose();
-    resolveResult(null);
+    if (delMode) {
+      delMode = false;
+      mouseSetDefault(H_MS_DEFAULT);
+      bDisables &= ~0x4;
+      redrawSvitek();
+      return;
+    }
+    confirm(texty(113, TEXT_BACK_TO_MENU), (yes) => {
+      if (!yes) return;
+      dispose();
+      resolveResult(null);
+    });
+  }
+
+  function syncEditedName(): void {
+    const m = edited();
+    if (m) roster = withMember(roster, curEdited, { ...m, name: nameEdit.buffer });
+  }
+
+  function stopEditName(): void {
+    nameEdit.buffer = nameEdit.text;
+    syncEditedName();
+    nameEdit = typeTextStart(nameEdit.buffer);
+  }
+
+  function confirm(text: string, done: (yes: boolean) => void): void {
+    stopEditName();
+    if (!assets.bold) {
+      done(window.confirm(text));
+      return;
+    }
+    box = true;
+    assets.muteAllTracks?.();
+    message(gui, assets.bold, assets.wintxtr, [text, texty(114, 'Ano'), texty(115, 'Ne')], texty(118, 'AN'), 0, 1, (id) => {
+      box = false;
+      draw();
+      done(id === 0);
+    });
+  }
+
+  function viewAnother(x: number): void {
+    if (!assets.okno || !(~bDisables & 0x3)) return;
+    const slot = barSlots()[Math.floor((x - PARTY_SLOT.firstX) / assets.okno.width)];
+    const member = slot === undefined ? null : roster[slot];
+    if (slot === undefined || !member) return;
+    curEdited = slot;
+    nameEdit = typeTextStart(member.name);
+    draw();
+    if (!delMode) return;
+    confirm(texty(117, 'Opravdu si přeješ vymazat vybranou postavu?'), (yes) => {
+      if (!yes) return;
+      delMode = false;
+      mouseSetDefault(H_MS_DEFAULT);
+      roster = withMember(roster, slot, null);
+      statusText = '';
+      curEdited = firstEmptySlot(roster);
+      enterPage1();
+    });
   }
 
   function onMouseDown(e: MouseEvent): void {
     const { x, y } = clientToCanvasPoint(canvas, e.clientX, e.clientY);
+    if (box) {
+      sendGuiMouse(gui, domMsEvent(e.buttons, mouseEventType(e.button, false), x, y));
+      return;
+    }
+    if (e.button === 2) {
+      cancel();
+      return;
+    }
+    if (e.button !== 0) return;
 
-    if (mode === 'review' && pendingCharacter) {
-      const rects = bonusButtonRects(pendingCharacter);
+    const sheet = edited();
+    if (sheet) {
+      const rects = bonusButtonRects(sheet);
       for (const [stat, rect] of Object.entries(rects) as [PrimaryStat, { x: number; y: number; width: number; height: number }][]) {
         if (rectContains(rect, x, y)) {
-          pendingCharacter = spendBonusPoint(pendingCharacter, stat);
-          draw();
+          roster = withMember(roster, curEdited, spendBonusPoint(sheet, stat));
+          redrawSvitek();
           return;
         }
       }
     }
 
     if (mode === 'select') {
-      if (rectContains(WHEEL_RECT, x, y)) {
+      if (assets.pearlMask ? insidePearl(x, y) : rectContains(WHEEL_RECT, x, y)) {
         dragging = true;
         updateWheelFromPoint(x, y);
         return;
@@ -704,15 +900,24 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
         if (withinCol <= FACE_GRID.hitWidth) selectPortraitAtSlot(slot);
         return;
       }
+    } else if (y >= PARTY_SLOT.y && x >= PARTY_SLOT.firstX && x <= 497) {
+      viewAnother(x);
+      return;
     }
 
     const button = hitTestChargenButtons(assets.hotspotMask, x, y);
+    if (button === null || bDisables & (1 << CHARGENM_BUTTON_ORDER.indexOf(button))) return;
     if (button === 'accept') {
       if (mode === 'select') rollPendingCharacter();
       else acceptPendingCharacter();
     } else if (button === 'start') startGame();
     else if (button === 'erase') eraseCurrent();
     else if (button === 'resetAll') resetAll();
+  }
+
+  function insidePearl(x: number, y: number): boolean {
+    const rect = pearlRect();
+    return x >= rect.x && y >= rect.y && x <= rect.x + rect.width && y <= rect.y + rect.height;
   }
 
   function updateWheelFromPoint(x: number, y: number): void {
@@ -723,39 +928,66 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
   }
 
   function onMouseMove(e: MouseEvent): void {
+    if (box) {
+      const p = clientToCanvasPoint(canvas, e.clientX, e.clientY);
+      sendGuiMouse(gui, domMsEvent(e.buttons, MS_EVENT_MOUSE_MOVE, p.x, p.y));
+      return;
+    }
     if (!dragging) return;
     const { x, y } = clientToCanvasPoint(canvas, e.clientX, e.clientY);
     updateWheelFromPoint(x, y);
   }
 
-  function onMouseUp(): void {
+  function onMouseUp(e: MouseEvent): void {
     dragging = false;
+    if (!box) return;
+    const { x, y } = clientToCanvasPoint(canvas, e.clientX, e.clientY);
+    sendGuiMouse(gui, domMsEvent(e.buttons, mouseEventType(e.button, true), x, y));
   }
 
   function onKeydown(e: KeyboardEvent): void {
-    if (e.code === 'Escape') cancel();
+    if (box) {
+      if (!e.metaKey) e.preventDefault();
+      sendGuiKey(gui, e);
+      return;
+    }
+    const font = assets.fonts?.font6;
+    const key = deviceKeyCode(e);
+    if (key === null) return;
+    e.preventDefault();
+    if (typeTextKey(nameEdit, key, (t) => (font ? textWidth(font, t) : t.length * 6), NAME_MAX_SIZE, NAME_MAX_CHARS) === 'ok') syncEditedName();
+    if (key >> 8 === 1) cancel();
+    else if ((key & 0xff) === 13 && mode === 'select') {
+      wasEnter = true;
+      draw();
+    } else draw();
   }
 
-  function onWindowResize(): void {
-    positionNameInput();
+  function onContextMenu(e: MouseEvent): void {
+    e.preventDefault();
   }
 
   function dispose(): void {
+    disposed = true;
+    canvas.removeEventListener('contextmenu', onContextMenu);
     canvas.removeEventListener('mousedown', onMouseDown);
     window.removeEventListener('mousemove', onMouseMove);
     window.removeEventListener('mouseup', onMouseUp);
     window.removeEventListener('keydown', onKeydown);
-    window.removeEventListener('resize', onWindowResize);
-    nameInput.remove();
   }
 
+  canvas.addEventListener('contextmenu', onContextMenu);
   canvas.addEventListener('mousedown', onMouseDown);
   window.addEventListener('mousemove', onMouseMove);
   window.addEventListener('mouseup', onMouseUp);
   window.addEventListener('keydown', onKeydown);
-  window.addEventListener('resize', onWindowResize);
-  nameInput.addEventListener('input', () => draw());
+  const before = ctx.getImageData(0, 0, canvas.width, canvas.height);
   draw();
+  const first = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  ctx.putImageData(before, 0, 0);
+  void effectShow(ctx, first).then(() => {
+    if (!disposed) draw();
+  });
 
   return { result, dispose };
 }

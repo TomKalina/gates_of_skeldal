@@ -1,3 +1,4 @@
+import { kamenickyToUnicode } from './enc-file';
 // Parser for the game's .MAP binary format (game/realgame.c: load_map /
 // load_section). A .MAP is a flat sequence of tag-prefixed blocks:
 //   char[8]  tag = "<BLOCK>\0"
@@ -24,6 +25,10 @@ const BLOCK_STR_ARC2 = 0x800b;
 const BLOCK_MAP_ITEM = 0x800c;
 const BLOCK_MAP_MACR = 0x800d;
 const BLOCK_MAP_END = 0x8000;
+const BLOCK_MAP_MOBS = 0x800f;
+const BLOCK_MOBS = 0x8011;
+const BLOCK_MAP_VYK = 0x8010;
+const BLOCK_MOBSND = 0x8012;
 
 // game/macros.c's tma_gen bitfield: `action:6, cancel:1, once:1` packed into
 // byte 0, `flags:16` (the MC_* trigger mask this instruction responds to)
@@ -116,6 +121,7 @@ export const SD_PASS_ACTION = 0x40;
 // 65 (SKRETI), 22 (PLANE), 109 (CAREDBAR), 26 (SOUTESKA) — genuinely
 // substantial once Phase D3's map transitions made those reachable.
 export const SD_AUTOANIM = 0x800000;
+export const SD_TRUESEE = 0x40000000;
 
 // `oblouk` (TSTENA byte offset 2, game/globals.h's struct tstena) packs
 // several unrelated sub-fields into one byte; builder.c reads them as
@@ -127,6 +133,7 @@ export const SD_AUTOANIM = 0x800000;
 // SD_HAS_NICHE here is this port's own name for it (the C source calls it
 // SD_RECESS).
 export const SD_HAS_NICHE = 0x10;
+export const SD_POSITION = 0x60;
 
 // realgame.c's do_action() action codes (TSTENA byte offset 15, `action`).
 // A_OPEN_CLOSE toggles a door: verified against LESPRED.MAP sector 14's
@@ -156,6 +163,7 @@ export interface MapSide {
   secAnim: number;
   oblouk: number;
   action: number;
+  lclip?: number;
   // realgame.c's a_touch(): `delay_action(q->action,q->sector_tag,
   // q->side_tag,q->flags,0,0)` runs this side's `action` on the side named
   // by sectorTag/sideTag, NOT necessarily the touched side itself — a real
@@ -170,6 +178,8 @@ export interface MapSide {
   // the originally-touched sector/dir) or MC_TOUCHSUC (same).
   sectorTag: number;
   sideTag: number;
+  xsec?: number;
+  ysec?: number;
 }
 
 // do_action's A_OPEN_CLOSE case exactly: `if (!(q->flags & SD_PRIM_ANIM))
@@ -202,17 +212,31 @@ function reverseDoorDirection(side: MapSide): void {
 // for two independent reasons (SD_AUTOANIM's direct call and a side whose
 // own `action` field happens to equal A_OPEN_CLOSE), so the redundant
 // internal gate would incorrectly block the first of those.
-export function toggleDoor(map: DungeonMap, sector: number, direction: number): void {
+export function flagMapOf(map: DungeonMap): Uint8Array {
+  if (!map.flagMap || map.flagMap.length !== map.sides.length) map.flagMap = Uint8Array.from(map.sides, (side) => side.flags & 0xff);
+  return map.flagMap;
+}
+
+export function actnFlags(side: MapSide, flags: number): number {
+  return side.flags ^ ((flags >> 24) & 0x1f);
+}
+
+export function toggleDoor(map: DungeonMap, sector: number, direction: number, flags = 0): void {
   const side = sideAt(map, sector, direction);
   if (!side) return;
 
   reverseDoorDirection(side);
+  flagMapOf(map)[sector * 4 + direction] = actnFlags(side, flags) & 0xff;
 
   if (side.flags & SD_APPLY_2ND) {
     const mirrorSector = map.sectors[sector]?.stepNext[direction];
     if (mirrorSector !== undefined) {
-      const mirrorSide = sideAt(map, mirrorSector, (direction + 2) & 3);
-      if (mirrorSide) reverseDoorDirection(mirrorSide);
+      const mirrorDirection = (direction + 2) & 3;
+      const mirrorSide = sideAt(map, mirrorSector, mirrorDirection);
+      if (mirrorSide) {
+        reverseDoorDirection(mirrorSide);
+        flagMapOf(map)[mirrorSector * 4 + mirrorDirection] = actnFlags(mirrorSide, flags) & 0xff;
+      }
     }
   }
 }
@@ -221,11 +245,45 @@ export interface MapSector {
   floor: number;
   ceil: number;
   sectorType: number;
+  flags?: number;
+  x?: number;
+  y?: number;
+  layer?: number;
+  mapFlags?: number;
+  sectorTag?: number;
+  action?: number;
+  sideTag?: number;
   stepNext: readonly [number, number, number, number];
   // A_MAPINFO's per-sector MC_SHADING bit — see the constant's own comment.
   // Selects palette_shadow's fade-to-black variant for this sector's walls
   // instead of the map's default fade-to-DungeonMap.fadeColor variant.
   shaded: boolean;
+}
+
+export interface MapNiche {
+  sector: number;
+  dir: number;
+  xpos: number;
+  ypos: number;
+  xs: number;
+  ys: number;
+  items: number[];
+}
+
+export const TVYKLENEK_SIZE = 32;
+
+export function parseNiches(view: DataView): MapNiche[] {
+  const out: MapNiche[] = [];
+  for (let o = 0; o + TVYKLENEK_SIZE <= view.byteLength; o += TVYKLENEK_SIZE) {
+    const items: number[] = [];
+    for (let i = 0; i < 9; i++) {
+      const it = view.getInt16(o + 12 + i * 2, true);
+      if (!it) break;
+      items.push(it);
+    }
+    out.push({ sector: view.getInt16(o, true), dir: view.getInt16(o + 2, true), xpos: view.getInt16(o + 4, true), ypos: view.getInt16(o + 6, true), xs: view.getInt16(o + 8, true), ys: view.getInt16(o + 10, true), items });
+  }
+  return out;
 }
 
 export interface DungeonMap {
@@ -260,6 +318,16 @@ export interface DungeonMap {
   // state; game/inv.c's pop_item/push_item (floor pickup, see
   // popFloorItemGroup/pushFloorItemGroup) really do rewrite this at runtime.
   placedItems: Map<number, number[]>;
+  niches?: MapNiche[];
+  flagMap?: Uint8Array;
+  automapped?: Uint8Array;
+  mobPlacements?: Uint8Array;
+  mobTemplates?: Uint8Array;
+  mobSounds?: string[];
+  mobSoundsFirst?: boolean;
+  macroBlock?: Uint8Array;
+  mapEffector?: number;
+  autofadefc?: number;
   // A_MAPMACR's MA_LOADL/MC_PASSFAIL instructions only (this port doesn't
   // interpret the general ~40-opcode macro VM — see mapTransitionAt() and
   // dungeon.ts's pendingTransition()), keyed by sector*4+direction.
@@ -288,6 +356,12 @@ function readCString(bytes: Uint8Array, start: number, end: number): string {
   return new TextDecoder('ascii').decode(bytes.subarray(start, i));
 }
 
+function readKamenickyString(bytes: Uint8Array, start: number, end: number): string {
+  let i = start;
+  while (i < end && bytes[i] !== 0) i++;
+  return kamenickyToUnicode(bytes.subarray(start, i));
+}
+
 function readNulSeparatedList(bytes: Uint8Array): string[] {
   const names: string[] = [];
   let start = 0;
@@ -296,6 +370,18 @@ function readNulSeparatedList(bytes: Uint8Array): string[] {
       if (i > start) names.push(readCString(bytes, start, i));
       start = i + 1;
     }
+  }
+  return names;
+}
+
+function readSoundList(bytes: Uint8Array): string[] {
+  const names: string[] = [];
+  let start = 0;
+  while (start < bytes.length) {
+    let end = start;
+    while (end < bytes.length && bytes[end] !== 0) end++;
+    names.push(readCString(bytes, start, end));
+    start = end + 1;
   }
   return names;
 }
@@ -309,6 +395,12 @@ function parseSectors(bytes: Uint8Array, view: DataView): MapSector[] {
       floor: bytes[o] ?? 0,
       ceil: bytes[o + 1] ?? 0,
       sectorType: bytes[o + 3] ?? 0,
+      flags: bytes[o + 2] ?? 0,
+      sectorTag: view.getUint16(o + 14, true),
+      action: bytes[o + 4] ?? 0,
+      sideTag: bytes[o + 5] ?? 0,
+      x: 0,
+      y: 0,
       stepNext: [
         view.getUint16(o + 6, true),
         view.getUint16(o + 8, true),
@@ -334,6 +426,23 @@ function parseSectorShading(bytes: Uint8Array, view: DataView): boolean[] {
     shaded.push((flags & MC_SHADING) !== 0);
   }
   return shaded;
+}
+
+interface SectorCoords {
+  x: number;
+  y: number;
+  layer: number;
+  mapFlags: number;
+}
+
+function parseSectorCoords(bytes: Uint8Array, view: DataView): SectorCoords[] {
+  const count = Math.floor(bytes.length / MAP_EDIT_INFO_SIZE);
+  const coords: SectorCoords[] = [];
+  for (let i = 0; i < count; i++) {
+    const o = i * MAP_EDIT_INFO_SIZE;
+    coords.push({ x: view.getInt16(o, true), y: view.getInt16(o + 2, true), layer: view.getInt16(o + 4, true), mapFlags: view.getUint16(o + 6, true) });
+  }
+  return coords;
 }
 
 // A_MAPITEM (game/inv.c: load_item_map): repeating {int32 combinedIdx
@@ -425,16 +534,19 @@ function parseSides(bytes: Uint8Array, view: DataView): MapSide[] {
       oblouk: bytes[o + 2] ?? 0,
       sideTag: bytes[o + 3] ?? 0,
       sectorTag: view.getUint16(o + 4, true),
+      xsec: view.getInt8(o + 6),
+      ysec: view.getInt8(o + 7),
       flags: view.getUint32(o + 8, true),
       primAnim: bytes[o + 12] ?? 0,
       secAnim: bytes[o + 13] ?? 0,
       action: bytes[o + 15] ?? 0,
+      lclip: bytes[o + 14] ?? 0,
     });
   }
   return sides;
 }
 
-function parseMapGlobal(bytes: Uint8Array): { mapName: string; startSector: number; startDirection: number; fadeColor: { r: number; g: number; b: number } } {
+function parseMapGlobal(bytes: Uint8Array): { mapName: string; startSector: number; startDirection: number; fadeColor: { r: number; g: number; b: number }; mapEffector: number; autofadefc: number } {
   // load_map zero-fills MAPGLOBAL then memcpy's min(size, sizeof) — some map
   // files' payload is a byte short of the full 105-byte struct, so every read
   // here must tolerate a truncated buffer the same way.
@@ -446,7 +558,9 @@ function parseMapGlobal(bytes: Uint8Array): { mapName: string; startSector: numb
   return {
     startSector: paddedView.getInt32(64, true),
     startDirection: paddedView.getInt32(68, true),
-    mapName: readCString(padded, 72, 102),
+    mapName: readKamenickyString(padded, 72, 102),
+    mapEffector: padded[102] ?? 0,
+    autofadefc: padded[104] ?? 0,
     fadeColor: {
       r: paddedView.getInt32(52, true),
       g: paddedView.getInt32(56, true),
@@ -463,6 +577,7 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
   let pos = 0;
   let sectors: MapSector[] = [];
   let sectorShading: boolean[] = [];
+  let sectorCoords: SectorCoords[] = [];
   let sides: MapSide[] = [];
   let mapName = '';
   let startSector = 0;
@@ -476,9 +591,17 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
   let archLeftTextures: string[] = [];
   let archRightTextures: string[] = [];
   let placedItems = new Map<number, number[]>();
+  let niches: MapNiche[] = [];
   let mapTransitions = new Map<number, MapTransition>();
   let textTriggers = new Map<number, number>();
   let touchTextTriggers = new Map<number, number>();
+  let mobPlacements: Uint8Array | undefined;
+  let mobTemplates: Uint8Array | undefined;
+  let mobSounds: string[] | undefined;
+  let mobSoundsFirst = false;
+  let macroBlock: Uint8Array | undefined;
+  let mapEffector = 0;
+  let autofadefc = 0;
 
   for (;;) {
     if (pos + TAG_LENGTH + 12 > bytes.length) break;
@@ -500,6 +623,7 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
         break;
       case BLOCK_MAP_INFO:
         sectorShading = parseSectorShading(payload, payloadView);
+        sectorCoords = parseSectorCoords(payload, payloadView);
         break;
       case BLOCK_SIDE_MAP:
         sides = parseSides(payload, payloadView);
@@ -510,6 +634,8 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
         startSector = glob.startSector;
         startDirection = glob.startDirection;
         fadeColor = glob.fadeColor;
+        mapEffector = glob.mapEffector;
+        autofadefc = glob.autofadefc;
         break;
       }
       case BLOCK_STR_MAIN:
@@ -541,8 +667,22 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
         mapTransitions = macros.transitions;
         textTriggers = macros.textTriggers;
         touchTextTriggers = macros.touchTextTriggers;
+        macroBlock = payload.slice();
         break;
       }
+      case BLOCK_MAP_MOBS:
+        mobPlacements = payload.slice();
+        break;
+      case BLOCK_MOBS:
+        mobTemplates = payload.slice();
+        break;
+      case BLOCK_MOBSND:
+        mobSounds = readSoundList(payload);
+        mobSoundsFirst = !mobPlacements;
+        break;
+      case BLOCK_MAP_VYK:
+        niches = parseNiches(payloadView);
+        break;
       default:
         break;
     }
@@ -555,6 +695,9 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
   // assuming an ordering.
   if (sectorShading.length > 0) {
     sectors = sectors.map((sector, i) => ({ ...sector, shaded: sectorShading[i] ?? false }));
+  }
+  if (sectorCoords.length > 0) {
+    sectors = sectors.map((sector, i) => ({ ...sector, ...(sectorCoords[i] ?? { x: 0, y: 0, layer: 0, mapFlags: 0 }) }));
   }
 
   return {
@@ -572,6 +715,14 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
     archLeftTextures,
     archRightTextures,
     placedItems,
+    niches,
+    flagMap: Uint8Array.from(sides, (side) => side.flags & 0xff),
+    ...(mobPlacements ? { mobPlacements } : {}),
+    ...(mobTemplates ? { mobTemplates } : {}),
+    ...(mobSounds ? { mobSounds, mobSoundsFirst } : {}),
+    ...(macroBlock ? { macroBlock } : {}),
+    mapEffector,
+    autofadefc,
     mapTransitions,
     textTriggers,
     touchTextTriggers,
@@ -636,4 +787,27 @@ export function touchTextTriggerAt(map: DungeonMap, sector: number, direction: n
 
 export function mapTransitionAt(map: DungeonMap, sector: number, direction: number): MapTransition | undefined {
   return map.mapTransitions.get(sector * 4 + direction);
+}
+
+export function sanitizeMap(map: DungeonMap): void {
+  const mapsize = map.sectors.length;
+  for (let i = 1; i < mapsize; i++) {
+    const sctr = map.sectors[i]!;
+    if (sctr.stepNext.some((nx) => nx > mapsize)) {
+      const [a, b, c, d] = sctr.stepNext.map((nx) => (nx > mapsize ? i : nx));
+      sctr.stepNext = [a!, b!, c!, d!];
+    }
+    if (sctr.floor > map.floorTextures.length) sctr.floor = 0;
+    if (sctr.ceil > map.ceilTextures.length) sctr.ceil = 0;
+  }
+  const maxSide = Math.min(map.mainTextures.length, map.leftTextures.length, map.rightTextures.length);
+  const maxObl = Math.min(map.archLeftTextures.length, map.archRightTextures.length);
+  for (let i = 1, cnt = mapsize * 4; i < cnt && i < map.sides.length; i++) {
+    const s = map.sides[i]!;
+    if (s.prim > maxSide) s.prim = 0;
+    if (s.sec > maxSide) s.sec = 0;
+    if ((s.oblouk & 0x0f) > maxObl) s.oblouk &= ~0x0f;
+    if (s.prim + (s.primAnim & 0xf) > maxSide) s.primAnim = (maxSide - (s.primAnim & 0xf)) & 0xff;
+    if (s.sec + (s.secAnim & 0xf) > maxSide) s.secAnim = (maxSide - (s.secAnim & 0xf)) & 0xff;
+  }
 }

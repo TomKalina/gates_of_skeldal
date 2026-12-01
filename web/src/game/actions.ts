@@ -25,6 +25,8 @@ import {
   SD_SEC_ANIM,
   SD_SEC_FORV,
   SD_SEC_VIS,
+  actnFlags,
+  flagMapOf,
   sideAt,
   type DungeonMap,
 } from '../formats/map-file';
@@ -46,15 +48,28 @@ export const A_HIDE_PRIM_SEC = 12;
 // 0). do_action() uses this to decide whether to fire MC_SUCC_DONE; this
 // port has no macro VM to fire that into yet, but callers may still want
 // to know whether a redraw is warranted.
-export function applyAction(map: DungeonMap, sector: number, direction: number, action: number): boolean {
+export function applyAction(map: DungeonMap, sector: number, direction: number, action: number, flags = 0): boolean {
   const side = sideAt(map, sector, direction);
   if (!side) return false;
+  const sid = sector * 4 + direction;
+  const remember = (): void => {
+    flagMapOf(map)[sid] = actnFlags(side, flags) & 0xff;
+  };
+  const apply = (): true => {
+    side.flags = actnFlags(side, flags);
+    flagMapOf(map)[sid] = side.flags & 0xff;
+    return true;
+  };
 
   switch (action) {
+    case 0:
+      side.flags = actnFlags(side, flags);
+      return false;
     case A_OPEN_DOOR: {
       let ok = false;
       if ((side.flags & SD_PRIM_FORV) === 0 && (side.flags & SD_PRIM_ANIM) === 0) {
         side.flags |= SD_PRIM_FORV;
+        remember();
         ok = true;
       }
       if ((side.flags & SD_SEC_FORV) === 0) {
@@ -67,6 +82,7 @@ export function applyAction(map: DungeonMap, sector: number, direction: number, 
       let ok = false;
       if ((side.flags & SD_PRIM_FORV) !== 0 && (side.flags & SD_PRIM_ANIM) === 0) {
         side.flags &= ~SD_PRIM_FORV;
+        remember();
         ok = true;
       }
       if ((side.flags & SD_SEC_FORV) !== 0) {
@@ -84,29 +100,29 @@ export function applyAction(map: DungeonMap, sector: number, direction: number, 
     case A_HIDE_PRIM:
       if ((side.flags & SD_PRIM_VIS) === 0) return false;
       side.flags &= ~SD_PRIM_VIS;
-      return true;
+      return apply();
     case A_SHOW_PRIM:
       if ((side.flags & SD_PRIM_VIS) !== 0) return false;
       side.flags |= SD_PRIM_VIS;
-      return true;
+      return apply();
     case A_SHOW_HIDE_PRIM:
       side.flags ^= SD_PRIM_VIS;
-      return true;
+      return apply();
     case A_HIDE_SEC:
       if ((side.flags & SD_SEC_VIS) === 0) return false;
       side.flags &= ~SD_SEC_VIS;
-      return true;
+      return apply();
     case A_SHOW_SEC:
       if ((side.flags & SD_SEC_VIS) !== 0) return false;
       side.flags |= SD_SEC_VIS;
-      return true;
+      return apply();
     case A_SHOW_HIDE_SEC:
       side.flags ^= SD_SEC_VIS;
-      return true;
+      return apply();
     case A_HIDE_PRIM_SEC:
       if ((side.flags & (SD_SEC_VIS | SD_PRIM_VIS)) === 0) return false;
       side.flags &= ~(SD_SEC_VIS | SD_PRIM_VIS);
-      return true;
+      return apply();
     default:
       return false;
   }

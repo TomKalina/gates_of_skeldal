@@ -41,3 +41,18 @@ export function openDDLArchive(buffer: ArrayBuffer): DDLArchive {
 
   return { directory, extract };
 }
+
+export function chainDDLArchives(archives: readonly DDLArchive[]): DDLArchive {
+  if (archives.length === 1) return archives[0]!;
+  const directory = new Map<string, number>();
+  for (const a of [...archives].reverse()) for (const [k, v] of a.directory) directory.set(k, v);
+  return {
+    directory,
+    extract(name) {
+      for (const a of archives) {
+        if (a.directory.has(name.toUpperCase())) return a.extract(name);
+      }
+      return null;
+    },
+  };
+}

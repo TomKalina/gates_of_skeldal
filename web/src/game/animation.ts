@@ -23,8 +23,7 @@
 // an endpoint — the same *observable* result (passable exactly once the
 // door visually finishes opening) without the generic mechanism.
 import {
-  A_OPEN_CLOSE,
-  SD_PLAY_IMPS,
+  flagMapOf,
   SD_PRIM_ANIM,
   SD_PRIM_FORV,
   SD_PRIM_GAB,
@@ -34,12 +33,10 @@ import {
   type DungeonMap,
   type MapSide,
 } from '../formats/map-file';
+import { MC } from './macros';
 
 interface ChannelResult {
   packed: number;
-  flags: number;
-  reachedOpen: boolean;
-  reachedClosed: boolean;
   changed: boolean;
 }
 
@@ -49,59 +46,54 @@ interface ChannelResult {
 // and returns `flags` by value (this is JS, not a TSTENA pointer) since
 // the source mutates p->flags directly (e.g. `p->flags ^= SD_PRIM_FORV`)
 // as part of the same step.
-function stepChannel(packed: number, animFlag: number, forvFlag: number, gabFlag: number, flags: number): ChannelResult {
+function stepChannel(side: MapSide, packed: number, animFlag: number, forvFlag: number, gabFlag: number, restore?: number, onSettled?: (j: number) => void): ChannelResult {
   let j = packed >> 4;
   const k = packed & 0xf;
-  const forv = (flags & forvFlag) !== 0;
 
-  if (flags & animFlag) {
-    if ((flags & gabFlag) !== 0 && (j === 0 || j === k)) {
-      flags ^= forvFlag;
+  if (side.flags & animFlag) {
+    if ((side.flags & gabFlag) !== 0 && (j === 0 || j === k)) {
+      side.flags ^= forvFlag;
     }
-    j += flags & forvFlag ? 1 : -1;
+    j += side.flags & forvFlag ? 1 : -1;
     if (j > k) j = 0;
     if (j < 0) j = k;
   } else {
+    const forv = (side.flags & forvFlag) !== 0;
     j += forv ? 1 : -1;
+    if (restore !== undefined && k && j + (forv ? 0 : 1) === k) side.flags = (side.flags & ~0xff) | restore;
     if (j > k) j = k;
     else if (j < 0) j = 0;
-    if (j === k && (flags & gabFlag) !== 0) flags &= ~forvFlag;
+    else onSettled?.(j);
+    if (j === k && (side.flags & gabFlag) !== 0) side.flags &= ~forvFlag;
   }
 
-  return { packed: (j << 4) | k, flags, reachedOpen: k > 0 && j === k, reachedClosed: j === 0, changed: (packed >> 4) !== j };
+  return { packed: (j << 4) | k, changed: (packed >> 4) !== j };
 }
 
 // Mutates the side in place. Returns whether either channel's frame
 // actually changed (callers use this to decide whether a redraw/further
 // tick is warranted).
-export function stepSide(side: MapSide): boolean {
+export function stepSide(side: MapSide, restore?: number, onAnim?: (flags: number, soundFlags: number) => void): boolean {
   const pk = side.primAnim & 0xf;
   const sk = side.secAnim & 0xf;
   if (pk === 0 && sk === 0) return false;
 
-  const prim = stepChannel(side.primAnim, SD_PRIM_ANIM, SD_PRIM_FORV, SD_PRIM_GAB, side.flags);
-  const sec = stepChannel(side.secAnim, SD_SEC_ANIM, SD_SEC_FORV, SD_SEC_GAB, prim.flags);
+  const soundFlags = side.flags;
+  const prim = stepChannel(side, side.primAnim, SD_PRIM_ANIM, SD_PRIM_FORV, SD_PRIM_GAB, restore, onAnim && ((pj) => onAnim(MC.ANIM | (pj & 1 ? MC.ANIM2 : 0) | (pj ? 0 : MC.CLOSEDOOR) | (pj === pk ? MC.OPENDOOR : 0), soundFlags)));
+  const pj = prim.packed >> 4;
+  const sec = stepChannel(side, side.secAnim, SD_SEC_ANIM, SD_SEC_FORV, SD_SEC_GAB, pk ? undefined : restore, onAnim && !pk ? (sj) => onAnim(MC.ANIM | (sj & 1 ? MC.ANIM2 : 0) | (pj ? 0 : MC.CLOSEDOOR), soundFlags) : undefined);
   side.primAnim = prim.packed;
   side.secAnim = sec.packed;
-  side.flags = sec.flags;
-
-  // Door passability: see this module's header comment for why this is a
-  // targeted stand-in for the source's generic actn_flags/flag_map
-  // mechanism rather than a port of it.
-  if (side.action === A_OPEN_CLOSE) {
-    const forvOpening = (side.flags & SD_SEC_FORV) !== 0;
-    if (forvOpening && sec.reachedOpen) side.flags &= ~SD_PLAY_IMPS;
-    else if (!forvOpening && sec.reachedClosed) side.flags |= SD_PLAY_IMPS;
-  }
 
   return prim.changed || sec.changed;
 }
 
 // calc_animations() iterates every side in the map once per tick.
-export function stepAllAnimations(map: DungeonMap): boolean {
+export function stepAllAnimations(map: DungeonMap, onAnim?: (side: number, flags: number, soundFlags: number) => void): boolean {
   let changed = false;
-  for (const side of map.sides) {
-    if (stepSide(side)) changed = true;
-  }
+  const flagMap = flagMapOf(map);
+  map.sides.forEach((side, i) => {
+    if (stepSide(side, flagMap[i], onAnim && ((flags, soundFlags) => onAnim(i, flags, soundFlags)))) changed = true;
+  });
   return changed;
 }

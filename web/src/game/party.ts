@@ -1,4 +1,6 @@
 import type { AttributeRanges } from './attribute-wheel';
+import { baseVlastnosti, computeVlastnosti, maxHlad, maxZizen, VLS } from './inventory';
+import { ItemPlace, type ItemDef } from './items';
 
 // POCET_POSTAV in globals.h
 export const MAX_PARTY_SIZE = 6;
@@ -42,6 +44,23 @@ export interface Character {
   arrows: number;
   invSize: number;
   inv: readonly number[];
+  stareVls?: readonly number[];
+  lives?: number;
+  mana?: number;
+  kondice?: number;
+  jidlo?: number;
+  voda?: number;
+  groupnum?: number;
+  sektor?: number;
+  direction?: number;
+  inmap?: string;
+  dostal?: number;
+  utek?: number;
+  bonusZbrani?: readonly number[];
+  weaponExpy?: readonly number[];
+  spell?: boolean;
+  manaBattery?: number;
+  demonSave?: Character;
 }
 
 // chargen.c displays the 8 portraits in this file-index order (poradi[]),
@@ -95,7 +114,7 @@ export function createCharacter(
   ranges: AttributeRanges,
   rng: () => number = Math.random,
 ): Character {
-  return {
+  const character: Character = {
     name,
     portraitIndex,
     female: isPortraitFemale(portraitIndex),
@@ -109,6 +128,8 @@ export function createCharacter(
     invSize: 6,
     inv: new Array(MAX_INV).fill(0),
   };
+  const vls = computeVlastnosti(character, []);
+  return { ...character, lives: vls[VLS.MAXHIT]!, mana: vls[VLS.MAXMANA]!, kondice: vls[VLS.KONDIC]!, jidlo: maxHlad(vls), voda: maxZizen(vls) };
 }
 
 // game/inv.c's put_item_to_inv(): flattens a floor-pickup group (container
@@ -120,10 +141,18 @@ export function createCharacter(
 // inv_size is exhausted — the source's real early exit. Returns whichever
 // leading items didn't fit, unchanged, for the caller to keep "on the
 // cursor". The real PL_SIP arrow-merge shortcut (arrows go into `arrows`
-// instead of a slot) isn't ported yet — ITEMS.DAT's `umisteni`/`druh`
-// fields aren't parsed by this port's items-file.ts, so every item here
-// always takes a normal slot.
-export function depositItems(character: Character, items: readonly number[]): { character: Character; leftover: readonly number[] } {
+// instead of a slot) isn't ported yet.
+export function depositItems(
+  character: Character,
+  items: readonly number[],
+  defs: readonly ItemDef[] = [],
+  neprezbrojit = false,
+): { character: Character; leftover: readonly number[] } {
+  const it = items[0] ?? 0;
+  if (it && defs[it - 1]?.umisteni === ItemPlace.SIP && !neprezbrojit) {
+    const u = defs[it - 1]!.userValue || 1;
+    if (character.arrows + u < 100) return { character: { ...character, arrows: character.arrows + u }, leftover: [] };
+  }
   const inv = character.inv.slice();
   let pos = 0;
   let i = items.length;
@@ -142,18 +171,99 @@ export function validateCharacterName(name: string): boolean {
 
 export type PrimaryStat = 'strength' | 'magic' | 'speed' | 'dexterity';
 
+const PRIMARY_INDEX: Record<PrimaryStat, number> = { strength: 0, magic: 1, speed: 2, dexterity: 3 };
+
+function addVls(plus: number, vls: number, factor: number): number {
+  const f = Math.fround(factor);
+  const oldv = Math.trunc(Math.fround(vls * f));
+  const newv = Math.trunc(Math.fround((vls + plus) * f));
+  return newv - oldv;
+}
+
+export interface AdvanceTarget {
+  vls: number[];
+  lives: number;
+  mana: number;
+  kondice: number;
+}
+
+export function advanceVls(h: AdvanceTarget, id: number): number {
+  const vls = h.vls;
+  let d: number;
+  switch (id) {
+    case 0:
+      if (vls[VLS.SILA]! >= 100) return 0;
+      d = addVls(1, vls[VLS.SILA]!, 1.5);
+      vls[VLS.MAXHIT]! += d;
+      h.lives += d;
+      vls[VLS.HPREG]! += addVls(1, vls[VLS.SILA]!, 0.08);
+      vls[VLS.SILA]!++;
+      return 1;
+    case 1:
+      if (vls[VLS.SMAGIE]! >= 100) return 0;
+      d = addVls(1, vls[VLS.SMAGIE]!, 2);
+      vls[VLS.MAXMANA]! += d;
+      h.mana += d;
+      vls[VLS.MPREG]! += addVls(1, vls[VLS.SMAGIE]!, 0.1);
+      vls[VLS.SMAGIE]!++;
+      return 1;
+    case 2:
+      if (vls[VLS.POHYB]! >= 100) return 0;
+      d = addVls(1, vls[VLS.POHYB]!, 0.5);
+      vls[VLS.MAXHIT]! += d;
+      h.lives += d;
+      d = addVls(1, vls[VLS.POHYB]!, 0.25);
+      vls[VLS.KONDIC]! += d;
+      h.kondice += d;
+      vls[VLS.POHYB]!++;
+      return 1;
+    case 3:
+      if (vls[VLS.OBRAT]! >= 100) return 0;
+      d = addVls(1, vls[VLS.OBRAT]!, 0.5);
+      vls[VLS.KONDIC]! += d;
+      h.kondice += d;
+      vls[VLS.VPREG]! += addVls(1, vls[VLS.OBRAT]!, 0.1);
+      vls[VLS.OBRAT]!++;
+      return 1;
+  }
+  return 0;
+}
+
 // The reference stat-review screen shows "Bonus: 5" alongside a [+] next to
 // each of the 4 primary stats — points the player allocates immediately
 // during character creation (not saved for later level-ups). Spending one
 // recomputes derived HP/mana/stamina the same way generuj_postavu does,
 // since they're a function of the primary stats.
-export function spendBonusPoint(character: Character, stat: PrimaryStat): Character {
+export function spendBonusPoint(character: Character, stat: PrimaryStat, items: readonly ItemDef[] = [], partyIndex?: number): Character {
   if (character.bonusPoints <= 0) return character;
-  const stats: RolledStats = { ...character.stats, [stat]: character.stats[stat] + 1 };
-  stats.maxHp = Math.floor((stats.strength * 3 + stats.speed) / 2);
-  stats.maxMana = stats.magic * 2;
-  stats.stamina = stats.dexterity * 2;
-  return { ...character, stats, bonusPoints: character.bonusPoints - 1 };
+  const before = computeVlastnosti(character, items, partyIndex);
+  const mh = Math.fround((character.jidlo ?? maxHlad(before)) / maxHlad(before));
+  const mv = Math.fround((character.voda ?? maxZizen(before)) / maxZizen(before));
+  const h: AdvanceTarget = {
+    vls: baseVlastnosti(character, partyIndex),
+    lives: character.lives ?? before[VLS.MAXHIT]!,
+    mana: character.mana ?? before[VLS.MAXMANA]!,
+    kondice: character.kondice ?? before[VLS.KONDIC]!,
+  };
+  const i = advanceVls(h, PRIMARY_INDEX[stat]);
+  const next: Character = { ...character, stareVls: h.vls, lives: h.lives, mana: h.mana, kondice: h.kondice, bonusPoints: character.bonusPoints - i };
+  const after = computeVlastnosti(next, items, partyIndex);
+  if (next.lives! > after[VLS.MAXHIT]!) next.lives = after[VLS.MAXHIT]!;
+  if (next.kondice! > after[VLS.KONDIC]!) next.kondice = after[VLS.KONDIC]!;
+  next.jidlo = Math.trunc(Math.fround(mh * maxHlad(after)));
+  next.voda = Math.trunc(Math.fround(mv * maxZizen(after)));
+  return next;
+}
+
+export function finishGenerator(members: readonly Character[]): Character[] {
+  return members.map((m, i) => {
+    if (i >= 3) return m;
+    const vls = computeVlastnosti(m, []);
+    const stareVls = baseVlastnosti(m);
+    if (vls[VLS.SILA]! > 20) stareVls[VLS.UTOK_H]!++;
+    if (vls[VLS.OBRAT]! > 20) stareVls[VLS.OBRAN_H]!++;
+    return { ...m, stareVls };
+  });
 }
 
 export type PartyRoster = readonly (Character | null)[];
