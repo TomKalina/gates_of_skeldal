@@ -1875,6 +1875,7 @@ export function runDungeonView(
 
   function guiSend(m: GameMsg): void {
     syncMouseWiring();
+    syncKeyboardWiring();
     guiDepth++;
     gui.tree.send(m);
     guiDepth--;
@@ -1905,10 +1906,6 @@ export function runDungeonView(
     if (m.ms && m.ms.eventType & (GUI_LRELEASE | GUI_RRELEASE | GUI_MRELEASE)) onSaveLoadMouseUp();
   }
 
-  function gameKeyboardProc(m: GuiMsg): void {
-    if (m.msg !== GUI_E_KEYBOARD || messageBox || askSave) return;
-    routeKey(m.key ?? 0);
-  }
 
   function moveEventPoint(m: GuiMsg): { x: number; y: number } | null {
     const e = (m as GameMsg).dom;
@@ -1965,7 +1962,6 @@ export function runDungeonView(
   }
 
   gui.tree.add(GUI_E_MOUSE, msClickerProc);
-  gui.tree.add(GUI_E_KEYBOARD, gameKeyboardProc);
   gui.tree.add(GUI_E_MOUSE, updownScrollHoldProc);
 
   function routeMouseUp(e: MouseEvent): void {
@@ -3476,19 +3472,14 @@ export function runDungeonView(
         gui.terminateGui();
       }
     };
-    const behindKeyboard: EvProc<GuiMsg> = (m) => {
-      if (m.msg === GUI_E_KEYBOARD && askSave === a && !messageBox && !askSaveBehind(a)) routeKey(m.key ?? 0);
-    };
     askSave = a;
     a.win = askSaveWindow(gui, chrome.bold, chrome.wintxtr, texty, name, 100, todel !== null);
     gui.gotoControl(10);
     gui.tree.add(GUI_E_KEYBOARD, saveDialogKeyboards);
     gui.tree.add(GUI_E_MOUSE, saveDialogKeyboards);
-    gui.tree.add(GUI_E_KEYBOARD, behindKeyboard);
     gui.escape(() => {
       gui.tree.remove(GUI_E_KEYBOARD, saveDialogKeyboards);
       gui.tree.remove(GUI_E_MOUSE, saveDialogKeyboards);
-      gui.tree.remove(GUI_E_KEYBOARD, behindKeyboard);
       const v = gui.getValue(0, 10);
       const out = v ? applyBytes(name, v) : name;
       const id = gui.oAktual?.id;
@@ -4708,71 +4699,84 @@ export function runDungeonView(
     guiSend({ msg: GUI_E_KEYBOARD, key, ...(text !== undefined ? { text } : {}) });
   }
 
-  function routeKey(c: number): void {
-    if (video || teleEffect || virSpin || liana) return;
-    if (endGame && !saveLoad) {
-      if (endGame.phase === 'dead' && endGame.wait >= 3) {
-        endGame.phase = 'load';
-        wireSaveLoad(SAVELOAD_ERROR);
-      }
-      return;
-    }
-    if (saveLoad && !setup && !bookOpen) {
-      saveloadKeyboard(c);
-      return;
-    }
-    if (bookOpen) {
-      knihaKeyboardProc(c);
-      return;
-    }
-    if (setup) {
-      setupKeyboard(c);
-      return;
-    }
-    if (sleeping) {
-      sleeping.broken = true;
-      return;
-    }
-    if (inventoryOpen) {
-      invKeyboard(c);
-      return;
-    }
+  function keysBlocked(): boolean {
+    return Boolean(video || teleEffect || virSpin || liana);
+  }
+
+  function keyProc(fn: (c: number, m: GuiMsg) => void): EvProc<GuiMsg> {
+    return (m) => {
+      if (m.msg === GUI_E_KEYBOARD && !keysBlocked()) fn(m.key ?? 0, m);
+    };
+  }
+
+  const gameKeyboardP = keyProc((c) => gameKeyboard(c));
+  const konecPresunuP = keyProc((c, m) => {
+    if (battle?.phase === 'moving' && konecPresunu(c, battle)) m.msg = -1;
+  });
+  const programmingKeyboardP = keyProc((c) => {
+    if (battle?.phase === 'programming') programmingKeyboard(c, battle);
+  });
+  const invKeyboardP = keyProc((c) => invKeyboard(c));
+  const saveloadKeyboardP = keyProc((c) => saveloadKeyboard(c));
+  const knihaKeyboardP = keyProc((c) => knihaKeyboardProc(c));
+  const setupKeyboardP = keyProc((c) => setupKeyboard(c));
+  const keyBreakSleepP = keyProc(() => {
+    if (sleeping) sleeping.broken = true;
+  });
+  const mapKeyboardP = keyProc((c) => {
     if (teleportPick) {
       const view = teleportPick.view;
       const before = automapView;
       automapView = view;
       mapKeyboard(c, view, () => undefined);
       automapView = before;
-      mapTeleportKeyboard(c);
-      return;
+    } else if (automapView) mapKeyboard(c, automapView, () => closeAutomap());
+  });
+  const mapTeleportKeyboardP = keyProc((c, m) => {
+    if (mapTeleportKeyboard(c)) m.msg = -1;
+  });
+  const psaniPoznamekP = keyProc((c, m) => {
+    psaniPoznamekEvent(c);
+    m.msg = -1;
+  });
+  const shopKeyboardP = keyProc((c) => {
+    if (shopUi && !shopUi.haggle) shopUi.bubble = null;
+    shopKeyboardProc(c);
+  });
+  const keyCheckP = keyProc((c) => keyCheck(c));
+  const selectRuneKbdP = keyProc((c) => selectRuneKbd(c));
+  const kbdEndGameP = keyProc(() => {
+    if (endGame && endGame.phase === 'dead' && endGame.wait >= 3) {
+      endGame.phase = 'load';
+      wireSaveLoad(SAVELOAD_ERROR);
     }
-    if (automapView) {
-      mapKeyboard(c, automapView, () => closeAutomap());
-      return;
-    }
-    if (globalMap) return;
-    if (shopUi) {
-      if (!shopUi.haggle) shopUi.bubble = null;
-      shopKeyboardProc(c);
-      return;
-    }
-    if (dialogUi) {
-      keyCheck(c);
-      return;
-    }
-    if (runeUi) {
-      selectRuneKbd(c);
-      return;
-    }
+  });
+  const KEYBOARD_PROCS = [gameKeyboardP, konecPresunuP, programmingKeyboardP, invKeyboardP, saveloadKeyboardP, knihaKeyboardP, setupKeyboardP, keyBreakSleepP, mapTeleportKeyboardP, mapKeyboardP, psaniPoznamekP, shopKeyboardP, keyCheckP, selectRuneKbdP, kbdEndGameP];
+
+  function screenKeyboardProcs(): EvProc<GuiMsg>[] {
+    if (endGame && !saveLoad) return endGame.phase === 'dead' && endGame.wait >= 3 ? [kbdEndGameP] : [];
+    if (saveLoad && !setup && !bookOpen) return saveLoad.mode === SAVELOAD_ERROR ? [] : [saveloadKeyboardP];
+    if (bookOpen) return [knihaKeyboardP];
+    if (setup) return [setupKeyboardP];
+    if (sleeping) return [keyBreakSleepP];
+    if (inventoryOpen) return [invKeyboardP];
+    if (teleportPick) return [mapTeleportKeyboardP, mapKeyboardP];
+    if (automapView) return noteEdit ? [mapKeyboardP, psaniPoznamekP] : [mapKeyboardP];
+    if (globalMap) return [];
+    if (shopUi) return shopUi.haggle ? [] : [shopKeyboardP];
+    if (dialogUi) return [keyCheckP];
+    if (runeUi) return runeUi.mode === 'runes' ? [selectRuneKbdP] : [];
     if (battle) {
-      if (battle.phase === 'moving') {
-        if (konecPresunu(c, battle) || presunBlocked(c, battle)) return;
-      } else {
-        if (battle.phase === 'programming') programmingKeyboard(c, battle);
-        return;
-      }
+      if (battle.phase === 'moving') return [gameKeyboardP, konecPresunuP];
+      return battle.phase === 'programming' ? [programmingKeyboardP] : [];
     }
-    gameKeyboard(c);
+    return [gameKeyboardP];
+  }
+
+  function syncKeyboardWiring(): void {
+    const wired = messageBox || (askSave && askSaveBehind(askSave)) ? [] : screenKeyboardProcs();
+    for (const proc of KEYBOARD_PROCS) if (!wired.includes(proc)) gui.tree.remove(GUI_E_KEYBOARD, proc);
+    for (const proc of wired) gui.tree.add(GUI_E_KEYBOARD, proc);
   }
 
   function invKeyboard(c: number): void {
@@ -4794,6 +4798,7 @@ export function runDungeonView(
 
   function gameKeyboard(c: number): void {
     if (script?.passZavora) return;
+    if (battle?.phase === 'moving' && presunBlocked(c, battle)) return;
     const scan = c >> 8;
     switch (scan) {
       case 17:
@@ -4838,7 +4843,7 @@ export function runDungeonView(
         return;
       case 57:
         scriptTouch();
-        if (battle?.phase === 'moving') konecPresunu(28 << 8, battle);
+        if (battle?.phase === 'moving') sendKey(28 << 8);
         return;
       case 15:
       case 50:
@@ -5006,6 +5011,7 @@ export function runDungeonView(
     const elapsedTicks = userTimer(timers, timerValue, TIMERSPEED);
     if (!saveLoad) syncSoundView();
     syncMainWiring();
+    syncKeyboardWiring();
     if (elapsedTicks) eTimer(elapsedTicks);
     dialogAnimResume(timerValue);
     jadroIdle();
