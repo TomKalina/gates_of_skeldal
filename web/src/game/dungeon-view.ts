@@ -76,6 +76,7 @@ import { animateCheckbox, askSaveWindow, message as runMessage, smlouvatWindow }
 import { keyboardCode, keyText, mergeMsEvent } from '../gui/dom-input';
 import { createKeyboardDevice, getBiosCode, keyboardDevice, SDL_SCANCODE_DOWN, SDL_SCANCODE_UP } from '../platform/keyboard-map';
 import { getCapslockState, getShiftKeyState, updateKeyState } from '../platform/input-context';
+import { globalKbd } from '../platform/dump';
 import { isJoystickUsed } from '../platform/joystick';
 import { applyBytes, Gui, MS_EVENT_MOUSE_LPRESS as GUI_LPRESS, MS_EVENT_MOUSE_LRELEASE as GUI_LRELEASE, MS_EVENT_MOUSE_MOVE as GUI_MOVE, MS_EVENT_MOUSE_MPRESS as GUI_MPRESS, MS_EVENT_MOUSE_MRELEASE as GUI_MRELEASE, MS_EVENT_MOUSE_RPRESS as GUI_RPRESS, MS_EVENT_MOUSE_RRELEASE as GUI_RRELEASE, type GuiEventProc, type GuiMsg, type GuiWindow, type MsEvent } from '../gui/gui';
 import { E_IDLE as GUI_E_IDLE, E_KEYBOARD as GUI_E_KEYBOARD, E_MOUSE as GUI_E_MOUSE, E_TIMER as GUI_E_TIMER, E_WATCH as GUI_E_WATCH, type EvProc } from '../gui/event-tree';
@@ -4876,6 +4877,10 @@ export function runDungeonView(
     for (const proc of wired) gui.tree.add(GUI_E_KEYBOARD, proc);
   }
 
+  function globalKbdProc(m: GuiMsg): void {
+    if (m.msg === GUI_E_KEYBOARD) globalKbd(m.key ?? 0, canvas);
+  }
+
   function invKeyboard(c: number): void {
     switch (c >> 8) {
       case 0x17:
@@ -7165,6 +7170,7 @@ export function runDungeonView(
   window.addEventListener('keydown', onKeydown);
   window.addEventListener('keyup', onKeyup);
   canvas.addEventListener('wheel', onWheel, { passive: false });
+  gui.tree.add(GUI_E_KEYBOARD, globalKbdProc);
   syncKeyboardWiring();
   draw();
   enterGame();

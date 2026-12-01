@@ -1,6 +1,7 @@
 import { MENU_ITEMS, MENU_RECT, hitTestMenu, hitTestMenuBands, type MenuChoice } from '../gui/menu-nav';
 import type { HotspotMask } from '../gui/hotspot-mask';
 import { clientToCanvasPoint } from '../platform/canvas-transform';
+import { globalKbd } from '../platform/dump';
 import { deviceKeyCode } from '../gui/dom-input';
 import { drawAlignedText, fontColors, rgb555, type BitmapFont } from '../gfx/bitmap-font';
 import { effectShow, offscreen, TIMER_MS } from '../gui/effect-show';
@@ -191,6 +192,7 @@ export function runMainMenu(ctx: CanvasRenderingContext2D, assets: MainMenuAsset
     const cursor = menuKeyCursor(current, key);
     for (let i = 0; i < 5; i++) curDir[i] = i === cursor ? SELECT : UNSELECT;
     if (!assets.background) drawFallback();
+    globalKbd(key, canvas);
   }
 
   function hitTest(x: number, y: number): MenuChoice | null {

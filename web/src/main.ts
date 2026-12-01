@@ -1,4 +1,5 @@
 import { createScreenCanvas } from './platform/canvas-context';
+import { installFullscreenToggle } from './platform/fullscreen';
 import { imageDataToCanvas } from './game/portraits';
 import { attachMouseCursor, H_MS_DEFAULT, H_MS_SOUBOJ, H_MS_WHO, H_MS_ZARE, mouseSetDefault, registerCursor } from './platform/mouse-cursor';
 import { pickDDLFile } from './platform/asset-source';
@@ -77,6 +78,7 @@ function getAppRoot(): HTMLElement {
 }
 
 const app = getAppRoot();
+installFullscreenToggle(window, document.documentElement);
 
 // Dev convenience: vite.config.ts serves the developer's own local
 // data/SKELDAL.DDL at this path (dev server only, never in a production
