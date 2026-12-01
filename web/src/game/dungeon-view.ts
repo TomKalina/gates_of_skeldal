@@ -94,6 +94,8 @@ import { flagMapOf } from '../formats/map-file';
 import { konecKola, pozdrzAkci } from './battle';
 
 const SD_THING_IMPS = 0x8;
+const VIEW3D_MIDDLE_X = 320;
+const VIEW3D_MIDDLE_Y = 112;
 const SD_ITPUSH = 0x80;
 
 export interface DungeonTextureSet {
@@ -3592,7 +3594,8 @@ export function runDungeonView(
       return;
     }
     let touched = false;
-    if (rectContains(rectAtDepthLateral(1, 0), x, y)) {
+    const area = script ? clkTouchArea() : null;
+    if (script ? area !== null && area.x1 <= x && x <= area.x2 && area.y1 <= y - VIEWPORT.y && y - VIEWPORT.y <= area.y2 : rectContains(rectAtDepthLateral(1, 0), x, y)) {
       if (script) {
         scriptTouch();
         if (touchExt()) return;
@@ -3672,6 +3675,27 @@ export function runDungeonView(
     heldItem = null;
     afterScriptEvent();
     return true;
+  }
+
+  function clkTouchArea(): { x1: number; y1: number; x2: number; y2: number } | null {
+    const side = state.map.sides[state.sector * 4 + state.direction];
+    if (!side) return null;
+    const g0 = viewportGeometry[0]![0]![1]!;
+    const g1 = viewportGeometry[0]![1]![1]!;
+    if (side.flags & SD_SEC_VIS && side.sec !== 0) {
+      const tex = textures.raster?.main.get(side.sec);
+      if (!tex) return null;
+      const xa = ((side.xsec ?? 0) & 0xff) << 1;
+      const ya = 320 - (((side.ysec ?? 0) & 0xff) << 1);
+      const x2 = xa + Math.trunc(tex.width / 2);
+      const y2 = ya + Math.trunc(tex.height / 2);
+      const dx = VIEW3D_MIDDLE_X - g1.x;
+      const dy = VIEW3D_MIDDLE_Y + g1.y;
+      return { x1: x2 - tex.width + dx, y1: y2 - tex.height + dy, x2: x2 + dx, y2: y2 + dy };
+    }
+    if (side.sec !== 0) return null;
+    const x1 = VIEW3D_MIDDLE_X - g0.x;
+    return { x1, y1: VIEW3D_MIDDLE_Y + g1.y, x2: 640 - x1, y2: VIEW3D_MIDDLE_Y + g0.y };
   }
 
   function touchExt(): boolean {
