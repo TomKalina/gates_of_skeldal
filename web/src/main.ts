@@ -50,6 +50,7 @@ import { fnv1aHash, langLoad, langPatchStringTable, langReplacePathIfExists, noL
 import { advPatchConfig, adventureSaveFolder, configurePathtable, DEFAULT_MAP, readConfig, type PathsSection, type PathTable } from './game/advconfig';
 import { chainDDLArchives } from './formats/ddl-archive';
 import { hasMacroAction, loadMacros, MA, musicTextIndexes } from './game/macros';
+import { iniGetBoolean } from './platform/ini';
 
 const soundDevice = new SoundDevice();
 const musicLoader = createMusicLoader(async (name) => {
@@ -60,6 +61,7 @@ let soundSystem: SoundSystem | null = null;
 let dungeonSessions = 0;
 
 let START_MAP = DEFAULT_MAP;
+let minimapEnabled = false;
 let lang: LangSource = noLang();
 let pathTable: PathTable = configurePathtable(new Map());
 
@@ -132,6 +134,7 @@ async function getArchive(): Promise<DDLArchive> {
 }
 
 async function configureStart(query: URLSearchParams): Promise<boolean> {
+  minimapEnabled = iniGetBoolean(query.get('exploration_minimap'), 0) !== 0;
   const adventurePath = query.get('adv');
   const langPath = query.get('lang');
   if (adventurePath) {
@@ -1020,7 +1023,7 @@ async function enterDungeon(
     loadMap,
     levelTexts,
     inventoryAssets,
-    { items: itemsFile?.items ?? [], enemyTemplates, ...(sounds ? { sounds } : {}), ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), settings, saveSettings: writeSettings, humans: humanSprites(archive, itemsFile), itemCountOrgn, weaponAnims: itemsFile?.weaponAnims ?? [], itemSounds: itemsFile?.itemSounds ?? [], ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}), playVideo: (name, posy) => playMovieSeq(ctx, name, posy) },
+    { items: itemsFile?.items ?? [], enemyTemplates, ...(sounds ? { sounds } : {}), ...(mobControl ? { mobControl } : {}), script: scriptWorld, ...(globmapBuffer ? { globmap: new Uint8Array(globmapBuffer) } : {}), minimap: minimapEnabled, settings, saveSettings: writeSettings, humans: humanSprites(archive, itemsFile), itemCountOrgn, weaponAnims: itemsFile?.weaponAnims ?? [], itemSounds: itemsFile?.itemSounds ?? [], ...(combinations ? { combinations } : {}), ...(magic ? { magic } : {}), playVideo: (name, posy) => playMovieSeq(ctx, name, posy) },
   );
   dungeonSessions++;
   onEnter?.(view);

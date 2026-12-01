@@ -71,6 +71,7 @@ const MAGLOB_AFTERBATTLE = 10;
 const MAGLOB_BEFOREBATTLE = 9;
 const MAGLOB_AFTERSAVE = 4;
 const MOB_LIVE_FLAG = 0x80;
+const EX_ALWAYS_MINIMAP = 256;
 import { animateCheckbox, changeSlider, clickCheckbox, defaultSettings, drawSetup, newSetup, setupObjectAt, sliderValue, TIMERSPEED, unwireSetup, type GameSettings, type SetupAssets, type SetupObject, type SetupScreen } from './setup-screen';
 import { BOTT_Y, bottDispText, bottTimerTick, drawBottText, MSG_DELAY, type BottTimer } from './status-line';
 import { drawMessageBox, messageButtonAt, messageKey, openMessageWin, type MessageBox } from '../gui/message-box';
@@ -1696,7 +1697,7 @@ export function runDungeonView(
     if (textures.raster) drawRasterView(textures.raster, grid);
     else drawCanvasView(grid);
 
-    if (battle || world.minimap) drawMediumMapOverlay();
+    if (battle || world.minimap || (world.magic?.extras ?? 0) & EX_ALWAYS_MINIMAP) drawMediumMapOverlay();
     drawTopBar();
     drawFx();
     drawBottomBar();
