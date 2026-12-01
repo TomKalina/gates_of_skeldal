@@ -1,5 +1,8 @@
 import { drawAlignedText, drawBitmapText, fontColors, FONT_TSHADOW, rgb555, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
 import { putIndexed, type IndexedImage } from '../gui/primitives';
+import { label } from '../gui/basic-objects';
+import { NONE_BORDER, type Gui, type GuiWindow } from '../gui/gui';
+import { setupOkButton, skeldalCheckbox, skeldalSoupak } from './interfac-gui';
 
 export const SCREEN_OFFLINE = 17;
 export const TIMERSPEED = 25;
@@ -157,4 +160,85 @@ export function unwireSetup(screen: SetupScreen, s: GameSettings): void {
   s.autoattack = (find(screen, 110).value & 1) === 1;
   s.autosave = (find(screen, 120).value & 1) === 1;
   s.fastBattle = (find(screen, 130).value & 1) === 1;
+}
+
+export interface SetupHandlers {
+  doSetupChange: () => void;
+  changeZoom: () => void;
+  changeTurn: () => void;
+  exitSetupAction: () => void;
+}
+
+export function newSetupWindow(gui: Gui, s: GameSettings, texty: ReadonlyMap<number, string>, assets: SetupAssets, h: SetupHandlers): GuiWindow {
+  const checkbox = skeldalCheckbox(assets.checkbox);
+  const soupak = skeldalSoupak(assets.slider);
+  gui.setFont(assets.bold, fontColors(SETUP_COL2));
+  const w = gui.createWindow(0, SCREEN_OFFLINE, 639, 359, 0, NONE_BORDER);
+  w.drawEvent = (g, win) => putIndexed(g.ctx, assets.desktop, win.x, win.y);
+  gui.desktopAddWindow(w);
+  gui.define(10, 50, 270, 190, 20, 0, checkbox);
+  gui.cDefault(s.swap ? 1 : 0);
+  gui.onControlChange(h.doSetupChange);
+  gui.define(20, 50, 300, 190, 20, 0, checkbox);
+  gui.cDefault(s.outFilter ? 1 : 0);
+  gui.onControlChange(h.doSetupChange);
+  for (let i = 0; i < 3; i++) {
+    gui.define(30 + i * 10, 410, 60 + i * 30, 90, 20, 0, checkbox);
+    gui.cDefault(s.zoomSpeed === i ? 1 : 0);
+    gui.onControlChange(h.changeZoom);
+  }
+  for (let i = 0; i < 3; i++) {
+    gui.define(60 + i * 10, 510, 60 + i * 30, 90, 20, 0, checkbox);
+    gui.cDefault(s.turnSpeed === i ? 1 : 0);
+    gui.onControlChange(h.changeTurn);
+  }
+  const flags = [s.showNames, s.enableSort, s.autoattack, s.autosave, s.fastBattle];
+  for (let i = 0; i < 5; i++) {
+    gui.define((i + 9) * 10, 410, 180 + i * 30, 190, 20, 0, checkbox);
+    gui.cDefault(flags[i] ? 1 : 0);
+  }
+  for (let i = 0; i < TEXT_C.length; i++) gui.define(-1, TEXT_X[i]!, TEXT_Y[i]! - 1, 1, 1, 0, label, texty.get(TEXT_C[i]!) ?? '');
+  SLIDER_FIELDS.forEach((field, i) => {
+    gui.define(200 + i * 10, 50 + i * 60, 30, 30, 200, 0, soupak, field === 'music' ? 127 : 255);
+    gui.cDefault(s[field]);
+    gui.onControlChange(h.doSetupChange);
+  });
+  gui.define(200 + 5 * 10, 50 + 5 * 60, 30, 30, 200, 0, soupak, TIMERSPEED - 1);
+  gui.cDefault(s.timerspeed > TIMERSPEED ? 0 : TIMERSPEED - s.timerspeed);
+  gui.onControlChange(h.doSetupChange);
+  gui.define(300, 559, 336, 81, 21, 0, setupOkButton(assets.ok), texty.get(174) ?? '');
+  gui.onControlChange(h.exitSetupAction);
+  gui.property(null, assets.tiny, COLOR_TOPBAR, 0);
+  gui.redrawWindow();
+  return w;
+}
+
+export function doSetupChange(gui: Gui, s: GameSettings): void {
+  const o = gui.oAktual;
+  if (!o) return;
+  const c = gui.fGetValue(0, o.id) & 0xff;
+  if (o.id === 10) s.swap = (c & 1) === 1;
+  else if (o.id === 20) s.outFilter = (c & 1) === 1;
+  else if (o.id === 250) s.timerspeed = TIMERSPEED - c;
+  else s[SLIDER_FIELDS[o.id / 10 - 20]!] = c;
+}
+
+export function changeZoomGui(gui: Gui, s: GameSettings): void {
+  const id = gui.oAktual?.id ?? 0;
+  for (let i = 30; i < 60; i += 10) gui.cSetValue(0, i, (gui.fGetValue(0, i) & ~1) | (i === id ? 1 : 0));
+  s.zoomSpeed = (id - 30) / 10;
+}
+
+export function changeTurnGui(gui: Gui, s: GameSettings): void {
+  const id = gui.oAktual?.id ?? 0;
+  for (let i = 60; i < 90; i += 10) gui.cSetValue(0, i, (gui.fGetValue(0, i) & ~1) | (i === id ? 1 : 0));
+  s.turnSpeed = (id - 60) / 10;
+}
+
+export function unwireSetupGui(gui: Gui, s: GameSettings): void {
+  s.showNames = (gui.fGetValue(0, 90) & 1) === 1;
+  s.enableSort = (gui.fGetValue(0, 100) & 1) === 1;
+  s.autoattack = (gui.fGetValue(0, 110) & 1) === 1;
+  s.autosave = (gui.fGetValue(0, 120) & 1) === 1;
+  s.fastBattle = (gui.fGetValue(0, 130) & 1) === 1;
 }
