@@ -27,6 +27,8 @@ export interface Battle {
   pohyblivost: number[];
   round: number;
   counter: number;
+  neco: number;
+  roundEnd: boolean;
   minwait: number;
   maxwait: number;
   nowait: boolean;
@@ -48,6 +50,8 @@ export interface Battle {
   pendingAttack: { p: Fighter; mob: number; chaos: number; bonus: number; ruka: number; it: ItemDef; hitpos: number } | null;
   fear: { p: Fighter; cesta: number[]; i: number; wf: number; until: number; waiting: boolean } | null;
   onRoundEnd?: () => void;
+  delayActions?: () => void;
+  weaponDone?: () => void;
   redrawScene?: () => void;
   viewSwitched?: () => void;
   buildPlayerMap?: () => void;
@@ -77,6 +81,8 @@ export function createBattle(world: MobWorld): Battle {
     pohyblivost: world.combat!.fighters.map(() => 0),
     round: 0,
     counter: 0,
+    neco: 1,
+    roundEnd: false,
     minwait: 0,
     maxwait: -1,
     nowait: false,
@@ -649,6 +655,7 @@ function core(b: Battle): StepResult {
     return { defeated: true };
   }
   world.combat!.vybranaZbran = -1;
+  b.roundEnd = false;
   const nxt = b.order[b.orderPos++] ?? 0;
   if (nxt > 0) {
     const m = world.mobs[nxt - 1]!;
@@ -666,6 +673,7 @@ function core(b: Battle): StepResult {
       }
     }
     checkMobsBattle(b);
+    b.roundEnd = true;
     b.minwait = 16;
     b.maxwait = 32;
     world.motion = true;
@@ -692,11 +700,15 @@ function core(b: Battle): StepResult {
 export function battleTick(b: Battle): StepResult {
   const { world } = b;
   if (b.phase === 'programming') {
-    if (world.motion) {
+    if (world.motion || world.busy?.()) b.neco = 1;
+    if (b.neco) {
+      b.neco = 0;
       world.motion = false;
       world.mobs.forEach((m, i) => {
         if (m.vlajky & MOB_LIVE) mobLive(world, i);
       });
+      if (world.motion) b.neco = 1;
+      world.motion = false;
     }
     return {};
   }
@@ -705,34 +717,52 @@ export function battleTick(b: Battle): StepResult {
     fearTick(b);
     return {};
   }
+  hratSouboj(b);
+  if (!jadroReady(b)) return {};
+  return jadroSouboje(b);
+}
+
+export function hratSouboj(b: Battle): void {
+  const { world } = b;
+  if (world.motion || world.busy?.()) b.neco = 1;
+  b.neco = b.neco === 2 ? 0 : 2;
   world.motion = false;
   calcFly(flyContext(b));
   world.mobs.forEach((m, i) => {
     if (m.vlajky & MOB_LIVE) mobLive(world, i);
   });
-  const pa = b.pendingAttack;
-  if (pa) {
-    if (b.animFrames > pa.hitpos || !b.weaponRunning?.()) {
-      b.pendingAttack = null;
-      world.combat!.vybranaZbran = pa.it ? world.combat!.items.indexOf(pa.it) + 1 : 0;
-      resolveAttack(b, pa.p, pa.mob, pa.chaos, pa.bonus, pa.ruka, pa.it);
-    }
-    world.motion = true;
-    return {};
-  }
-  if (world.busy?.()) world.motion = true;
-  let busy = world.motion;
-  if (busy) {
-    if (++b.counter >= b.maxwait && b.maxwait > 0) busy = false;
-  } else if (++b.counter < b.minwait) busy = true;
-  if (!busy) {
-    if (b.clock && b.clock() < b.pozdrzeno) busy = true;
+  b.delayActions?.();
+  if (world.motion) b.neco = 1;
+  world.motion = false;
+  if (b.neco) {
+    if (++b.counter >= b.maxwait && b.maxwait > 0) b.neco = 0;
+  } else if (++b.counter < b.minwait) b.neco = 2;
+  if (!b.neco) {
+    if (b.clock && b.clock() < b.pozdrzeno) b.neco = 1;
     b.counter = 0;
     b.maxwait = -1;
     b.minwait = 0;
   }
-  if (busy && !b.nowait) return {};
-  return core(b);
+  const pa = b.pendingAttack;
+  if (pa && (b.animFrames > pa.hitpos || !b.weaponRunning?.())) {
+    b.pendingAttack = null;
+    b.weaponDone?.();
+    world.combat!.vybranaZbran = pa.it ? world.combat!.items.indexOf(pa.it) + 1 : 0;
+    resolveAttack(b, pa.p, pa.mob, pa.chaos, pa.bonus, pa.ruka, pa.it);
+    b.neco = 1;
+    world.motion = false;
+  }
+}
+
+export function jadroReady(b: Battle): boolean {
+  return b.phase === 'running' && !b.pendingAttack && !b.fear && (!b.neco || !b.world.battle || b.nowait);
+}
+
+export function jadroSouboje(b: Battle): StepResult {
+  const r = core(b);
+  if (b.world.motion) b.neco = 1;
+  b.world.motion = false;
+  return r;
 }
 
 function leaveBattle(b: Battle): void {

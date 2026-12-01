@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SD_PLAY_IMPS, SD_PRIM_VIS, SD_TRANSPARENT, type DungeonMap, type MapSector, type MapSide } from '../formats/map-file';
-import { AC, addPcAction, battleTick, beginRound, createBattle, endMoving, moverStepped, startBattle, type Battle } from './battle';
+import { AC, addPcAction, battleTick, beginRound, createBattle, endMoving, hratSouboj, jadroReady, moverStepped, startBattle, type Battle } from './battle';
 import { checkNewLevel, createFighter, playerCheckDeath, type Fighter } from './fighters';
 import { loadEnemies, mobsHit, MOB_IN_BATTLE, MOB_LIVE, type MobWorld } from './mob-world';
 import { createMob, type Mob } from './mobs';
@@ -333,5 +333,37 @@ describe('mobs_hit', () => {
     const i = fighters.findIndex((f) => f.dostal === 7);
     expect(i).toBeGreaterThanOrEqual(0);
     expect(calls).toEqual([[i, 7, 100]]);
+  });
+});
+
+describe('hrat_souboj and jadro_souboje', () => {
+  it('keeps neco_v_pohybu set for two steps after an action like the 2/0 toggle', () => {
+    const { battle, world } = setup();
+    world.mobs[0]!.vlajky &= ~MOB_LIVE;
+    battle.phase = 'running';
+    battle.neco = 0;
+    world.motion = true;
+    hratSouboj(battle);
+    expect(battle.neco).toBe(2);
+    expect(jadroReady(battle)).toBe(false);
+    hratSouboj(battle);
+    expect(battle.neco).toBe(0);
+    expect(jadroReady(battle)).toBe(true);
+  });
+
+  it('holds the core for minwait steps and runs it at once with nowait', () => {
+    const { battle, world } = setup();
+    world.mobs[0]!.vlajky &= ~MOB_LIVE;
+    battle.phase = 'running';
+    battle.neco = 2;
+    battle.minwait = 4;
+    const states: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      hratSouboj(battle);
+      states.push(battle.neco);
+    }
+    expect(states).toEqual([2, 2, 2, 0, 2]);
+    battle.nowait = true;
+    expect(jadroReady(battle)).toBe(true);
   });
 });

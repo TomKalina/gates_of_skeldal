@@ -14,7 +14,7 @@ import { BG_BLEND, drawAlignedText, drawGlyphs16, fontColors, rgb555, type Bitma
 import { stepAllAnimations } from './animation';
 import { pumpTick } from '../platform/events';
 import { clkMainView, findInClickMap, gameClkMap, msClicker, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_MOVE, MS_EVENT_MOUSE_RPRESS, type ClkProc, type GameProc } from './click-map';
-import { addToTimer, createTimerTree, deleteFromTimer, holdTimer, timming, TM_BOTT_MESSAGE, TM_CHECKBOX, TM_CLEAR_ZASAHY, TM_FAST_TIMER, TM_FLY, TM_REGEN, TM_SCENE, TM_VZPLANUTI, userTimer } from '../platform/timer-tree';
+import { addToTimer, createTimerTree, deleteFromTimer, holdTimer, timming, TM_BOTT_MESSAGE, TM_CHECKBOX, TM_CLEAR_ZASAHY, TM_FAST_TIMER, TM_FLY, TM_REGEN, TM_SCENE, TM_SCENE2, TM_VZPLANUTI, userTimer } from '../platform/timer-tree';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
 import { afterPending, loadMacros, MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroFireball, type MacroHost, type MacroLoadLevel, type MacroSound, type MacroTable } from './macros';
@@ -23,7 +23,7 @@ import { applyMobState, applyScriptState, capturePristine, deserializeStore, loa
 import { FLY_DESTROY, FLY_IN_FLY, FLY_NEDULEZITA, FLY_NEHMOTNA } from './fly';
 import { parseLegacyMobTable, parseMobPlacements, type Mob } from './mobs';
 import { calcMobs, calcSpecTextures, checkAllMobs, loadEnemies, mobAlter, spreadNoise, stopMob, type MobWorld } from './mob-world';
-import { AC, addPcAction, addThrow, battleTick, createBattle, endMoving, fearTick, moverCanStep, moverStepped, nextFighterUser, startBattle, type Battle } from './battle';
+import { AC, addPcAction, addThrow, battleTick, createBattle, endMoving, fearTick, hratSouboj, jadroReady, jadroSouboje, moverCanStep, moverStepped, nextFighterUser, startBattle, type Battle, type StepResult } from './battle';
 import { buildFlyMap, calcFly, throwFly, type Fly, type FlyContext } from './fly';
 import { createFighter, fighterToCharacter, recalcFighter, weightDefect, type Fighter } from './fighters';
 import { addSleepTicks, endSleep, realRegeneration, REGEN_TIMER, sleepStep, startSleep, tickTack, type RegenHost, type SleepHost, type SleepState, type SurvivalContext } from './survival';
@@ -40,6 +40,7 @@ import { checkFletna, checkGlobalFletna, createFlute, FLUTE_SOUNDS, fletnaCanAdd
 import { transitionBlits, transitionPhase, type TransitionKind } from '../engine/view-transition';
 import type { SpellDef } from './spells';
 import { addMagicAction } from './battle';
+import { LIANA_HOLD_MS, LIANA_ROTATE_MS, lianaPhase, otocObrazPodleMatice } from './liana';
 import { areaCast, askWho, cast, createMagicState, getRuneEnable, getRuneName, getSpellColor, getSpellInfo, kouzlaAnm, kouzlaKola, loadSpells, magicTimers, mobCast, removeAllMobSpells, saveSpells, thingCast as magicThingCast, unaffectDemon, type FlySpec, type Magic, type MagicHost, type SavedSpell } from './magic';
 import { drawPowerBar, drawRuneBar, drawSpellDef, extractByMask, powerRowAt, runeMaskAt, RUNE_PANEL, type RuneAssets } from './rune-bar';
 import { getSpellTeleport, getSpellTrack } from './spells';
@@ -1356,6 +1357,7 @@ export function runDungeonView(
   let spellAnim: { player: MgifPlayer; last: boolean; name: string; mirror: boolean; weapon: boolean } | null = null;
   let teleEffect: { sector: number; direction: number; counter: number; started: boolean; moved: boolean; blank: boolean } | null = null;
   let virSpin: { smer: 1 | -1; left: number } | null = null;
+  let liana: { picture: ImageData; frame: ImageData; start: number; phase: number; redraw: boolean } | null = null;
   let pendingAnim: string | null = null;
   let magicBusy = false;
   let spellIconPhase = 0;
@@ -1424,7 +1426,7 @@ export function runDungeonView(
     }
     drawProgram(b, assets, okno);
     const blood = mobWorld?.blood;
-    if (blood && blood.phase <= 7) {
+    if (blood && blood.phase <= 7 && b.phase !== 'programming') {
       const image = assets.blood[blood.block - 1];
       if (image) ctx.drawImage(imageDataToCanvas(image), 0, 105 * blood.phase, 120, 102, 520, BOTTOM_BAR.y, 120, 102);
       drawAlignedText(ctx, assets.tiny, String(blood.amount), 580, BOTTOM_BAR.y + 51, 1, 1, fontColors(rgb555(31, 31, 31)));
@@ -1504,7 +1506,17 @@ export function runDungeonView(
       const name = world.weaponAnims?.[anim - 1];
       if (!name || spellAnim) return false;
       startSpellAnim(name, mirror, true);
-      return spellAnim !== null;
+      if (!spellAnim) return false;
+      holdTimer(timers, TM_SCENE, true);
+      addToTimer(timers, TM_SCENE2, battleSpeed(), -1, () => hratSoubojProc());
+      return true;
+    };
+    battle.weaponDone = () => {
+      deleteFromTimer(timers, TM_SCENE2);
+      holdTimer(timers, TM_SCENE, false);
+    };
+    battle.delayActions = () => {
+      if (script?.dActions) doDelayActions(script);
     };
     battle.weaponRunning = () => spellAnim?.weapon === true;
     battle.onRoundEnd = battleRoundEnd;
@@ -1555,10 +1567,8 @@ export function runDungeonView(
     draw();
   }
 
-  function battleStep(): void {
+  function battleStep(result: StepResult): void {
     if (!battle || !mobWorld) return;
-    if (spellAnim?.weapon && settings.fastBattle) advanceSpellAnim();
-    const result = battleTick(battle);
     battleView();
     syncFighters();
     if (battle.phase === 'armor' && !inventoryOpen) openInventory(battle.movingPlayer);
@@ -1636,6 +1646,10 @@ export function runDungeonView(
   let seeMonster = false;
 
   function draw(): void {
+    if (liana) {
+      ctx.putImageData(liana.frame, VIEWPORT.x, VIEWPORT.y);
+      return;
+    }
     drawScreen();
     if (boatSprite && script?.lodka && chrome.lodka && !video) ctx.drawImage(imageDataToCanvas(chrome.lodka), 0, VIEWPORT.y + 301);
   }
@@ -3360,7 +3374,7 @@ export function runDungeonView(
   }
 
   function onMouseDown(e: MouseEvent): void {
-    if (video || teleEffect || virSpin) return;
+    if (video || teleEffect || virSpin || liana) return;
     if (messageBox && (endGame || saveLoad)) {
       const pt = canvasPoint(e);
       onMessageMouseDown(e, pt.x, pt.y);
@@ -4158,7 +4172,7 @@ export function runDungeonView(
   }
 
   function onKeydown(e: KeyboardEvent): void {
-    if (video || teleEffect || virSpin) return;
+    if (video || teleEffect || virSpin || liana) return;
     if (messageBox) {
       const id = messageKey(messageBox.box, e.key);
       if (id !== null) {
@@ -4366,7 +4380,8 @@ export function runDungeonView(
   const GAMESPEED = TICK_MS / 25;
   let globalAnimCounter = 0;
   const timers = createTimerTree();
-  let mainWired: 'main' | 'rune' | null = null;
+  type SceneProc = 'main' | 'rune' | 'programming' | 'core' | 'presun' | 'roundEnd';
+  let mainWired: SceneProc | null = null;
   let regenWired = false;
 
   function bumpAnimCounter(): void {
@@ -4417,17 +4432,34 @@ export function runDungeonView(
     syncMainWiring();
   }
 
+  function battleSpeed(): number {
+    return Math.max(1, settings.fastBattle ? GAMESPEED_FASTBATTLE : GAMESPEED);
+  }
+
+  function battleScene(b: Battle): SceneProc | null {
+    if (b.phase === 'programming') return 'programming';
+    if (b.phase === 'running') return b.roundEnd ? 'roundEnd' : 'core';
+    if (b.phase === 'moving') return 'presun';
+    if (b.phase === 'over') return 'main';
+    return null;
+  }
+
   function syncMainWiring(): void {
-    const open = !world.mobControl?.paused && !inventoryOpen && !automapView && !globalMap && !bookOpen && !setup && !saveLoad && !dialogUi && !shopUi && !sleeping;
-    const wired = open ? (runeUi ? 'rune' : 'main') : null;
+    const open = !world.mobControl?.paused && !liana && !inventoryOpen && !automapView && !globalMap && !bookOpen && !setup && !saveLoad && !dialogUi && !shopUi && !sleeping;
+    const wired = open ? (runeUi ? 'rune' : battle ? battleScene(battle) : 'main') : null;
     if (wired !== mainWired) {
       mainWired = wired;
       deleteFromTimer(timers, TM_FLY);
       deleteFromTimer(timers, TM_SCENE);
+      deleteFromTimer(timers, TM_SCENE2);
       if (wired === 'main') {
         addToTimer(timers, TM_SCENE, GAMESPEED, -1, () => refreshScene());
         addToTimer(timers, TM_FLY, GAMESPEED, -1, () => tickFlies());
       } else if (wired === 'rune') addToTimer(timers, TM_SCENE, GAMESPEED, -1, () => runeBarRedrawing());
+      else if (wired === 'programming') addToTimer(timers, TM_SCENE, GAMESPEED, -1, () => soubojeRedrawing());
+      else if (wired === 'core') addToTimer(timers, TM_SCENE, battleSpeed(), -1, () => hratSoubojProc());
+      else if (wired === 'presun') addToTimer(timers, TM_SCENE, GAMESPEED, -1, () => hratSoubojProc());
+      else if (wired === 'roundEnd') addToTimer(timers, TM_SCENE, GAMESPEED, -1, () => refreshScene());
     }
     const regen = wired === 'main' && Boolean(scriptWorld && script) && !battle && !levelLoading && !ending && !endGame && !world.mobControl?.frozen;
     if (regen !== regenWired) {
@@ -4437,11 +4469,11 @@ export function runDungeonView(
     }
   }
   let animationFrameId = 0;
-  let lastBattleAt = 0;
   const GAMESPEED_FASTBATTLE = 2;
   function tickLoop(now: number): void {
     animationFrameId = requestAnimationFrame(tickLoop);
     if (video) return;
+    if (liana && otaceniObrazu(liana, now)) return;
     if (battle?.fear) {
       fearTick(battle);
       battleView();
@@ -4456,17 +4488,10 @@ export function runDungeonView(
     }
     const timerMs = (25 * settings.timerspeed) / TIMERSPEED;
     const elapsedTicks = userTimer(timers, Math.floor(now / timerMs), TIMERSPEED);
-    if (!saveLoad) {
-      syncSoundView();
-      if (battle && settings.fastBattle && !dialogUi && !shopUi && now - lastBattleAt >= GAMESPEED_FASTBATTLE * timerMs) {
-        lastBattleAt = now;
-        bumpAnimCounter();
-        battleStep();
-        draw();
-      }
-    }
+    if (!saveLoad) syncSoundView();
     syncMainWiring();
     if (elapsedTicks) eTimer(now, elapsedTicks);
+    jadroIdle();
   }
 
   function eTimer(now: number, ticks: number): void {
@@ -4499,10 +4524,63 @@ export function runDungeonView(
     magicFrame();
   }
 
+  function otaceniObrazu(l: NonNullable<typeof liana>, now: number): boolean {
+    const curtime = now - l.start;
+    if (l.phase < 1) {
+      l.phase = lianaPhase(curtime);
+      otocObrazPodleMatice(l.picture.data, l.frame.data, l.phase);
+      draw();
+      return false;
+    }
+    if (curtime < LIANA_ROTATE_MS + LIANA_HOLD_MS) return true;
+    liana = null;
+    if (l.redraw) redrawScene();
+    rewireMain();
+    return false;
+  }
+
   function redrawScene(): void {
     draw();
-    if (!(battle && settings.fastBattle)) bumpAnimCounter();
+    bumpAnimCounter();
     magicFrame();
+  }
+
+  function battleRedraw(): void {
+    const ctx = flyContext();
+    if (ctx) visibleFlies = buildFlyMap(ctx);
+    redrawScene();
+    if (ctx) calcSpecTextures(ctx.world);
+  }
+
+  function soubojeRedrawing(): void {
+    if (!battle) return;
+    battleTick(battle);
+    if (!world.mobControl?.frozen) stepAllAnimations(state.map, animationMacros());
+    battleRedraw();
+    battleStep({});
+  }
+
+  function hratSoubojProc(): void {
+    const b = battle;
+    if (!b || !mobWorld) return;
+    battleRedraw();
+    if (b.phase !== 'moving') {
+      if (mobWorld.blood && mobWorld.blood.phase <= 7) mobWorld.blood.phase++;
+      if (script) {
+        checkPlayersPlace(script, 0);
+        afterScriptEvent();
+      }
+    }
+    hratSouboj(b);
+    if (!world.mobControl?.frozen) stepAllAnimations(state.map, animationMacros());
+    battleStep({});
+  }
+
+  function jadroIdle(): void {
+    for (let guard = 0; guard < 256 && battle && (mainWired === 'core' || mainWired === 'roundEnd') && jadroReady(battle); guard++) {
+      battleStep(jadroSouboje(battle));
+      syncMainWiring();
+    }
   }
 
   function refreshScene(): void {
@@ -4512,7 +4590,7 @@ export function runDungeonView(
     }
     if (stepFx()) draw();
     if (virSpin) {
-      if (!(battle && settings.fastBattle)) bumpAnimCounter();
+      bumpAnimCounter();
       while (virSpin && !viewTransition) virTurn();
       return;
     }
@@ -4531,9 +4609,7 @@ export function runDungeonView(
     pumpTick();
     if (!world.mobControl?.frozen) stepAllAnimations(state.map, animationMacros());
     const calcScript = script && !battle && !world.mobControl?.frozen && !levelLoading ? script : null;
-    if (battle) {
-      if (!settings.fastBattle) battleStep();
-    } else {
+    if (!battle) {
       if (calcScript?.dActions) doDelayActions(calcScript);
       if (mobWorld && !world.mobControl?.frozen) {
         syncParty(mobWorld);
@@ -4703,9 +4779,17 @@ export function runDungeonView(
     },
     fireball: scriptFireball,
     redraw: () => {
-      draw();
-      bumpAnimCounter();
+      if (liana) {
+        liana.redraw = true;
+        return;
+      }
+      redrawScene();
       rewireMain();
+    },
+    liana: () => {
+      draw();
+      liana = { picture: ctx.getImageData(VIEWPORT.x, VIEWPORT.y, VIEWPORT.width, VIEWPORT.height), frame: ctx.getImageData(VIEWPORT.x, VIEWPORT.y, VIEWPORT.width, VIEWPORT.height), start: performance.now(), phase: 0, redraw: false };
+      syncMainWiring();
     },
     identify: (lines) => {
       rewireMain();
@@ -5200,7 +5284,7 @@ export function runDungeonView(
     let busy = false;
     if (spellAnim) {
       busy = true;
-      if (!(spellAnim.weapon && battle && settings.fastBattle)) advanceSpellAnim();
+      advanceSpellAnim();
     }
     if (spellIconMask && ++spellIconPhase >= 10) {
       spellIconMask = 0;

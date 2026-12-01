@@ -176,6 +176,7 @@ export interface MapScriptHost {
   music?(trackdef: string): void;
   identify?(lines: string[]): void;
   redraw?(): void;
+  liana?(): void;
   teleportMob?(mob: number): void;
   teleportEffect?(effect: boolean): boolean;
   curGroup?(): number;
@@ -917,6 +918,7 @@ function mapTeleport(s: MapScript, sector: number, target: number): boolean {
 }
 
 function mapLiana(s: MapScript): boolean {
+  s.host.liana?.();
   s.host.withParty((fighters) => fighters.forEach((h, i) => {
     if (getPlayerTriggered(s, i)) {
       playerHit(h, h.lives, s.host.battle(), s.items);
