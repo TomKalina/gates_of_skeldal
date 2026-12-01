@@ -134,47 +134,54 @@ export interface SleepHost extends RegenHost {
 export interface SleepState {
   hours: number;
   stopped: boolean;
+  resume: boolean;
+  breakSleep: boolean;
 }
 
 export function startSleep(host: SleepHost): SleepState | null {
   if (!host.globals.sleepTicks) return null;
   if (!host.startSleep()) return null;
-  return { hours: 0, stopped: false };
+  return { hours: 0, stopped: false, resume: false, breakSleep: false };
 }
 
 export function sleepStep(host: SleepHost, state: SleepState): number | null {
   const g = host.globals;
-  if (!g.sleepTicks || state.stopped) {
-    state.stopped = true;
-    return null;
-  }
-  let hour: number | null = null;
-  let breakSleep = false;
-  if (!(g.sleepTicks % 6)) {
-    const reg = g.sleepTicks % HODINA === 0;
-    if (reg) {
-      host.withParty((fighters) => {
-        for (const p of fighters) if (sleepRegenerace(p, host.context())) breakSleep = true;
-      });
-      hour = state.hours++;
-    }
-    host.sleepEnemy(reg);
+  if (state.resume) {
+    state.resume = false;
+    host.sleepEnemy(true);
     host.checkPlayersPlace();
+  } else {
+    if (!g.sleepTicks || state.stopped) {
+      state.stopped = true;
+      return null;
+    }
+    state.breakSleep = false;
+    if (!(g.sleepTicks % 6)) {
+      if (g.sleepTicks % HODINA === 0) {
+        host.withParty((fighters) => {
+          for (const p of fighters) if (sleepRegenerace(p, host.context())) state.breakSleep = true;
+        });
+        state.resume = true;
+        return state.hours++;
+      }
+      host.sleepEnemy(false);
+      host.checkPlayersPlace();
+    }
   }
-  if (host.battle()) breakSleep = true;
+  if (host.battle()) state.breakSleep = true;
   host.withParty((fighters) => {
     const ctx = host.context();
     for (const p of fighters) {
       const a = checkJidloVoda(p, ctx);
       const b = checkMapSpecials(p, ctx);
-      if (a || b) breakSleep = true;
+      if (a || b) state.breakSleep = true;
     }
   });
   host.spellRound();
   g.sleepTicks--;
   tickTack(g, 1);
-  if (!host.timerEvents() || breakSleep || !g.sleepTicks) state.stopped = true;
-  return hour;
+  if (!host.timerEvents() || state.breakSleep || !g.sleepTicks) state.stopped = true;
+  return null;
 }
 
 export function endSleep(host: SleepHost): void {

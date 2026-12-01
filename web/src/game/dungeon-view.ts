@@ -2003,18 +2003,23 @@ export function runDungeonView(
     soundSleepStart();
     autosave();
     sleeping = { state: st, text: '', wait: 0, broken: false };
-    draw();
+    sleepRun();
   }
 
   function sleepTick(ticks: number): void {
     if (!sleeping || !scriptWorld) return;
     if (sleeping.wait > 0) {
       sleeping.wait -= ticks;
-      return;
+      if (sleeping.wait > 0) return;
     }
+    sleepRun();
+  }
+
+  function sleepRun(): void {
+    if (!sleeping || !scriptWorld) return;
     const host = sleepHost(scriptWorld.globals);
     while (!sleeping.state.stopped) {
-      if (sleeping.broken) sleeping.state.stopped = true;
+      if (sleeping.broken && !sleeping.state.resume) sleeping.state.stopped = true;
       else {
         const hour = sleepStep(host, sleeping.state);
         afterScriptEvent();
@@ -3788,10 +3793,7 @@ export function runDungeonView(
     const offY = rect.top + (rect.height - canvas.height * scale) / 2;
     const x = (e.clientX - offX) / scale;
     const y = (e.clientY - offY) / scale;
-    if (sleeping) {
-      sleeping.broken = true;
-      return;
-    }
+    if (sleeping) return;
     if (messageBox) {
       onMessageMouseDown(e, x, y);
       return;
@@ -4879,25 +4881,29 @@ export function runDungeonView(
       draw();
       return;
     }
-    const timerMs = (25 * settings.timerspeed) / TIMERSPEED;
-    const elapsedTicks = userTimer(timers, Math.floor(now / timerMs), TIMERSPEED);
+    const timerValue = currentTimerValue(now);
+    const elapsedTicks = userTimer(timers, timerValue, TIMERSPEED);
     if (!saveLoad) syncSoundView();
     syncMainWiring();
-    if (elapsedTicks) eTimer(now, elapsedTicks);
+    if (elapsedTicks) eTimer(elapsedTicks);
+    dialogAnimResume(timerValue);
     jadroIdle();
+    dialogAnimResume(timerValue);
+    dialogDarkCheck(timerValue);
   }
 
-  function eTimer(now: number, ticks: number): void {
+  function currentTimerValue(now: number): number {
+    return Math.floor(now / ((25 * settings.timerspeed) / TIMERSPEED));
+  }
+
+  function eTimer(ticks: number): void {
     if (saveLoad) {
       if (saveLoad.hold && saveLoadHoldTick(saveLoad)) draw();
     }
-    if (askSave && inputLineCursorTick(askSaveCursorOwner(askSave.dlg), 1)) draw();
-    if (sleeping) sleepTick(1);
-    if (dialogUi || shopUi) {
-      if (shopUi?.haggle && inputLineCursorTick(shopUi.haggle.win, 1)) draw();
-      dialogTick(now, 1);
-    }
     timming(timers, ticks);
+    if (askSave && inputLineCursorTick(askSaveCursorOwner(askSave.dlg), 1)) draw();
+    if (shopUi?.haggle && inputLineCursorTick(shopUi.haggle.win, 1)) draw();
+    if (sleeping) sleepTick(1);
   }
 
   function sceneTick(): void {
@@ -6136,7 +6142,7 @@ export function runDungeonView(
     until: number;
     gtime: number;
     backPic: ImageData | null;
-    anim: { player: MgifPlayer; speed: number; rep: number; cntr: number; spdc: number; frame: ImageData; data: Uint8Array } | null;
+    anim: { player: MgifPlayer; speed: number; rep: number; cntr: number; spdc: number; tm: number; frame: ImageData; data: Uint8Array } | null;
   } | null = null;
   let forceStartDialog: { dialog: number; mob: number } | null = null;
   let shopUi: {
@@ -6251,7 +6257,7 @@ export function runDungeonView(
       dialogUi.anim = null;
       const data = magicData?.extract(name.toUpperCase());
       const player = data ? openMgif(data) : null;
-      if (player && data) dialogUi.anim = { player, speed, rep, cntr: rep, spdc: 0, frame: new ImageData(ANIM_WIDTH, ANIM_HEIGHT), data };
+      if (player && data) dialogUi.anim = { player, speed, rep, cntr: rep, spdc: 0, tm: 0, frame: new ImageData(ANIM_WIDTH, ANIM_HEIGHT), data };
     },
     story: (text) => scriptHost.story?.(text),
     join: (index) => {
@@ -6330,7 +6336,7 @@ export function runDungeonView(
         break;
       case 'dark':
         ui.mode = 'dark';
-        ui.until = performance.now() + stop.time * 50 * settings.timerspeed;
+        ui.until = currentTimerValue(performance.now()) + stop.time * 50;
         ui.gtime = stop.gtime;
         break;
       case 'sleep': {
@@ -6343,6 +6349,7 @@ export function runDungeonView(
         }
         soundSleepStart();
         sleeping = { state: st, text: '', wait: 0, broken: false, done: () => dialogStep(() => doDialog(dialogVm!, dialogHost)) };
+        sleepRun();
         break;
       }
       case 'exit':
@@ -6362,32 +6369,36 @@ export function runDungeonView(
     draw();
   }
 
-  function dialogTick(now: number, ticks: number): void {
+  function dialogAnimResume(timerValue: number): void {
     const ui = dialogUi;
-    if (!ui || !dialogVm) return;
-    if (ui.anim) {
-      const a = ui.anim;
-      for (let t = 0; t < ticks && ui.anim; t++) {
-        if (!a.spdc) {
-          if (!mgifPlay(a.player)) {
-            a.rep--;
-            if (!a.cntr && a.rep) a.player = openMgif(a.data) ?? a.player;
-            else ui.anim = null;
-          }
-          for (let i = 0; i < ANIM_WIDTH * ANIM_HEIGHT; i++) {
-            const c = a.player.buffer[i]! & 0x7fff;
-            a.frame.data[i * 4] = (((c >> 10) & 31) << 3) | ((c >> 12) & 7);
-            a.frame.data[i * 4 + 1] = (((c >> 5) & 31) << 3) | ((c >> 7) & 7);
-            a.frame.data[i * 4 + 2] = ((c & 31) << 3) | ((c >> 2) & 7);
-            a.frame.data[i * 4 + 3] = 255;
-          }
-          a.spdc = a.speed;
-        }
-        a.spdc--;
+    if (!ui || !dialogVm || !ui.anim) return;
+    const a = ui.anim;
+    if (!a.spdc) {
+      if (!mgifPlay(a.player)) {
+        a.rep--;
+        if (!a.cntr && a.rep) a.player = openMgif(a.data) ?? a.player;
+        else ui.anim = null;
       }
+      for (let i = 0; i < ANIM_WIDTH * ANIM_HEIGHT; i++) {
+        const c = a.player.buffer[i]! & 0x7fff;
+        a.frame.data[i * 4] = (((c >> 10) & 31) << 3) | ((c >> 12) & 7);
+        a.frame.data[i * 4 + 1] = (((c >> 5) & 31) << 3) | ((c >> 7) & 7);
+        a.frame.data[i * 4 + 2] = ((c & 31) << 3) | ((c >> 2) & 7);
+        a.frame.data[i * 4 + 3] = 255;
+      }
+      a.spdc = a.speed;
       draw();
     }
-    if (ui.mode === 'dark' && now >= ui.until) {
+    if (a.tm !== timerValue) {
+      a.spdc--;
+      a.tm = timerValue;
+    }
+  }
+
+  function dialogDarkCheck(timerValue: number): void {
+    const ui = dialogUi;
+    if (!ui || !dialogVm) return;
+    if (ui.mode === 'dark' && timerValue >= ui.until) {
       const gtime = ui.gtime;
       if (scriptWorld) scriptWorld.globals.gameTime += darkScreenTime(gtime);
       withParty((fighters) => darkScreenRegen(fighters, gtime));

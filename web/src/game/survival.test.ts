@@ -190,12 +190,19 @@ describe('sleep_players', () => {
     expect(f.kondice).toBe(0);
     expect(sleepStep(h, state)).toBe(0);
     expect(f.kondice).toBe(f.vlastnosti[VLS.VPREG]!);
-    let steps = 2;
+    expect(state.resume).toBe(true);
+    expect(h.globals.gameTime).toBe(1);
+    expect(h.log.at(-1)).toBe('timer1');
+    expect(sleepStep(h, state)).toBeNull();
+    expect(h.log.slice(-4)).toEqual(['enemyRegen', 'place', 'spell', 'timer2']);
+    expect(state.resume).toBe(false);
+    expect(h.globals.gameTime).toBe(2);
+    let steps = 3;
     while (!state.stopped) {
       sleepStep(h, state);
       steps++;
     }
-    expect(steps).toBe(361);
+    expect(steps).toBe(362);
     expect(h.globals.gameTime).toBe(361);
     expect(f.jidlo).toBe(maxHlad(f.vlastnosti) - 361 - 1);
     endSleep(h);
