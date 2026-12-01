@@ -2075,7 +2075,7 @@ export function runDungeonView(
     recalcVolumes();
     if (battle) battle.autoattack = settings.autoattack;
     applySettings();
-    draw();
+    if (battle || shopUi || dialogUi) draw();
   }
 
   const setupProcs: Partial<Record<SetupProc, ClkProc>> = {
