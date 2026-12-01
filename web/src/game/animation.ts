@@ -37,9 +37,7 @@ import { MC } from './macros';
 
 interface ChannelResult {
   packed: number;
-  flags: number;
   changed: boolean;
-  settled: number | null;
 }
 
 // One channel's worth of calc_animations' body (the prim block and the
@@ -48,29 +46,28 @@ interface ChannelResult {
 // and returns `flags` by value (this is JS, not a TSTENA pointer) since
 // the source mutates p->flags directly (e.g. `p->flags ^= SD_PRIM_FORV`)
 // as part of the same step.
-function stepChannel(packed: number, animFlag: number, forvFlag: number, gabFlag: number, flags: number, restore?: number): ChannelResult {
+function stepChannel(side: MapSide, packed: number, animFlag: number, forvFlag: number, gabFlag: number, restore?: number, onSettled?: (j: number) => void): ChannelResult {
   let j = packed >> 4;
   const k = packed & 0xf;
-  const forv = (flags & forvFlag) !== 0;
-  let settled: number | null = null;
 
-  if (flags & animFlag) {
-    if ((flags & gabFlag) !== 0 && (j === 0 || j === k)) {
-      flags ^= forvFlag;
+  if (side.flags & animFlag) {
+    if ((side.flags & gabFlag) !== 0 && (j === 0 || j === k)) {
+      side.flags ^= forvFlag;
     }
-    j += flags & forvFlag ? 1 : -1;
+    j += side.flags & forvFlag ? 1 : -1;
     if (j > k) j = 0;
     if (j < 0) j = k;
   } else {
+    const forv = (side.flags & forvFlag) !== 0;
     j += forv ? 1 : -1;
-    if (restore !== undefined && k && j + (forv ? 0 : 1) === k) flags = (flags & ~0xff) | restore;
+    if (restore !== undefined && k && j + (forv ? 0 : 1) === k) side.flags = (side.flags & ~0xff) | restore;
     if (j > k) j = k;
     else if (j < 0) j = 0;
-    else settled = j;
-    if (j === k && (flags & gabFlag) !== 0) flags &= ~forvFlag;
+    else onSettled?.(j);
+    if (j === k && (side.flags & gabFlag) !== 0) side.flags &= ~forvFlag;
   }
 
-  return { packed: (j << 4) | k, flags, changed: (packed >> 4) !== j, settled };
+  return { packed: (j << 4) | k, changed: (packed >> 4) !== j };
 }
 
 // Mutates the side in place. Returns whether either channel's frame
@@ -82,17 +79,11 @@ export function stepSide(side: MapSide, restore?: number, onAnim?: (flags: numbe
   if (pk === 0 && sk === 0) return false;
 
   const soundFlags = side.flags;
-  const prim = stepChannel(side.primAnim, SD_PRIM_ANIM, SD_PRIM_FORV, SD_PRIM_GAB, side.flags, restore);
-  const sec = stepChannel(side.secAnim, SD_SEC_ANIM, SD_SEC_FORV, SD_SEC_GAB, prim.flags, pk ? undefined : restore);
+  const prim = stepChannel(side, side.primAnim, SD_PRIM_ANIM, SD_PRIM_FORV, SD_PRIM_GAB, restore, onAnim && ((pj) => onAnim(MC.ANIM | (pj & 1 ? MC.ANIM2 : 0) | (pj ? 0 : MC.CLOSEDOOR) | (pj === pk ? MC.OPENDOOR : 0), soundFlags)));
+  const pj = prim.packed >> 4;
+  const sec = stepChannel(side, side.secAnim, SD_SEC_ANIM, SD_SEC_FORV, SD_SEC_GAB, pk ? undefined : restore, onAnim && !pk ? (sj) => onAnim(MC.ANIM | (sj & 1 ? MC.ANIM2 : 0) | (pj ? 0 : MC.CLOSEDOOR), soundFlags) : undefined);
   side.primAnim = prim.packed;
   side.secAnim = sec.packed;
-  side.flags = sec.flags;
-
-  if (onAnim) {
-    const pj = prim.packed >> 4;
-    if (prim.settled !== null) onAnim(MC.ANIM | (pj & 1 ? MC.ANIM2 : 0) | (pj ? 0 : MC.CLOSEDOOR) | (pj === pk ? MC.OPENDOOR : 0), soundFlags);
-    if (sec.settled !== null && !pk) onAnim(MC.ANIM | (sec.settled & 1 ? MC.ANIM2 : 0) | (pj ? 0 : MC.CLOSEDOOR), soundFlags);
-  }
 
   return prim.changed || sec.changed;
 }

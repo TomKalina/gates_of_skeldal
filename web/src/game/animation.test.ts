@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { A_OPEN_CLOSE, flagMapOf, SD_PLAY_IMPS, SD_PRIM_ANIM, SD_PRIM_FORV, SD_PRIM_GAB, SD_SEC_FORV, SD_SEC_GAB, toggleDoor, type DungeonMap, type MapSide } from '../formats/map-file';
+import { A_OPEN_CLOSE, flagMapOf, SD_PLAY_IMPS, SD_PRIM_ANIM, SD_PRIM_FORV, SD_PRIM_GAB, SD_SEC_ANIM, SD_SEC_FORV, SD_SEC_GAB, toggleDoor, type DungeonMap, type MapSide } from '../formats/map-file';
 import { stepAllAnimations, stepSide } from './animation';
 import { MC } from './macros';
 
@@ -168,5 +168,19 @@ describe('stepAllAnimations macro triggers', () => {
     const calls: number[] = [];
     stepAllAnimations(map, (side, flags) => calls.push(side, flags));
     expect(calls).toEqual([0, MC.ANIM | MC.ANIM2 | MC.CLOSEDOOR]);
+  });
+});
+
+describe('stepSide — macro order', () => {
+  it('fires the primary macro before the secondary channel steps, like calc_animations', () => {
+    const side: MapSide = { prim: 0, sec: 0, oblouk: 0, sectorTag: 0, sideTag: 0, flags: SD_PRIM_FORV | SD_SEC_ANIM | SD_SEC_FORV, primAnim: 3, secAnim: 0x13, action: 0 };
+    const seen: number[] = [];
+    stepSide(side, undefined, () => {
+      seen.push(side.primAnim, side.secAnim);
+      side.flags &= ~SD_SEC_FORV;
+    });
+    expect(seen).toEqual([3, 0x13]);
+    expect(side.primAnim).toBe(0x13);
+    expect(side.secAnim).toBe(0x03);
   });
 });
