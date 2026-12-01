@@ -1,4 +1,6 @@
 import { createScreenCanvas } from './platform/canvas-context';
+import { imageDataToCanvas } from './game/portraits';
+import { attachMouseCursor, H_MS_DEFAULT, H_MS_SOUBOJ, H_MS_WHO, H_MS_ZARE, mouseSetDefault, registerCursor } from './platform/mouse-cursor';
 import { pickDDLFile } from './platform/asset-source';
 import { LOGO_FRAMES, rozdily, runMainMenu, type MainMenuAssets } from './game/main-menu';
 import { runCharacterCreation, type CharacterCreationAssets, type ChargenFonts } from './game/character-creation';
@@ -1040,6 +1042,13 @@ async function boot(): Promise<void> {
   const audio = attachWebAudio(soundDevice);
   if (import.meta.env.DEV) Object.assign(window, { skeldalAudio: { device: soundDevice, system: sys, context: () => audio.context() } });
 
+  attachMouseCursor(ctx.canvas);
+  for (const [id, name] of [[H_MS_DEFAULT, 'MSC_SIP.PCX'], [H_MS_SOUBOJ, 'MSC_X.PCX'], [H_MS_WHO, 'MSC_WHO.PCX'], [H_MS_ZARE, 'MSC_ZARE.PCX']] as const) {
+    const image = decodeIfPresent(archive, name, 0);
+    if (image) registerCursor(id, imageDataToCanvas(image));
+  }
+  mouseSetDefault(H_MS_DEFAULT);
+
   const snap = import.meta.env.DEV ? parseSnapshotParam(new URLSearchParams(location.search).get('snap')) : null;
   if (snap && SPECIAL_SNAPSHOTS.includes(snap.mapName)) {
     await runSpecialSnapshot(ctx, archive, menuAssets, chargenAssets, snap);
@@ -1066,6 +1075,7 @@ async function boot(): Promise<void> {
   for (;;) {
     if (!openning) sys.changeMusic(sys.getNextMusicFromPlaylist());
     openning = true;
+    mouseSetDefault(H_MS_DEFAULT);
     const { choice } = runMainMenu(ctx, menuAssets);
     const selected = await choice;
 

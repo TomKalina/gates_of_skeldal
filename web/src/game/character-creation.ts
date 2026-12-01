@@ -26,6 +26,7 @@ import { drawMessageBox, messageButtonAt, messageKey, openMessageWin, type Messa
 import type { IndexedImage } from '../gui/primitives';
 import { effectShow } from '../gui/effect-show';
 import { drawStatsSheet, plusButtonRects } from './chargen-sheet';
+import { H_MS_DEFAULT, H_MS_WHO, mouseSetDefault } from '../platform/mouse-cursor';
 
 // chargen.c displays its 8 portraits in this file-index order (poradi[]) —
 // see party.ts's PORTRAIT_DISPLAY_ORDER comment for why this isn't 0..7.
@@ -782,6 +783,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
 
   function acceptPendingCharacter(): void {
     delMode = false;
+    mouseSetDefault(H_MS_DEFAULT);
     if (!validateEdited()) {
       redrawSvitek();
       return;
@@ -792,6 +794,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
 
   function eraseCurrent(): void {
     delMode = true;
+    mouseSetDefault(H_MS_WHO);
     bDisables |= 0x4;
     redrawSvitek();
   }
@@ -803,6 +806,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
       saveValues = Array.from({ length: MAX_PARTY_SIZE }, () => ({ angle: 0, radius: 0 }));
       curEdited = 0;
       delMode = false;
+      mouseSetDefault(H_MS_DEFAULT);
       statusText = '';
       enterPage1();
     });
@@ -810,6 +814,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
 
   function startGame(): void {
     delMode = false;
+    mouseSetDefault(H_MS_DEFAULT);
     if (!validateEdited() || !isPartyReady(roster)) {
       redrawSvitek();
       return;
@@ -822,6 +827,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
   function cancel(): void {
     if (delMode) {
       delMode = false;
+      mouseSetDefault(H_MS_DEFAULT);
       bDisables &= ~0x4;
       redrawSvitek();
       return;
@@ -862,6 +868,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
     confirm(texty(117, 'Opravdu si přeješ vymazat vybranou postavu?'), (yes) => {
       if (!yes) return;
       delMode = false;
+      mouseSetDefault(H_MS_DEFAULT);
       roster = withMember(roster, slot, null);
       statusText = '';
       curEdited = firstEmptySlot(roster);

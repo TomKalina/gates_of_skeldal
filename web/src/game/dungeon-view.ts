@@ -55,6 +55,7 @@ import { MAGLOB_AFTERMAPOPEN, MAGLOB_BEFOREMAPOPEN, MAGLOB_LEAVEMAP } from './ma
 import { testFlag } from './dialogs';
 import { FONT_TSHADOW, textHeight, textWidth } from '../gfx/bitmap-font';
 import { SPL_BLIND, SPL_INVIS } from './fighters';
+import { fingerCursor, H_MS_DEFAULT, H_MS_SOUBOJ, H_MS_WHO, H_MS_ZARE, itemCursor, mouseSetCursor, type CursorImage } from '../platform/mouse-cursor';
 import { unicodeToKamenicky } from '../formats/enc-file';
 import { MOB_START } from './mobs';
 import { MOB_PASSABLE } from './mob-world';
@@ -285,6 +286,29 @@ export interface DungeonViewHandle {
 const TOPBAR_HEIGHT = 16;
 const BOTTOM_BAR_HEIGHT = 102;
 const VIEWPORT = { x: 0, y: TOPBAR_HEIGHT + 1, width: VIEW_WIDTH, height: VIEW_HEIGHT };
+const TOPBAR_CLK = [
+  [337, 0, 357, 14],
+  [291, 0, 313, 14],
+  [87, 0, 142, 14],
+  [30, 0, 85, 14],
+  [147, 0, 205, 14],
+  [207, 0, 265, 14],
+  [267, 0, 289, 15],
+] as const;
+const ARROWS_CLK = [
+  [561, 378, 598, 407],
+  [530, 387, 560, 418],
+  [529, 419, 555, 453],
+  [560, 446, 598, 474],
+  [599, 387, 628, 418],
+  [605, 420, 632, 454],
+  [565, 408, 593, 447],
+] as const;
+const INV_SWAP_DESK_CLK = [45, 339, 212, 358] as const;
+const SAVELOAD_ZARE = [
+  [59, 31, 306, 63],
+  [59, 327, 306, 349],
+] as const;
 const BOTTOM_BAR = { x: 0, y: 480 - BOTTOM_BAR_HEIGHT, width: 640, height: BOTTOM_BAR_HEIGHT };
 
 // Phase B2: real wall geometry (perspective.ts's calcPoints/wallCellBounds,
@@ -2665,12 +2689,36 @@ export function runDungeonView(
   // always-positive) item follows the mouse until it's dropped back on the
   // floor or deposited into a party member.
   function drawHeldItemCursor(): void {
+    const region = cursorRegion(cursorX, cursorY);
+    mouseSetCursor(region ?? defaultMsCursor());
+  }
+
+  const itemCursors = new Map<ImageData, CursorImage>();
+  let zareCursor: CursorImage | null = null;
+
+  function defaultMsCursor(): number | CursorImage {
+    if (battle?.phase === 'running') return H_MS_SOUBOJ;
+    if (runeUi?.mode === 'who' || dialogUi?.mode === 'who' || spellCast || globalMap?.selectMode) return H_MS_WHO;
+    if (globalMap?.hover) return (zareCursor ??= fingerCursor(H_MS_ZARE, 5, 5)) ?? H_MS_DEFAULT;
     const itemNumber = heldItem?.[0];
-    if (itemNumber === undefined) return;
+    if (itemNumber === undefined) return H_MS_DEFAULT;
     const ikona = world.items?.[Math.abs(itemNumber) - 1]?.ikona;
     const image = (ikona !== undefined ? inventoryAssets.icon?.(ikona) : undefined) ?? textures.item.get(itemNumber);
-    if (!image) return;
-    ctx.drawImage(toDrawable(image), cursorX - image.width / 2, cursorY - image.height / 2);
+    if (!image) return H_MS_DEFAULT;
+    let c = itemCursors.get(image);
+    if (!c) itemCursors.set(image, (c = itemCursor(toDrawable(image))));
+    return c;
+  }
+
+  function cursorRegion(x: number, y: number): number | null {
+    const inside = (r: readonly number[]) => x >= r[0]! && x <= r[2]! && y >= r[1]! && y <= r[3]!;
+    if (saveLoad) return SAVELOAD_ZARE.some((r) => inside(saveLoad?.mode === 1 ? [r[0] + 274, r[1], r[2] + 274, r[3]] : r)) ? H_MS_ZARE : H_MS_DEFAULT;
+    if (automapView || teleportPick) return y >= 17 || TOPBAR_CLK.some(inside) ? H_MS_DEFAULT : null;
+    if (inventoryOpen) return inside(INV_SWAP_DESK_CLK) || [0, 2, 3].some((i) => inside(TOPBAR_CLK[i]!)) ? H_MS_DEFAULT : null;
+    if (battle?.phase === 'moving') return ARROWS_CLK.some(inside) || TOPBAR_CLK.slice(3, 6).some(inside) ? H_MS_DEFAULT : null;
+    if (battle) return TOPBAR_CLK.slice(0, 6).some(inside) ? H_MS_DEFAULT : null;
+    if (dialogUi || shopUi || setup || globalMap) return null;
+    return ARROWS_CLK.some(inside) || TOPBAR_CLK.some(inside) ? H_MS_DEFAULT : null;
   }
 
   function playTimeNow(): number {
@@ -3570,6 +3618,9 @@ export function runDungeonView(
     const offY = rect.top + (rect.height - canvas.height * scale) / 2;
     const x = (e.clientX - offX) / scale;
     const y = (e.clientY - offY) / scale;
+    cursorX = x;
+    cursorY = y;
+    drawHeldItemCursor();
 
     if (fluteNotePlaying && fluteMouseActive() && !ARROW_BUTTONS.some(([, area]) => rectContains(area, x, y))) singSongClk(x, y, 'move');
     if (saveLoad) {
