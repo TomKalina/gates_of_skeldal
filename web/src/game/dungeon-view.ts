@@ -69,7 +69,6 @@ const MAGLOB_ONDEADMAN = 14;
 const MAGLOB_ONHITMAN = 17;
 const MAGLOB_AFTERBATTLE = 10;
 const MAGLOB_BEFOREBATTLE = 9;
-const MAGLOB_AFTERSAVE = 4;
 const MOB_LIVE_FLAG = 0x80;
 const EX_ALWAYS_MINIMAP = 256;
 import { animateCheckbox, changeSlider, clickCheckbox, defaultSettings, drawSetup, newSetup, setupObjectAt, sliderValue, TIMERSPEED, unwireSetup, type GameSettings, type SetupAssets, type SetupObject, type SetupScreen } from './setup-screen';
@@ -3352,7 +3351,6 @@ export function runDungeonView(
       saveGameNow(getSaveGameSlotId(), a.dlg.text, false);
       if (a.todel) removeSaveFile(a.todel);
       closeSaveLoad();
-      if (script) globEvent(script, MAGLOB_AFTERSAVE, state.sector, state.direction);
       return;
     }
     if (r === 2 && a.todel) removeSaveFile(a.todel);
