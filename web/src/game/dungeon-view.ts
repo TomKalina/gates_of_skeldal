@@ -14,7 +14,7 @@ import { BG_BLEND, drawAlignedText, drawGlyphs16, fontColors, rgb555, type Bitma
 import { stepAllAnimations } from './animation';
 import { pumpTick } from '../platform/events';
 import { clkDialog, clkDlgWho, clkEndGame, clkGlobMap, clkInvView, clkKniha, clkLoad, clkLoadError, clkMainView, clkMapView, clkPower, clkSave, clkSetup, clkShop, clkTeleportView, mapDisabled, messageWin, clkPresun, clkRunes, clkSouboje, findInClickMap, gameClkMap, H_SIPKY_J, H_SIPKY_S, H_SIPKY_SV, H_SIPKY_SZ, H_SIPKY_V, H_SIPKY_Z, msClicker, MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_MOVE, MS_EVENT_MOUSE_RPRESS, type ClkEntry, type ClkProc, type DialogProc, type DlgWhoProc, type EndGameProc, type GameProc, type GlobMapProc, type InvViewProc, type KnihaProc, type MainViewProc, type MapViewProc, type SaveLoadProc, type SetupProc, type ShopProc, type TeleportViewProc, type PowerProc, type PresunProc, type RunesProc, type SoubojeProc } from './click-map';
-import { addToTimer, createTimerTree, deleteFromTimer, holdTimer, timming, TM_BOTT_MESSAGE, TM_CHECKBOX, TM_CLEAR_ZASAHY, TM_FAST_TIMER, TM_FLETNA, TM_FLY, TM_REGEN, TM_SCENE, TM_SCENE2, TM_VZPLANUTI, userTimer } from '../platform/timer-tree';
+import { addToTimer, createTimerTree, deleteFromTimer, findTimer, holdTimer, timming, TM_BOTT_MESSAGE, TM_CHECKBOX, TM_CLEAR_ZASAHY, TM_FAST_TIMER, TM_FLETNA, TM_FLY, TM_REGEN, TM_SCENE, TM_SCENE2, TM_VZPLANUTI, userTimer } from '../platform/timer-tree';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
 import { afterPending, loadMacros, MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroFireball, type MacroHost, type MacroLoadLevel, type MacroSound, type MacroTable } from './macros';
@@ -73,7 +73,7 @@ const MAGLOB_AFTERSAVE = 4;
 const MOB_LIVE_FLAG = 0x80;
 const EX_ALWAYS_MINIMAP = 256;
 import { animateCheckbox, changeSlider, clickCheckbox, defaultSettings, drawSetup, newSetup, setupObjectAt, sliderValue, TIMERSPEED, unwireSetup, type GameSettings, type SetupAssets, type SetupObject, type SetupScreen } from './setup-screen';
-import { BOTT_Y, bottDispText, bottTimerTick, drawBottText, MSG_DELAY, type BottTimer } from './status-line';
+import { BOTT_Y, drawBottText, MSG_DELAY } from './status-line';
 import { drawMessageBox, messageButtonAt, messageKey, openMessageWin, type MessageBox } from '../gui/message-box';
 import { callDialog, caseClick, createDialog, darkScreenRegen, darkScreenTime, dialogCont, dialogKey, doDialog, exitDialog, loadDialogInfo, resumeAskWho, saveDialogInfo, type Dialog, type DialogData, type DialogHost, type DialogStop } from './dialogs';
 import { createBackPic, dialogTextAt, drawDialogScreen, type DialogAssets } from './dialog-screen';
@@ -511,7 +511,6 @@ export function runDungeonView(
   let setup: { screen: SetupScreen; drag: SetupObject | null } | null = null;
   let sleeping: { state: SleepState; text: string; wait: number; broken: boolean; done?: () => void } | null = null;
   let bookOpen = false;
-  const bott: BottTimer = { text: '', counter: 0 };
   let messageBox: { box: MessageBox; done: (id: number) => void } | null = null;
   let inventoryOpen = false;
   let selected = 0;
@@ -587,6 +586,32 @@ export function runDungeonView(
 
   function bottDrawFletna(): void {
     fluteBar = true;
+    statusText = '';
+    bottRune = null;
+  }
+
+  function armBottTimer(): void {
+    const t = findTimer(timers, TM_BOTT_MESSAGE);
+    if (t) t.counter = MSG_DELAY;
+    else addToTimer(timers, TM_BOTT_MESSAGE, MSG_DELAY, 1, () => bottTimerDraw());
+  }
+
+  function bottTimerDraw(): void {
+    statusText = '';
+    bottRune = null;
+    fluteBar = false;
+    draw();
+  }
+
+  function setStatus(text: string): void {
+    if (!text) {
+      statusText = '';
+      return;
+    }
+    statusText = text;
+    bottRune = null;
+    fluteBar = false;
+    armBottTimer();
   }
 
   function fluteHere(): boolean {
@@ -1290,7 +1315,7 @@ export function runDungeonView(
     for (let i = 0, x = 156; i < 12; i++, x += 22) drawAlignedText(ctx, assets.tiny, texty(180 + i), x, BOTT_Y + 32, 1, 1, colors);
   }
 
-  let bottRune: { rune: number; item: number; counter: number } | null = null;
+  let bottRune: { rune: number; item: number } | null = null;
 
   function drawBottRune(r: { rune: number; item: number }): void {
     const background = battle && chrome.battle ? chrome.battle.bar : chrome.desk;
@@ -1585,7 +1610,7 @@ export function runDungeonView(
     syncFighters();
     if (battle.phase === 'armor' && !inventoryOpen) openInventory(battle.movingPlayer);
     if (battle.noArrows >= 0) {
-      statusText = (chrome.battle?.labels[72] ?? '%s').replace('%s', party[battle.noArrows]?.name ?? '');
+      setStatus((chrome.battle?.labels[72] ?? '%s').replace('%s', party[battle.noArrows]?.name ?? ''));
       battle.noArrows = -1;
     }
     if (result.defeated) {
@@ -1940,7 +1965,7 @@ export function runDungeonView(
     if (!scriptWorld || !script || sleeping) return;
     if (automapCtx?.another) closeAutomap();
     if ((state.map.mapEffector ?? 0) === ME_MESTO) {
-      statusText = scriptWorld.systemTexts.get(120) ?? '';
+      setStatus(scriptWorld.systemTexts.get(120) ?? '');
       draw();
       return;
     }
@@ -2511,7 +2536,7 @@ export function runDungeonView(
     };
     const lv = findLeavePlace(state.map, state.sector, automappedOf(state.map), blocked);
     if (lv < 1) {
-      statusText = sw.systemTexts.get(121) ?? '';
+      setStatus(sw.systemTexts.get(121) ?? '');
       return false;
     }
     if (!globEvent(script, MAGLOB_LEAVEMAP, state.sector, state.direction)) return false;
@@ -2821,7 +2846,7 @@ export function runDungeonView(
 
   function execMacro(action: MacroAction, side: number): boolean | void {
     if (action.action === MA.TEXTL) {
-      statusText = levelTexts.get(textIndex(action)) ?? '';
+      setStatus(levelTexts.get(textIndex(action)) ?? '');
       return;
     }
     if (action.action === MA.SENDA) {
@@ -2868,7 +2893,7 @@ export function runDungeonView(
     if (!encounter || ending) return;
     const event = partyAttack(encounter, state.map, state.sector, state.direction, member);
     if (!event) return;
-    statusText = describe(event);
+    setStatus(describe(event));
     draw();
   }
 
@@ -2878,12 +2903,12 @@ export function runDungeonView(
     if (!consumable || !encounter) return false;
     if (consumable.gold) {
       encounter.gold += consumable.gold;
-      statusText = `Zlato +${consumable.gold}`;
+      setStatus(`Zlato +${consumable.gold}`);
     }
     if (consumable.heal) {
       const healed = healMember(encounter, member, consumable.heal);
       if (healed <= 0) return false;
-      statusText = `${party[member]?.name ?? ''} +${healed} životů`;
+      setStatus(`${party[member]?.name ?? ''} +${healed} životů`);
     }
     heldItem = null;
     draw();
@@ -3017,7 +3042,7 @@ export function runDungeonView(
   };
 
   function startInvetory(xa: number, ya: number): boolean {
-    if (fluteBar || bott.text || statusText || bottRune) {
+    if (fluteBar || statusText || bottRune) {
       clearBott();
       return true;
     }
@@ -3076,8 +3101,8 @@ export function runDungeonView(
   function clearBott(): void {
     fluteBar = false;
     statusText = '';
-    bott.text = '';
     bottRune = null;
+    deleteFromTimer(timers, TM_BOTT_MESSAGE);
     draw();
   }
 
@@ -3261,7 +3286,7 @@ export function runDungeonView(
 
   function clkSaveload(id: number): void {
     if (id && battle) {
-      statusText = texty(81);
+      setStatus(texty(81));
       draw();
       return;
     }
@@ -3814,7 +3839,7 @@ export function runDungeonView(
           return;
         }
         if (rectContains(TOPBAR_BUTTONS.uloz, x, y)) {
-          statusText = scriptWorld?.systemTexts.get(81) ?? '';
+          setStatus(scriptWorld?.systemTexts.get(81) ?? '');
           draw();
           return;
         }
@@ -4024,7 +4049,7 @@ export function runDungeonView(
       }
       const touch = touchFrontWall(state.map, state.sector, state.direction);
       if (touch.changed || touch.textIndex !== undefined || world.macros) {
-        if (touch.textIndex !== undefined) statusText = levelTexts.get(touch.textIndex) ?? '';
+        if (touch.textIndex !== undefined) setStatus(levelTexts.get(touch.textIndex) ?? '');
         draw();
       }
       return;
@@ -4080,12 +4105,12 @@ export function runDungeonView(
       return true;
     }
     if (v.items.length === 8) {
-      statusText = texty(36);
+      setStatus(texty(36));
       return true;
     }
     const w = textures.raster?.item.get(heldItem[0]!)?.width ?? 0;
     if (v.xs < w || v.ys < w) {
-      statusText = texty(35);
+      setStatus(texty(35));
       return true;
     }
     v.items.push(heldItem[0]!);
@@ -4408,7 +4433,7 @@ export function runDungeonView(
     const before = state.sector;
     state = step(state);
     if (state.sector !== before) startViewTransition(relative % 2 === 0 ? 'walk' : 'turn', relative === 0 || relative === 1 ? 1 : -1);
-    statusText = passText !== undefined ? (levelTexts.get(passText) ?? '') : '';
+    setStatus(passText !== undefined ? (levelTexts.get(passText) ?? '') : '');
     runSideMacros(side, passable ? MC.PASSSUC : MC.PASSFAIL);
     if (battle && state.sector !== before) moverStepped(battle);
     if (mobWorld && state.sector !== before && !battle) {
@@ -4731,22 +4756,6 @@ export function runDungeonView(
     if (compassMoved || arrowsMoved || shaken) draw();
   }
 
-  function messageTick(): void {
-    if (bottRune && --bottRune.counter <= 0) {
-      bottRune = null;
-      draw();
-    }
-    if (statusText && statusText !== bott.text) {
-      bottDispText(bott, statusText);
-      bottRune = null;
-      fluteBar = false;
-    }
-    if (bottTimerTick(bott, 1)) {
-      statusText = '';
-      draw();
-    }
-  }
-
   function enterGame(): void {
     for (const id of [TM_FAST_TIMER, TM_BOTT_MESSAGE, TM_FLY, TM_SCENE, TM_REGEN]) deleteFromTimer(timers, id);
     mainWired = null;
@@ -4754,7 +4763,6 @@ export function runDungeonView(
     bumpAnimCounter();
     syncMainWiring();
     addToTimer(timers, TM_FAST_TIMER, CHROME_TICK_MS / 25, -1, () => chromeTick());
-    addToTimer(timers, TM_BOTT_MESSAGE, 1, -1, () => messageTick());
   }
 
   function rewireMain(): void {
@@ -4842,7 +4850,6 @@ export function runDungeonView(
   }
 
   function sceneTick(): void {
-    for (let i = 0; i < GAMESPEED; i++) messageTick();
     tickFlies();
     refreshScene();
   }
@@ -4959,7 +4966,7 @@ export function runDungeonView(
     if (encounter && !ending) {
       const events = tickEncounter(encounter, state.map, state.sector);
       const message = events.map(describe).filter(Boolean).pop();
-      if (message) statusText = message;
+      if (message) setStatus(message);
       if (!partyAlive(encounter)) ending = 'defeat';
       if (events.length > 0 || encounter.memberCooldown.some((c) => c > 0)) draw();
     }
@@ -5052,7 +5059,7 @@ export function runDungeonView(
     selectPlayer: () => (battle ? battle.selectPlayer : -1),
     withParty,
     text: (message) => {
-      statusText = message;
+      setStatus(message);
     },
     sound: (p: MacroSound, sector, side) => {
       if (!sound) return;
@@ -5157,9 +5164,10 @@ export function runDungeonView(
     },
     fx: playFxAt,
     rune: (rune, item) => {
-      bottRune = { rune, item, counter: MSG_DELAY };
+      bottRune = { rune, item };
       statusText = '';
-      bott.text = '';
+      fluteBar = false;
+      armBottTimer();
     },
   };
 
@@ -5320,7 +5328,7 @@ export function runDungeonView(
       if (!moverCanStep(battle)) nopass = true;
     } else canGo = testCanWalk();
     if (!canGo) {
-      statusText = scriptWorld?.systemTexts.get(220) ?? '';
+      setStatus(scriptWorld?.systemTexts.get(220) ?? '');
       afterScriptEvent();
       draw();
       return;
@@ -5450,7 +5458,7 @@ export function runDungeonView(
         automapped: () => automappedOf(state.map),
         texty: (n) => scriptWorld?.systemTexts.get(n) ?? chrome.battle?.labels[n] ?? '',
         text: (message) => {
-          statusText = message;
+          setStatus(message);
         },
         globEvent: (ev, sector, dir) => (script ? globEvent(script, ev, sector, dir) : true),
         globEvents: (first, last, sector, dir, param) => (script ? globEvents(script, first, last, sector, dir, param) : true),
@@ -6808,10 +6816,10 @@ export function runDungeonView(
     const t = (i: number) => scriptWorld?.systemTexts.get(i) ?? '';
     switch (screen) {
       case 'text':
-        statusText = t(120);
+        setStatus(t(120));
         break;
       case 'longtext':
-        statusText = t(134);
+        setStatus(t(134));
         break;
       case 'quit':
         konec();
