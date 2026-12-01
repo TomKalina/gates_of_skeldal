@@ -15,7 +15,7 @@ import { pumpTick } from '../platform/events';
 import { calcPoints, floorCeilBand, mapPos, wallCellBounds, VIEW_SIZE_X, VIEW_SIZE_Y, type Edge } from './perspective';
 import { aliveMobs, healMember, mobsInSector, partyAlive, partyAttack, tickEncounter, type Encounter, type EncounterEvent } from './encounter';
 import { afterPending, loadMacros, MA, MC, runMacros, textIndex, twoParms, type MacroAction, type MacroFireball, type MacroHost, type MacroLoadLevel, type MacroSound, type MacroTable } from './macros';
-import { aPass, aTouch, buildPlayerMap, callMacro, canStepSide, checkPlayersPlace, checkPostavyTeleport, createMapScript, destroyItems, doDelayActions, doItemsSpecs, emptyGlobalEvents, globEvent, MAGLOB_ONROUND, MAGLOB_ONSTEP, MAGLOB_ONTURN, MAX_SLEEP, moveLodka, popItem, postavyPropadnout, pushItem, recheckButton, S_DIRA, S_LAVA, S_SCHODY, S_VIR, S_VODA, specialItems, startLevel, timerEvents, type GlobalEventDef, type MapScript, type MapScriptHost, type ScriptGlobals } from './map-script';
+import { aPass, aTouch, bagScoop, buildPlayerMap, callMacro, canStepSide, checkPlayersPlace, checkPostavyTeleport, createMapScript, destroyItems, doDelayActions, doItemsSpecs, emptyGlobalEvents, globEvent, MAGLOB_ONROUND, MAGLOB_ONSTEP, MAGLOB_ONTURN, MAX_SLEEP, moveLodka, popItem, postavyPropadnout, pushItem, recheckButton, S_DIRA, S_LAVA, S_SCHODY, S_VIR, S_VODA, specialItems, startLevel, timerEvents, type GlobalEventDef, type MapScript, type MapScriptHost, type ScriptGlobals } from './map-script';
 import { applyMobState, applyScriptState, capturePristine, deserializeStore, loadMapState, saveMapState, serializeStore, type MapStore, type Pristine } from './map-state';
 import { FLY_DESTROY, FLY_IN_FLY, FLY_NEDULEZITA, FLY_NEHMOTNA } from './fly';
 import { parseLegacyMobTable, parseMobPlacements, type Mob } from './mobs';
@@ -40,7 +40,7 @@ import { addMagicAction } from './battle';
 import { areaCast, askWho, cast, createMagicState, getRuneEnable, getRuneName, getSpellColor, getSpellInfo, kouzlaAnm, kouzlaKola, loadSpells, magicTimers, mobCast, removeAllMobSpells, saveSpells, thingCast as magicThingCast, unaffectDemon, type FlySpec, type Magic, type MagicHost, type SavedSpell } from './magic';
 import { drawPowerBar, drawRuneBar, drawSpellDef, extractByMask, powerRowAt, runeMaskAt, RUNE_PANEL, type RuneAssets } from './rune-bar';
 import { getSpellTeleport, getSpellTrack } from './spells';
-import { checkNewLevel, demonDeath, playerCheckDeath, playerEvents, playerHit, SPL_DEMON, SPL_STONED } from './fighters';
+import { checkNewLevel, demonDeath, EX_BAG_EXTENDED, playerCheckDeath, playerEvents, playerHit, SPL_DEMON, SPL_STONED } from './fighters';
 import { addSpecTexture, checkNext, labyrinthFindPath, mobHit, refreshMobMap } from './mob-world';
 import { tracePath } from './fly';
 import { globEvents, postavyTeleportEffect } from './map-script';
@@ -648,6 +648,7 @@ export function runDungeonView(
       created.sound = (name, sector, listener) => playAtSector(name, listener ?? state.sector, sector);
     }
     created.startDialog = (dialog, mob) => startDialog(dialog, mob);
+    if (world.magic?.extras !== undefined) created.extras = world.magic.extras;
     attachMobHooks(created);
     return created;
   }
@@ -3505,7 +3506,7 @@ export function runDungeonView(
     // matching pick_item_'s own branching.
     if (script && e.button === 0) {
       for (const [id, x1, y1, x2, y2] of PICK_ITEM_CLK) {
-        if (x >= x1 && x <= x2 && y >= y1 && y <= y2 && pickItem(id, x, y)) {
+        if (x >= x1 && x <= x2 && y >= y1 && y <= y2 && pickItem(id, x, y, e.ctrlKey)) {
           afterScriptEvent();
           draw();
           return;
@@ -3732,7 +3733,7 @@ export function runDungeonView(
     return getItemTop(1, POSSX[id2]!, POSSY[id2]!, null, cnt);
   }
 
-  function pickItem(id: number, xa: number, ya: number): boolean {
+  function pickItem(id: number, xa: number, ya: number, ctrl = false): boolean {
     if (!script) return false;
     let sect = state.sector;
     if (id > 1) {
@@ -3756,6 +3757,10 @@ export function runDungeonView(
         return false;
       }
       if (id > 1 || ya >= getTopOfNext(sect, id)) {
+        if ((world.magic?.extras ?? 0) & EX_BAG_EXTENDED && ctrl && (worldItems()[(heldItem[0] ?? 0) - 1]?.nosnost ?? 0) > 0) {
+          heldItem = bagScoop(script, sect, idd, heldItem);
+          return true;
+        }
         pushItem(script, sect, idd, heldItem);
         heldItem = null;
         return true;

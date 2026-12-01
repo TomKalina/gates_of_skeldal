@@ -1,5 +1,5 @@
 import { pushFloorItemGroup, type DungeonMap } from '../formats/map-file';
-import { checkNewLevel, playerCheckDeath, playerEvents, playerHit, sendWeaponSkill, SPL_DRAIN, SPL_KNOCK, SPL_OKO, SPL_TVAR, TPW_OST, type Fighter } from './fighters';
+import { checkNewLevel, EX_SHIELD_BLOCKING, playerCheckDeath, playerEvents, playerHit, podporaStitu, sendWeaponSkill, SPL_DRAIN, SPL_KNOCK, SPL_OKO, SPL_TVAR, TPW_OST, type Fighter } from './fighters';
 import type { ItemDef } from './items';
 import type { Fly } from './fly';
 import { VLS } from './inventory';
@@ -91,6 +91,7 @@ export interface MobWorld {
   mobCast?: (m: Mob) => void;
   areaCast?: (spell: number, sector: number, owner: number) => void;
   hlubinaLevel?: number;
+  extras?: number;
   busy?: () => boolean;
   startDialog?: (dialog: number, mob: number) => void;
   knockPlayer?: (h: Fighter, dir: number) => void;
@@ -1175,7 +1176,8 @@ export function mobsHit(world: MobWorld, p: Mob, hit?: (att: readonly number[], 
   }
   const vls = [...h.vlastnosti];
   const spec = vls[VLS_KOUZLA]!;
-  pocet = adjustByStamina(h) ?? pocet;
+  if ((world.extras ?? 0) & EX_SHIELD_BLOCKING) podporaStitu(h, vls, combat.items);
+  else pocet = adjustByStamina(h) ?? pocet;
   const dostal = (hit ?? world.hitFormula ?? (() => 0))(p.vlastnosti, vls, pocet);
   h.dostal = dostal;
   if (dostal) p.dostal = 0;

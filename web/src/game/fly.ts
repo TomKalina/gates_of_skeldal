@@ -1,6 +1,6 @@
 import { pushFloorItemGroup } from '../formats/map-file';
 import { vypocetZasahu } from './combat';
-import { playerEvents, playerHit, type Fighter } from './fighters';
+import { EX_SHIELD_BLOCKING, playerEvents, playerHit, podporaStitu, type Fighter } from './fighters';
 import { VLS } from './inventory';
 import { ItemPlace, ItemType, type ItemDef } from './items';
 import { MOB_START, type Mob } from './mobs';
@@ -107,9 +107,11 @@ function hitParty(ctx: FlyContext, sector: number, fl: Fly, it: ItemDef, all: bo
   let kolik = living.length;
   const targets = all ? living : living.length ? [living[ctx.world.rnd(living.length)]!] : [];
   for (const p of targets) {
-    if (!all && (p.kondice < Math.trunc(p.vlastnosti[VLS.POHYB]! / 2) || p.vlastnosti[VLS.POHYB]! < 4)) kolik = 999;
+    const vls = [...p.vlastnosti];
+    if ((ctx.world.extras ?? 0) & EX_SHIELD_BLOCKING) podporaStitu(p, vls, ctx.items);
+    else if (!all && (p.kondice < Math.trunc(p.vlastnosti[VLS.POHYB]! / 2) || p.vlastnosti[VLS.POHYB]! < 4)) kolik = 999;
     else if (!all) p.kondice--;
-    const amount = vypocetZasahu(it.zmeny, p.vlastnosti, kolik, fl.damage, fl.hitBonus, false, ctx.world.rnd);
+    const amount = vypocetZasahu(it.zmeny, vls, kolik, fl.damage, fl.hitBonus, false, ctx.world.rnd);
     const death = playerHit(p, amount, ctx.world.battle, ctx.items, true);
     if (death && fl.owner && ctx.world.hlubinaLevel) {
       const m = ctx.world.mobs[-fl.owner - 1];

@@ -1112,6 +1112,35 @@ export function popItem(s: MapScript, sect: number, pos: number): number[] | und
   return items;
 }
 
+export function bagScoop(s: MapScript, sect: number, idd: number, bag: readonly number[]): number[] {
+  let curinside = 1;
+  while ((bag[curinside] ?? 0) < 0) curinside++;
+  let nosnost = s.items[(bag[0] ?? 0) - 1]?.nosnost ?? 0;
+  const batoh = bag.slice(0, curinside);
+  s.host.setPicked(null);
+  nosnost -= curinside - 1;
+  for (;;) {
+    const popped = popItem(s, sect, idd);
+    if (!popped) break;
+    s.host.setPicked(popped);
+    doItemsSpecs(s);
+    const picked = s.host.picked();
+    if (picked) {
+      if (picked.length > nosnost) {
+        pushItem(s, sect, idd, picked);
+        s.host.setPicked(null);
+        break;
+      }
+      for (const v of picked) {
+        batoh.push(-Math.abs(v));
+        nosnost--;
+      }
+      s.host.setPicked(null);
+    }
+  }
+  return batoh;
+}
+
 export function pushItem(s: MapScript, sect: number, pos: number, items: readonly number[]): void {
   const st = sectorOf(s, sect)?.sectorType ?? 0;
   if (st === S_DIRA || isTeleport(st) || st === S_SCHODY) sect = sectorOf(s, sect)?.sectorTag ?? 0;

@@ -11,6 +11,7 @@ import {
   A_OPEN_CLOSE,
   A_OPEN_TELEPORT,
   aPass,
+  bagScoop,
   mapIdentifyLines,
   aTouch,
   buildPlayerMap,
@@ -595,5 +596,18 @@ describe('mapIdentifyLines', () => {
       [234, 'plus'], [235, 'minus'], [236, 'lehke'], [237, 'tezke'], [24, 'Zeme'], [240, 'Kouzlo A'], [242, 'Kouzlo C'],
     ]);
     expect(mapIdentifyLines(it0, (i) => texty.get(i))).toEqual(['Jmeno: Mec', 'Vaha 4 lehke', 'Nosnost 5', 'Sila 3-4', 'Regen minus', 'Zivel 1', 'Zivel Zeme', 'Kouzlo A', 'Kouzlo C']);
+  });
+});
+
+describe('bagScoop', () => {
+  it('fills a held bag from the pile up to its capacity like the EX_BAG_EXTENDED pick', () => {
+    const map = corridor(4);
+    const items = [{ ...keyItem(0), nosnost: 3 }, keyItem(0), keyItem(0), keyItem(0)];
+    const s = script(map, [], testHost(), items);
+    map.placedItems.set(2 * 4 + 1, [4, 3, -2, 2]);
+    const bag = bagScoop(s, 2, 1, [1, -2]);
+    expect(bag).toEqual([1, -2, -2]);
+    expect(map.placedItems.get(2 * 4 + 1)).toEqual([4, 3, -2]);
+    expect(s.host.held).toBeNull();
   });
 });

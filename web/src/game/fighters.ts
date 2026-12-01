@@ -17,6 +17,8 @@ export const SPL_KNOCK = 0x800;
 export const SPL_FEAR = 0x1000;
 export const SPL_STONED = 0x2000;
 export const SPL_DEMON = 0x8000;
+export const EX_BAG_EXTENDED = 32;
+export const EX_SHIELD_BLOCKING = 64;
 
 export const LEVEL_MAP = [
   400, 1000, 1800, 2800, 5000, 8400, 13000, 20000, 30000, 45000, 70000, 110000, 180000, 300000, 500000, 800000, 1300000, 2000000, 3000000, 4500000,
@@ -267,4 +269,21 @@ export function weaponBonus(f: Fighter, items: readonly ItemDef[], weapon: numbe
 export function getAp(vls: readonly number[]): number {
   const pohyb = vls[VLS.POHYB] ?? 0;
   return pohyb > 0 && pohyb < 15 ? 1 : Math.trunc(pohyb / 15);
+}
+
+export function podporaStitu(h: Fighter, vlastnosti: number[], items: readonly ItemDef[]): void {
+  const factor = Math.trunc((h.kondice * 100) / h.vlastnosti[VLS.KONDIC]!) || 0;
+  for (const pos of [PO.RUKA_L, PO.RUKA_R]) {
+    const id = h.character.wearing[pos] ?? 0;
+    if (!id) continue;
+    const it = items[id - 1];
+    if (!it) continue;
+    const l = it.zmeny[VLS.OBRAN_L] ?? 0;
+    const hh = it.zmeny[VLS.OBRAN_H] ?? 0;
+    if (!l && !hh) continue;
+    vlastnosti[VLS.OBRAN_L] = vlastnosti[VLS.OBRAN_L]! - l + Math.trunc((2 * l * factor) / 100);
+    vlastnosti[VLS.OBRAN_H] = vlastnosti[VLS.OBRAN_H]! - hh + Math.trunc((2 * hh * factor) / 100);
+  }
+  if (factor < 20) vlastnosti[VLS.OBRAT] = Math.trunc((vlastnosti[VLS.OBRAT]! * factor) / 20);
+  if (h.kondice) h.kondice--;
 }
