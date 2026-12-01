@@ -28,6 +28,7 @@ const BLOCK_MAP_END = 0x8000;
 const BLOCK_MAP_MOBS = 0x800f;
 const BLOCK_MOBS = 0x8011;
 const BLOCK_MAP_VYK = 0x8010;
+const BLOCK_MOBSND = 0x8012;
 
 // game/macros.c's tma_gen bitfield: `action:6, cancel:1, once:1` packed into
 // byte 0, `flags:16` (the MC_* trigger mask this instruction responds to)
@@ -322,6 +323,8 @@ export interface DungeonMap {
   automapped?: Uint8Array;
   mobPlacements?: Uint8Array;
   mobTemplates?: Uint8Array;
+  mobSounds?: string[];
+  mobSoundsFirst?: boolean;
   macroBlock?: Uint8Array;
   mapEffector?: number;
   autofadefc?: number;
@@ -367,6 +370,18 @@ function readNulSeparatedList(bytes: Uint8Array): string[] {
       if (i > start) names.push(readCString(bytes, start, i));
       start = i + 1;
     }
+  }
+  return names;
+}
+
+function readSoundList(bytes: Uint8Array): string[] {
+  const names: string[] = [];
+  let start = 0;
+  while (start < bytes.length) {
+    let end = start;
+    while (end < bytes.length && bytes[end] !== 0) end++;
+    names.push(readCString(bytes, start, end));
+    start = end + 1;
   }
   return names;
 }
@@ -582,6 +597,8 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
   let touchTextTriggers = new Map<number, number>();
   let mobPlacements: Uint8Array | undefined;
   let mobTemplates: Uint8Array | undefined;
+  let mobSounds: string[] | undefined;
+  let mobSoundsFirst = false;
   let macroBlock: Uint8Array | undefined;
   let mapEffector = 0;
   let autofadefc = 0;
@@ -659,6 +676,10 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
       case BLOCK_MOBS:
         mobTemplates = payload.slice();
         break;
+      case BLOCK_MOBSND:
+        mobSounds = readSoundList(payload);
+        mobSoundsFirst = !mobPlacements;
+        break;
       case BLOCK_MAP_VYK:
         niches = parseNiches(payloadView);
         break;
@@ -698,6 +719,7 @@ export function parseMapFile(buffer: ArrayBuffer): DungeonMap {
     flagMap: Uint8Array.from(sides, (side) => side.flags & 0xff),
     ...(mobPlacements ? { mobPlacements } : {}),
     ...(mobTemplates ? { mobTemplates } : {}),
+    ...(mobSounds ? { mobSounds, mobSoundsFirst } : {}),
     ...(macroBlock ? { macroBlock } : {}),
     mapEffector,
     autofadefc,

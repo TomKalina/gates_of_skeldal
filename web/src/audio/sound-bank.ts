@@ -73,6 +73,12 @@ export function parseSoundTable(data: Uint8Array): string[] {
   return names;
 }
 
+export function createSoundTable(table: string[], entries: readonly string[]): void {
+  entries.forEach((name, i) => {
+    if (name) table[i] = name;
+  });
+}
+
 function toPcm16(data: Uint8Array, bytesPerSample: number): Int16Array {
   if (bytesPerSample >= 2) return new Int16Array(data.buffer.slice(data.byteOffset, data.byteOffset + (data.byteLength & ~1)));
   const out = new Int16Array(data.length);

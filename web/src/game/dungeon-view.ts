@@ -1,4 +1,5 @@
 import { behind, canStep, computeVisibleGrid, stepToward, passageTextTrigger, pendingTransition, pickUpFloorItem, putBackFloorItem, runConfiguredAction, stepBackward, stepForward, touchFrontWall, turnLeft, turnRight, type DungeonState, type FloorItem, type ViewCell } from './dungeon';
+import { createSoundTable } from '../audio/sound-bank';
 import { sanitizeMap, SD_PLAY_IMPS, SD_PRIM_VIS, SD_SEC_VIS, type DungeonMap } from '../formats/map-file';
 import { BAG_RECT, drawInventoryScreen, HUMAN_RECT, INV_X, INV_Y, QUIVER_RECT, RING_RECTS, SWAP_DESK_RECT, wornSlotAt, type InfoBox, type InventoryAssets } from './inventory-view';
 import { bagClick, bagSlotAt, canWear, computeVlastnosti, humanClick, itemRequirements, ringClick, ulozSipAction, VLS, type CombRule, type InventoryResult, type ItemUse } from './inventory';
@@ -637,6 +638,7 @@ export function runDungeonView(
     sound.changeMusic(sound.getNextMusicFromPlaylist());
   }
 
+  const mobSoundTable: string[] = [];
   function createMobWorld(): MobWorld | null {
     if (!world.enemyTemplates || world.encounter) return null;
     const map = state.map;
@@ -644,7 +646,11 @@ export function runDungeonView(
     const placements = map.mobPlacements ? parseMobPlacements(map.mobPlacements) : [];
     const created = loadEnemies(map, placements, templates, { sector: state.sector, direction: state.direction, members: party.length });
     if (world.sounds) {
-      created.soundTable = world.sounds.table;
+      const first = map.mobSounds !== undefined && map.mobSoundsFirst === true;
+      if (map.mobSounds && first) createSoundTable(mobSoundTable, map.mobSounds);
+      if (map.mobPlacements && !first) createSoundTable(mobSoundTable, world.sounds.table);
+      created.soundTable = [...mobSoundTable];
+      if (map.mobSounds && !first) createSoundTable(mobSoundTable, map.mobSounds);
       created.sound = (name, sector, listener) => playAtSector(name, listener ?? state.sector, sector);
     }
     created.startDialog = (dialog, mob) => startDialog(dialog, mob);

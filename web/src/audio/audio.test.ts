@@ -47,3 +47,12 @@ describe('WAV decoder', () => {
     expect(Array.from(w.data)).toEqual([1, 2, 3, 4]);
   });
 });
+
+describe('createSoundTable', () => {
+  it('replaces only the non-empty entries like create_sound_table', async () => {
+    const { createSoundTable } = await import('./sound-bank');
+    const table = ['X.WAV', 'Y.WAV'];
+    createSoundTable(table, ['', 'B.WAV', 'C.WAV']);
+    expect(table).toEqual(['X.WAV', 'B.WAV', 'C.WAV']);
+  });
+});

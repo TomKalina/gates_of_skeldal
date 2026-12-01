@@ -557,3 +557,24 @@ describe('sanitizeMap', () => {
     expect(map.sides[4]!.prim).toBe(0);
   });
 });
+
+describe('A_MOBSND', () => {
+  function mapWith(chunks: Uint8Array[]): DungeonMap {
+    const all = [block(0x800a, mapGlobalPayload(0, 0, 'M')), block(0x8002, sectorPayload(0, 0, [0, 0, 0, 0])), ...chunks, block(0x8000, new Uint8Array(0))];
+    const buffer = new Uint8Array(all.reduce((n, c) => n + c.length, 0));
+    let o = 0;
+    for (const c of all) {
+      buffer.set(c, o);
+      o += c.length;
+    }
+    return parseMapFile(buffer.buffer);
+  }
+
+  it('keeps empty entries in place and records whether it came before A_MAPMOBS', () => {
+    const before = mapWith([block(0x8012, nulSeparated(['A.WAV', '', 'B.WAV'])), block(0x800f, new Uint8Array(0))]);
+    expect(before.mobSounds).toEqual(['A.WAV', '', 'B.WAV']);
+    expect(before.mobSoundsFirst).toBe(true);
+    const after = mapWith([block(0x800f, new Uint8Array(0)), block(0x8012, nulSeparated(['A.WAV']))]);
+    expect(after.mobSoundsFirst).toBe(false);
+  });
+});
