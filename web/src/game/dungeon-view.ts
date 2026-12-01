@@ -60,7 +60,7 @@ import { testFlag } from './dialogs';
 import { FONT_TSHADOW, textHeight, textWidth } from '../gfx/bitmap-font';
 import { SPL_BLIND, SPL_INVIS } from './fighters';
 import { fingerCursor, H_MS_DEFAULT, H_MS_SOUBOJ, H_MS_WHO, H_MS_ZARE, itemCursor, mouseSetCursor, type CursorImage } from '../platform/mouse-cursor';
-import { unicodeToKamenicky } from '../formats/enc-file';
+import { kamenickyToUnicode, unicodeToKamenicky } from '../formats/enc-file';
 import { MOB_START } from './mobs';
 import { MOB_PASSABLE } from './mob-world';
 import { MAGLOB_AFTERBOOK, MAGLOB_BEFOREBOOK, MAGLOB_CLICKSAVE } from './map-script';
@@ -73,7 +73,9 @@ const MOB_LIVE_FLAG = 0x80;
 const EX_ALWAYS_MINIMAP = 256;
 import { changeTurnGui, changeZoomGui, defaultSettings, doSetupChange, newSetupWindow, TIMERSPEED, unwireSetupGui, type GameSettings, type SetupAssets } from './setup-screen';
 import { animateCheckbox, askSaveWindow, message as runMessage, smlouvatWindow } from './interfac-gui';
-import { keyboardCode } from '../gui/dom-input';
+import { keyboardCode, keyText } from '../gui/dom-input';
+import { createKeyboardDevice, getBiosCode, keyboardDevice, SDL_SCANCODE_DOWN, SDL_SCANCODE_UP } from '../platform/keyboard-map';
+import { getCapslockState, getShiftKeyState, updateKeyState } from '../platform/input-context';
 import { isJoystickUsed } from '../platform/joystick';
 import { applyBytes, Gui, MS_EVENT_MOUSE_LPRESS as GUI_LPRESS, MS_EVENT_MOUSE_LRELEASE as GUI_LRELEASE, MS_EVENT_MOUSE_MOVE as GUI_MOVE, MS_EVENT_MOUSE_MPRESS as GUI_MPRESS, MS_EVENT_MOUSE_MRELEASE as GUI_MRELEASE, MS_EVENT_MOUSE_RPRESS as GUI_RPRESS, MS_EVENT_MOUSE_RRELEASE as GUI_RRELEASE, type GuiEventProc, type GuiMsg, type GuiWindow, type MsEvent } from '../gui/gui';
 import { E_KEYBOARD as GUI_E_KEYBOARD, E_MOUSE as GUI_E_MOUSE, E_TIMER as GUI_E_TIMER, type EvProc } from '../gui/event-tree';
@@ -1654,53 +1656,96 @@ export function runDungeonView(
     }
   }
 
-  function onBattleKeydown(e: KeyboardEvent, b: Battle): boolean {
-    if (b.phase === 'moving') {
-      if (e.code === 'Enter') {
-        endMoving(b);
+  function presunBlocked(c: number, b: Battle): boolean {
+    return [17, 0x48, 31, 0x50, 30, 32, 79, 81, 0x73, 0x74].includes(c >> 8) && !moverCanStep(b);
+  }
+
+  function konecPresunu(c: number, b: Battle): boolean {
+    if (c >> 8 !== 28 || script?.passZavora) return false;
+    endMoving(b);
+    draw();
+    return true;
+  }
+
+  function programmingKeyboard(c: number, b: Battle): void {
+    const scan = c >> 8;
+    switch (scan) {
+      case 1:
+        konec();
+        return;
+      case 18:
+      case 0x4d:
+        soubojeTurn(1, getShiftKeyState());
+        return;
+      case 16:
+      case 0x4b:
+        soubojeTurn(-1, getShiftKeyState());
+        return;
+      case 61:
+        clkSaveload(0);
+        return;
+      case 60:
+        clkSaveload(1);
+        return;
+      case 64:
+        goBook();
+        return;
+      case 65:
+        pressBattleButton(AC.MAGIC);
+        return;
+      case 66:
+        pressBattleButton(AC.ATTACK);
+        return;
+      case 67:
+        pressBattleButton(AC.MOVE);
+        return;
+      case 68:
+        pressBattleButton(AC.ARMOR);
+        return;
+      case 133:
+        pressBattleButton(AC.RUN);
+        return;
+      case 134:
+        pressBattleButton(AC.STAND);
+        return;
+      case 14:
+        pressBattleButton(AC.CANCEL);
+        return;
+      case 59:
+        gameSetup();
+        return;
+      case 57:
+        nextFighterUser(b);
+        battleView();
         draw();
-        return true;
-      }
-      if (['ArrowUp', 'ArrowDown', 'KeyW', 'KeyS', 'KeyA', 'KeyD', 'End', 'PageDown'].includes(e.code) || (e.ctrlKey && (e.code === 'ArrowLeft' || e.code === 'ArrowRight'))) {
-        if (!moverCanStep(b)) return true;
-      }
-      return false;
+        return;
+      case 28:
+        pressBattleButton(AC.START);
+        return;
+      case 15:
+      case 50:
+        openAutomap();
+        return;
+      case 0x17:
+        openInventory(selected);
+        draw();
+        return;
+      case 82:
+        groupAllNow();
+        draw();
+        return;
     }
-    if (b.phase !== 'programming') return true;
-    const keys: Record<string, number> = { F7: AC.MAGIC, F8: AC.ATTACK, F9: AC.MOVE, F10: AC.ARMOR, F11: AC.RUN, F12: AC.STAND, Backspace: AC.CANCEL, Enter: AC.START };
-    const d = keys[e.code];
-    if (d) {
-      e.preventDefault();
-      pressBattleButton(d);
-      return true;
-    }
-    if (e.code === 'Space') {
-      nextFighterUser(b);
-      battleView();
-      draw();
-      return true;
-    }
-    if (/^Digit[1-6]$/.test(e.code)) {
-      const i = groupSort()[Number(e.code.slice(5)) - 1];
+    if (scan >= 2 && scan <= 7) {
+      const i = groupSort()[scan - 2];
       if (i !== undefined && party[i]) {
         b.selectPlayer = i;
         if (mobWorld?.combat) mobWorld.combat.selectPlayer = i;
         zmenSkupinuMember(i);
         draw();
       }
-      return true;
     }
-    if (e.code === 'Insert') {
-      groupAllNow();
-      draw();
-      return true;
-    }
-    if (e.code === 'ArrowLeft' || e.code === 'KeyQ' || e.code === 'ArrowRight' || e.code === 'KeyE') {
-      soubojeTurn(e.code === 'ArrowLeft' || e.code === 'KeyQ' ? -1 : 1, e.shiftKey);
-      return true;
-    }
-    return !['KeyM', 'Tab', 'KeyI', 'Escape', 'F1', 'F2', 'F3', 'F6'].includes(e.code);
   }
+
 
   let boatSprite = false;
   let seeMonster = false;
@@ -1826,6 +1871,7 @@ export function runDungeonView(
 
   type GameMsg = GuiMsg & { dom?: MouseEvent | KeyboardEvent };
   let guiDepth = 0;
+  const keyboardState = createKeyboardDevice();
 
   function guiSend(m: GameMsg): void {
     syncMouseWiring();
@@ -1860,9 +1906,8 @@ export function runDungeonView(
   }
 
   function gameKeyboardProc(m: GuiMsg): void {
-    const e = (m as GameMsg).dom;
-    if (!(e instanceof KeyboardEvent) || messageBox || askSave) return;
-    routeKeydown(e);
+    if (m.msg !== GUI_E_KEYBOARD || messageBox || askSave) return;
+    routeKey(m.key ?? 0);
   }
 
   function moveEventPoint(m: GuiMsg): { x: number; y: number } | null {
@@ -2003,30 +2048,24 @@ export function runDungeonView(
     dispatchClick(e, x, y, CLK_SETUP, setupProcs);
   }
 
-  function onSetupKeydown(e: KeyboardEvent): void {
-    switch (e.code) {
-      case 'Escape':
-      case 'F1':
-        e.preventDefault();
+  function setupKeyboard(c: number): void {
+    switch (c >> 8) {
+      case 1:
+      case 59:
         exitSetup();
         return;
-      case 'F2':
-        e.preventDefault();
-        exitSetup();
+      case 60:
         clkSaveload(1);
         return;
-      case 'F3':
-        e.preventDefault();
-        exitSetup();
+      case 61:
         clkSaveload(0);
         return;
-      case 'F6':
-        e.preventDefault();
-        exitSetup();
+      case 64:
         goBook();
         return;
     }
   }
+
 
   function sleepHost(globals: ScriptGlobals): SleepHost {
     return {
@@ -2187,11 +2226,20 @@ export function runDungeonView(
     dispatchClick(e, x, y, CLK_KNIHA, knihaProcs);
   }
 
-  function onBookKeydown(e: KeyboardEvent): void {
-    if (e.code === 'Escape') exitBook();
-    else if (e.code === 'ArrowRight') pageChange(2);
-    else if (e.code === 'ArrowLeft') pageChange(-2);
+  function knihaKeyboardProc(c: number): void {
+    switch (c >> 8) {
+      case 1:
+        exitBook();
+        break;
+      case 0x4d:
+        pageChange(2);
+        break;
+      case 0x4b:
+        pageChange(-2);
+        break;
+    }
   }
+
 
   function konec(): void {
     const t = (i: number) => scriptWorld?.systemTexts.get(i) ?? '';
@@ -2364,24 +2412,30 @@ export function runDungeonView(
     draw();
   }
 
-  function onNoteKeydown(e: KeyboardEvent): void {
+  function psaniPoznamekEvent(code: number): void {
     const edit = noteEdit;
     const font = chrome.automap?.litt5;
-    if (!edit || !font) return;
-    e.preventDefault();
-    if (e.key === 'Backspace') edit.text = [...edit.text].slice(0, -1).join('');
-    else if (e.key === 'Escape') {
-      finishNote(true);
-      return;
-    } else if (e.key === 'Enter') {
-      finishNote(false);
-      return;
-    } else if (e.key.length === 1 && edit.text.length < 254) {
-      const next = edit.text + e.key;
-      if (textWidth(font, next) <= 640 - edit.x) edit.text = next;
+    const c = code & 0xff;
+    if (!edit || !font || !c) return;
+    switch (c) {
+      case 8:
+        edit.text = [...edit.text].slice(0, -1).join('');
+        break;
+      case 27:
+        finishNote(true);
+        return;
+      case 13:
+        finishNote(false);
+        return;
+      default:
+        if (c >= 32 && edit.text.length < 254) {
+          const next = edit.text + kamenickyToUnicode(new Uint8Array([c]));
+          if (textWidth(font, next) <= 640 - edit.x) edit.text = next;
+        }
     }
     draw();
   }
+
 
   function onAutomapMouseDown(e: MouseEvent, x: number, y: number): void {
     if (noteEdit) {
@@ -2438,48 +2492,50 @@ export function runDungeonView(
     clickEvent = null;
   }
 
-  function onAutomapKeydown(e: KeyboardEvent, view: AutomapView): void {
+  function mapKeyboard(c: number, view: AutomapView, exit: () => void): void {
     if (noteEdit) {
-      onNoteKeydown(e);
+      psaniPoznamekEvent(c);
       return;
     }
     const map = automapCtx?.map ?? state.map;
-    switch (e.code) {
-      case 'ArrowUp':
-      case 'KeyW':
+    switch (c >> 8) {
+      case 17:
+      case 0x48:
         view.yr--;
         break;
-      case 'ArrowDown':
-      case 'KeyS':
+      case 31:
+      case 0x50:
         view.yr++;
         break;
-      case 'ArrowRight':
-      case 'KeyD':
+      case 32:
+      case 0x4d:
         view.xr++;
         break;
-      case 'ArrowLeft':
-      case 'KeyA':
+      case 30:
+      case 0x4b:
         view.xr--;
         break;
-      case 'KeyQ':
-      case 'PageDown':
+      case 16:
+      case 0x51:
+      case 0x73:
         if (automapLayerExists(map, view.depth - 1)) view.depth--;
         break;
-      case 'KeyE':
-      case 'PageUp':
-      case 'End':
+      case 18:
+      case 0x49:
+      case 0x4f:
+      case 0x74:
         if (automapLayerExists(map, view.depth + 1)) view.depth++;
         break;
-      case 'Tab':
-      case 'KeyM':
-      case 'Escape':
-        e.preventDefault();
-        closeAutomap();
+      case 15:
+      case 50:
+      case 1:
+        exit();
         return;
     }
     gui.coverAll();
     draw();
   }
+
 
   function drawMediumMapOverlay(): void {
     const fonts = chrome.automap?.fonts;
@@ -2887,7 +2943,7 @@ export function runDungeonView(
 
   const endGameProcs: Partial<Record<EndGameProc, ClkProc>> = {
     clk_goon: () => {
-      onKeydown(new KeyboardEvent('keydown', { code: 'Enter', key: 'Enter' }));
+      sendKey(13);
       return true;
     },
     empty_clk: () => true,
@@ -3044,7 +3100,7 @@ export function runDungeonView(
         closeAutomap();
         return true;
       }
-      onKeydown(new KeyboardEvent('keydown', { code: 'Tab', key: 'Unidentified' }));
+      sendKey(15 << 8);
       return true;
     },
     go_book: () => {
@@ -3081,7 +3137,7 @@ export function runDungeonView(
   }
 
   function clkEnter(): boolean {
-    onKeydown(new KeyboardEvent('keydown', { code: 'Enter', key: 'Enter' }));
+    sendKey(28 << 8);
     return false;
   }
 
@@ -3421,8 +3477,7 @@ export function runDungeonView(
       }
     };
     const behindKeyboard: EvProc<GuiMsg> = (m) => {
-      const e = (m as GameMsg).dom;
-      if (e instanceof KeyboardEvent && askSave === a && !messageBox && !askSaveBehind(a)) routeKeydown(e);
+      if (m.msg === GUI_E_KEYBOARD && askSave === a && !messageBox && !askSaveBehind(a)) routeKey(m.key ?? 0);
     };
     askSave = a;
     a.win = askSaveWindow(gui, chrome.bold, chrome.wintxtr, texty, name, 100, todel !== null);
@@ -3586,12 +3641,12 @@ export function runDungeonView(
     return saveLoad === a.screen && !inventoryOpen && !setup && !bookOpen;
   }
 
-  function onSaveLoadKeydown(e: KeyboardEvent): void {
+  function saveloadKeyboard(c: number): void {
     const sl = saveLoad;
     if (!sl) return;
-    if (/^F\d+$/.test(e.code) || e.code === 'Enter') e.preventDefault();
-    onSaveLoadAction(saveLoadKey(sl, e.code, chrome.font6, readStoryFor));
+    onSaveLoadAction(saveLoadKey(sl, c, chrome.font6, readStoryFor));
   }
+
 
   function drawSaveLoadScreen(): void {
     if (!saveLoad) return;
@@ -4176,7 +4231,7 @@ export function runDungeonView(
     }
     const [ex1, ey1, ex2, ey2] = ARROWS_CLK[6];
     if (e.button === 0 && x >= ex1 && x <= ex2 && y >= ey1 && y <= ey2) {
-      onKeydown(new KeyboardEvent('keydown', { code: 'Enter', key: 'Enter' }));
+      sendKey(28 << 8);
       return;
     }
     for (const [button, area] of ARROW_BUTTONS) {
@@ -4628,12 +4683,32 @@ export function runDungeonView(
   }
 
   function onKeydown(e: KeyboardEvent): void {
-    if (video || teleEffect || virSpin || liana) return;
-    if (gui.waktual !== gui.desktop[0] && (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Enter' || e.key === 'Escape' || e.code === 'Tab')) e.preventDefault();
-    guiSend({ msg: GUI_E_KEYBOARD, key: keyboardCode(e), ...(e.key.length === 1 ? { text: e.key } : {}), dom: e });
+    updateKeyState(e);
+    if (video || teleEffect || virSpin || liana || e.metaKey) return;
+    const raw = keyboardCode(e);
+    if (!raw) return;
+    e.preventDefault();
+    const key = keyboardDevice(keyboardState, raw, getCapslockState());
+    if (key !== null) sendKey(key);
   }
 
-  function routeKeydown(e: KeyboardEvent): void {
+  function onKeyup(e: KeyboardEvent): void {
+    updateKeyState(e);
+  }
+
+  function onWheel(e: WheelEvent): void {
+    e.preventDefault();
+    if (video || teleEffect || virSpin || liana) return;
+    if (e.deltaY < 0) sendKey(getBiosCode(SDL_SCANCODE_UP, false, false));
+    else if (e.deltaY > 0) sendKey(getBiosCode(SDL_SCANCODE_DOWN, false, false));
+  }
+
+  function sendKey(key: number): void {
+    const text = keyText(key);
+    guiSend({ msg: GUI_E_KEYBOARD, key, ...(text !== undefined ? { text } : {}) });
+  }
+
+  function routeKey(c: number): void {
     if (video || teleEffect || virSpin || liana) return;
     if (endGame && !saveLoad) {
       if (endGame.phase === 'dead' && endGame.wait >= 3) {
@@ -4643,183 +4718,184 @@ export function runDungeonView(
       return;
     }
     if (saveLoad && !setup && !bookOpen) {
-      onSaveLoadKeydown(e);
+      saveloadKeyboard(c);
       return;
     }
     if (bookOpen) {
-      onBookKeydown(e);
+      knihaKeyboardProc(c);
       return;
     }
     if (setup) {
-      onSetupKeydown(e);
+      setupKeyboard(c);
       return;
     }
     if (sleeping) {
       sleeping.broken = true;
       return;
     }
-    // game/realgame.c: scancode 0x17 ('I') opens the inventory; exit_inv()
-    // (Escape here) returns to the dungeon view untouched.
     if (inventoryOpen) {
-      if (e.code === 'Escape' || e.code === 'KeyI') {
+      invKeyboard(c);
+      return;
+    }
+    if (teleportPick) {
+      const view = teleportPick.view;
+      const before = automapView;
+      automapView = view;
+      mapKeyboard(c, view, () => undefined);
+      automapView = before;
+      mapTeleportKeyboard(c);
+      return;
+    }
+    if (automapView) {
+      mapKeyboard(c, automapView, () => closeAutomap());
+      return;
+    }
+    if (globalMap) return;
+    if (shopUi) {
+      if (!shopUi.haggle) shopUi.bubble = null;
+      shopKeyboardProc(c);
+      return;
+    }
+    if (dialogUi) {
+      keyCheck(c);
+      return;
+    }
+    if (runeUi) {
+      selectRuneKbd(c);
+      return;
+    }
+    if (battle) {
+      if (battle.phase === 'moving') {
+        if (konecPresunu(c, battle) || presunBlocked(c, battle)) return;
+      } else {
+        if (battle.phase === 'programming') programmingKeyboard(c, battle);
+        return;
+      }
+    }
+    gameKeyboard(c);
+  }
+
+  function invKeyboard(c: number): void {
+    switch (c >> 8) {
+      case 0x17:
+      case 1:
         closeInventory();
         statsMode = false;
         draw();
-      } else if (e.code === 'Space') {
-        e.preventDefault();
+        break;
+      case 57:
         if (rectContains(QUIVER_RECT, cursorX, cursorY)) {
           ulozSip(true);
           draw();
         }
-      }
-      return;
+        break;
     }
-    if (teleportPick) {
-      onTeleportPickKeydown(e, teleportPick.view);
-      return;
-    }
-    if (automapView) {
-      onAutomapKeydown(e, automapView);
-      return;
-    }
-    if (globalMap) {
-      if (e.code === 'Tab') e.preventDefault();
-      return;
-    }
-    if (shopUi) {
-      if (!shopUi.haggle) shopUi.bubble = null;
-      onShopKeydown(e);
-      return;
-    }
-    if (dialogUi) {
-      onDialogKeydown(e);
-      return;
-    }
-    if (runeUi) {
-      onRuneKeydown(e);
-      return;
-    }
-    if (battle && onBattleKeydown(e, battle)) return;
-    switch (e.code) {
-      case 'F7':
-        e.preventDefault();
-        if (!heldItem) spellCast = true;
-        return;
-      case 'Escape':
-        konec();
-        return;
-      case 'F1':
-        e.preventDefault();
-        gameSetup();
-        return;
-      case 'F2':
-        e.preventDefault();
-        clkSaveload(1);
-        return;
-      case 'F3':
-        e.preventDefault();
-        clkSaveload(0);
-        return;
-      case 'F4':
-        e.preventDefault();
-        clkSleep();
-        return;
-      case 'F5':
-        e.preventDefault();
-        if (!battle) doAutosave();
-        return;
-      case 'F6':
-        e.preventDefault();
-        goBook();
-        return;
-      case 'Tab':
-      case 'KeyM':
-        e.preventDefault();
-        openAutomap();
-        return;
-      case 'KeyW':
-      case 'ArrowUp':
+  }
+
+  function gameKeyboard(c: number): void {
+    if (script?.passZavora) return;
+    const scan = c >> 8;
+    switch (scan) {
+      case 17:
+      case 0x48:
         attemptStep(state.direction, stepForward);
         return;
-      case 'KeyS':
-      case 'ArrowDown':
+      case 31:
+      case 0x50:
         attemptStep(behind(state.direction), stepBackward);
         return;
-      case 'KeyA':
-      case 'End':
+      case 30:
         strafe(3);
         return;
-      case 'KeyD':
-      case 'PageDown':
+      case 32:
         strafe(1);
         return;
-      case 'KeyQ':
+      case 16:
         turn('turnLeft');
         return;
-      case 'KeyE':
+      case 18:
         turn('turnRight');
         return;
-      case 'ArrowLeft':
-        if (e.ctrlKey) strafe(3);
-        else turn('turnLeft');
+      case 0x4d:
+        turn('turnRight');
         return;
-      case 'ArrowRight':
-        if (e.ctrlKey) strafe(1);
-        else turn('turnRight');
+      case 0x4b:
+        turn('turnLeft');
         return;
-      case 'Space':
-        e.preventDefault();
-        scriptTouch();
-        if (battle?.phase === 'moving') {
-          endMoving(battle);
-          draw();
-        }
+      case 79:
+      case 0x73:
+        strafe(3);
         return;
-      case 'Enter':
-      case 'NumpadEnter':
-        enforceStartBattle();
+      case 81:
+      case 0x74:
+        strafe(1);
         return;
-      case 'KeyI':
-        openInventory(selected);
-        draw();
-        return;
-      case 'KeyF':
+      case 0x21:
         if (fluteHere()) {
           bottDrawFletna();
           draw();
         }
         return;
-      case 'Digit1':
-      case 'Digit2':
-      case 'Digit3':
-      case 'Digit4':
-      case 'Digit5':
-      case 'Digit6': {
-        const n = Number(e.code.slice(5)) - 1;
-        if (encounter) {
-          attackWith(n);
-          return;
-        }
-        const c = groupSort()[n];
-        if (c === undefined) return;
-        const p = party[c]!;
-        if ((p.sektor ?? state.sector) === state.sector && onMap({ sektor: p.sektor ?? 0 })) addToGroupMember(c);
-        zmenSkupinuMember(c);
+      case 57:
+        scriptTouch();
+        if (battle?.phase === 'moving') konecPresunu(28 << 8, battle);
+        return;
+      case 15:
+      case 50:
+        openAutomap();
+        return;
+      case 0x17:
+        openInventory(selected);
         draw();
         return;
-      }
-      case 'KeyX':
-      case 'Insert':
+      case 1:
+        konec();
+        return;
+      case 28:
+        enforceStartBattle();
+        return;
+      case 60:
+        clkSaveload(1);
+        return;
+      case 61:
+        clkSaveload(0);
+        return;
+      case 59:
+        gameSetup();
+        return;
+      case 63:
+        if (!battle) doAutosave();
+        return;
+      case 62:
+        clkSleep();
+        return;
+      case 64:
+        goBook();
+        return;
+      case 65:
+        if (!heldItem) spellCast = true;
+        return;
+      case 45:
+      case 82:
         if (!encounter) {
           groupAllNow();
           draw();
         }
         return;
-      default:
-        return;
     }
-    statusText = '';
-    draw();
+    if (scan >= 2 && scan <= 7) {
+      const n = scan - 2;
+      if (encounter) {
+        attackWith(n);
+        return;
+      }
+      const ch = groupSort()[n];
+      if (ch === undefined) return;
+      const p = party[ch]!;
+      if ((p.sektor ?? state.sector) === state.sector && onMap({ sektor: p.sektor ?? 0 })) addToGroupMember(ch);
+      zmenSkupinuMember(ch);
+      draw();
+    }
   }
 
   // realgame.c's calc_animations() runs once per game tick, driven by the
@@ -6117,39 +6193,39 @@ export function runDungeonView(
     return false;
   }
 
-  function onTeleportPickKeydown(e: KeyboardEvent, view: AutomapView): void {
-    if (e.code === 'Escape' || e.code === 'Tab' || e.code === 'KeyM') {
-      e.preventDefault();
-      teleportPick?.done(0);
-      return;
+  function mapTeleportKeyboard(c: number): boolean {
+    switch (c >> 8) {
+      case 1:
+      case 15:
+      case 50:
+        teleportPick?.done(0);
+        return true;
     }
-    const before = automapView;
-    automapView = view;
-    onAutomapKeydown(e, view);
-    automapView = before;
+    return false;
   }
 
-  function onRuneKeydown(e: KeyboardEvent): void {
+
+  function selectRuneKbd(c: number): void {
     if (!runeUi || runeUi.mode !== 'runes') return;
-    switch (e.code) {
-      case 'Escape':
+    switch (c >> 8) {
+      case 1:
         closeRunes();
         break;
-      case 'ArrowRight':
-      case 'KeyD':
+      case 32:
+      case 0x4d:
         selZivel = (selZivel + 1) % 5;
         break;
-      case 'ArrowLeft':
-      case 'KeyA':
+      case 30:
+      case 0x4b:
         selZivel = (selZivel + 4) % 5;
         break;
       default:
         return;
     }
-    e.preventDefault();
     if (runeUi) runeUi.shown = true;
     draw();
   }
+
 
   function drawMagicOverlay(): void {
     const assets = chrome.runes;
@@ -6506,41 +6582,37 @@ export function runDungeonView(
     if (yr !== null && caseClick(vm, yr, false) === 'redraw') draw();
   }
 
-  function onDialogKeydown(e: KeyboardEvent): void {
+  function keyCheck(c: number): void {
     const ui = dialogUi;
     const vm = dialogVm;
     if (!ui || !vm || ui.mode !== 'text') return;
-    switch (e.code) {
-      case 'Escape':
+    switch (c >> 8) {
+      case 1:
         konec();
         return;
-      case 'KeyW':
-      case 'ArrowUp':
-        e.preventDefault();
+      case 17:
+      case 0x48:
         dialogKey(vm, 'up');
         draw();
         return;
-      case 'KeyS':
-      case 'ArrowDown':
-        e.preventDefault();
+      case 31:
+      case 0x50:
         dialogKey(vm, 'down');
         draw();
         return;
-      case 'Enter':
-      case 'Space':
-        e.preventDefault();
+      case 28:
+      case 57:
         dialogContinue();
         return;
-      case 'F3':
-        e.preventDefault();
+      case 61:
         clkSaveload(0);
         return;
-      case 'F1':
-        e.preventDefault();
+      case 59:
         gameSetup();
         return;
     }
   }
+
 
   function drawDialog(): void {
     const vm = dialogVm;
@@ -6863,30 +6935,30 @@ export function runDungeonView(
     },
   };
 
-  function onShopKeydown(e: KeyboardEvent): void {
+  function shopKeyboardProc(c: number): void {
     const su = shopUi;
     if (!su) return;
     if (su.haggle) return;
-    switch (e.code) {
-      case 'Escape':
+    switch (c >> 8) {
+      case 1:
         exitShop();
         return;
-      case 'Space': {
-        e.preventDefault();
+      case 57: {
         if (rectContains(BAG_RECT, cursorX, cursorY)) shopBagAction(cursorX - INV_X, cursorY - INV_Y, true);
         else if (rectContains(SHOP_KEEPER_RECT, cursorX, cursorY) || rectContains(SHOP_KEEPER_LEFT, cursorX, cursorY)) shopKeeperAction(cursorX, cursorY, true);
         return;
       }
-      case 'KeyD':
-      case 'ArrowRight':
+      case 32:
+      case 0x4d:
         shopBlockClick(2);
         return;
-      case 'KeyA':
-      case 'ArrowLeft':
+      case 30:
+      case 0x4b:
         shopBlockClick(1);
         return;
     }
   }
+
 
   function drawShop(): void {
     const su = shopUi;
@@ -6922,6 +6994,8 @@ export function runDungeonView(
     canvas.removeEventListener('mousemove', onMouseMove);
     canvas.removeEventListener('contextmenu', onContextMenu);
     window.removeEventListener('keydown', onKeydown);
+    window.removeEventListener('keyup', onKeyup);
+    canvas.removeEventListener('wheel', onWheel);
     cancelAnimationFrame(animationFrameId);
     window.clearInterval(pollTimerId);
   }
@@ -6943,6 +7017,8 @@ export function runDungeonView(
   canvas.addEventListener('mousemove', onMouseMove);
   canvas.addEventListener('contextmenu', onContextMenu);
   window.addEventListener('keydown', onKeydown);
+  window.addEventListener('keyup', onKeyup);
+  canvas.addEventListener('wheel', onWheel, { passive: false });
   draw();
   enterGame();
   animationFrameId = requestAnimationFrame(tickLoop);
@@ -7059,7 +7135,7 @@ export function runDungeonView(
           doAutosave();
         }
         clkSaveload(screen === 'save' ? 1 : 0);
-        if (saveLoad) onSaveLoadAction(saveLoadKey(saveLoad, 'ArrowDown', chrome.font6, readStoryFor));
+        if (saveLoad) onSaveLoadAction(saveLoadKey(saveLoad, 0x5000, chrome.font6, readStoryFor));
         break;
     }
     draw();

@@ -1,6 +1,6 @@
 import { drawBitmapText, fontColors, rgb555, textHeight, textWidth, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
 import { BAR_COLOR } from '../gui/message-box';
-import { domMsEvent, mouseEventType, sendGuiKey, sendGuiMouse } from '../gui/dom-input';
+import { deviceKeyCode, domMsEvent, mouseEventType, sendGuiKey, sendGuiMouse } from '../gui/dom-input';
 import { Gui, MS_EVENT_MOUSE_MOVE } from '../gui/gui';
 import { message } from './interfac-gui';
 import { clientToCanvasPoint } from '../platform/canvas-transform';
@@ -309,35 +309,34 @@ export function saveLoadHoldTick(s: SaveLoadScreen): boolean {
   return true;
 }
 
-export function saveLoadKey(s: SaveLoadScreen, code: string, font: BitmapFont | undefined, reader: StoryReader): SaveLoadAction {
+export function saveLoadKey(s: SaveLoadScreen, code: number, font: BitmapFont | undefined, reader: StoryReader): SaveLoadAction {
   if (s.mode === SAVELOAD_ERROR) return { kind: 'none' };
   const menu = s.mode === SAVELOAD_MENU;
-  switch (code) {
-    case 'Escape':
+  switch (code >> 8) {
+    case 1:
       return menu ? { kind: 'back' } : { kind: 'close' };
-    case 'KeyW':
-    case 'ArrowUp':
+    case 17:
+    case 0x48:
       if (s.lastSelect > 0) selectSlot(s, s.lastSelect - 1, font, reader);
       return { kind: 'redraw' };
-    case 'KeyS':
-    case 'ArrowDown':
+    case 31:
+    case 0x50:
       if (s.lastSelect < s.slots.length - 1) selectSlot(s, s.lastSelect + 1, font, reader);
       return { kind: 'redraw' };
-    case 'Enter':
-    case 'NumpadEnter':
+    case 28:
       if (menu) return s.lastSelect >= 0 && s.lastSelect < s.slots.length ? { kind: 'load', pos: s.lastSelect } : { kind: 'none' };
       if (s.lastSelect >= 0) return s.force ? { kind: 'save', pos: s.lastSelect } : { kind: 'load', pos: s.lastSelect };
       return { kind: 'none' };
   }
   if (menu) return { kind: 'none' };
-  switch (code) {
-    case 'F2':
+  switch (code >> 8) {
+    case 60:
       return s.force ? { kind: 'close' } : { kind: 'switch', save: true };
-    case 'F3':
+    case 61:
       return !s.force ? { kind: 'close' } : { kind: 'switch', save: false };
-    case 'F1':
+    case 59:
       return { kind: 'setup' };
-    case 'F6':
+    case 64:
       return { kind: 'book' };
   }
   return { kind: 'none' };
@@ -600,12 +599,14 @@ export function runLoadMenu(ctx: CanvasRenderingContext2D, assets: LoadMenuAsset
 
   function onKeydown(e: KeyboardEvent): void {
     if (box) {
-      if (e.key.length === 1 || e.key === 'Enter' || e.key === 'Escape' || e.code === 'Tab') e.preventDefault();
+      if (!e.metaKey) e.preventDefault();
       sendGuiKey(gui, e);
       return;
     }
-    if (e.code === 'Enter' || e.code === 'Escape') e.preventDefault();
-    act(saveLoadKey(s, e.code, assets.font6, reader));
+    const key = deviceKeyCode(e);
+    if (key === null) return;
+    e.preventDefault();
+    act(saveLoadKey(s, key, assets.font6, reader));
   }
 
   function onMouseDown(e: MouseEvent): void {

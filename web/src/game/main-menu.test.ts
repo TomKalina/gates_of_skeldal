@@ -38,9 +38,11 @@ describe('menu.c buttons', () => {
   });
 
   it('moves the keyboard cursor like klavesnice', () => {
-    expect(menuKeyCursor(-1, 'ArrowUp')).toBe(0);
-    expect(menuKeyCursor(-1, 'ArrowDown')).toBe(0);
-    expect(menuKeyCursor(4, 'ArrowDown')).toBe(4);
-    expect(menuKeyCursor(2, 'ArrowUp')).toBe(1);
+    expect(menuKeyCursor(-1, 0x4800)).toBe(0);
+    expect(menuKeyCursor(-1, 0x5000)).toBe(0);
+    expect(menuKeyCursor(4, 0x5000)).toBe(4);
+    expect(menuKeyCursor(2, 0x4800)).toBe(1);
+    expect(menuKeyCursor(2, 0x5032)).toBe(3);
+    expect(menuKeyCursor(2, 0x1177)).toBe(2);
   });
 });

@@ -85,7 +85,7 @@ describe('save/load screen', () => {
     const err = openSaveLoad(SAVELOAD_ERROR, slots(1), '');
     expect(saveLoadMouseDown(err, 50, 5, 0, font, noStory)).toEqual({ kind: 'back' });
     expect(saveLoadMouseDown(err, 450, 100, 2, font, noStory)).toEqual({ kind: 'none' });
-    expect(saveLoadKey(err, 'Escape', font, noStory)).toEqual({ kind: 'none' });
+    expect(saveLoadKey(err, 0x011b, font, noStory)).toEqual({ kind: 'none' });
     const menu = openSaveLoad(SAVELOAD_MENU, slots(1), '');
     expect(saveLoadMouseDown(menu, 10, 10, 2, font, noStory)).toEqual({ kind: 'back' });
     expect(saveLoadMouseDown(menu, 160, 5, 0, font, noStory)).toEqual({ kind: 'none' });
@@ -108,18 +108,24 @@ describe('save/load screen', () => {
 
   it('handles the saveload_keyboard keys', () => {
     const s = openSaveLoad(SAVELOAD_LOAD, slots(3), '');
-    expect(saveLoadKey(s, 'Enter', font, noStory)).toEqual({ kind: 'none' });
-    saveLoadKey(s, 'ArrowDown', font, noStory);
-    saveLoadKey(s, 'ArrowDown', font, noStory);
+    expect(saveLoadKey(s, 0x1c0d, font, noStory)).toEqual({ kind: 'none' });
+    saveLoadKey(s, 0x5000, font, noStory);
+    saveLoadKey(s, 0x5000, font, noStory);
     expect(s.lastSelect).toBe(1);
-    expect(saveLoadKey(s, 'Enter', font, noStory)).toEqual({ kind: 'load', pos: 1 });
-    expect(saveLoadKey(s, 'F3', font, noStory)).toEqual({ kind: 'close' });
-    expect(saveLoadKey(s, 'F2', font, noStory)).toEqual({ kind: 'switch', save: true });
-    expect(saveLoadKey(s, 'Escape', font, noStory)).toEqual({ kind: 'close' });
+    expect(saveLoadKey(s, 0x1c0d, font, noStory)).toEqual({ kind: 'load', pos: 1 });
+    expect(saveLoadKey(s, 0x3d00, font, noStory)).toEqual({ kind: 'close' });
+    expect(saveLoadKey(s, 0x3c00, font, noStory)).toEqual({ kind: 'switch', save: true });
+    expect(saveLoadKey(s, 0x011b, font, noStory)).toEqual({ kind: 'close' });
     const save = openSaveLoad(SAVELOAD_SAVE, slots(1), '');
-    expect(saveLoadKey(save, 'F2', font, noStory)).toEqual({ kind: 'close' });
-    saveLoadKey(save, 'ArrowDown', font, noStory);
-    expect(saveLoadKey(save, 'Enter', font, noStory)).toEqual({ kind: 'save', pos: 0 });
+    expect(saveLoadKey(save, 0x3c00, font, noStory)).toEqual({ kind: 'close' });
+    saveLoadKey(save, 0x5000, font, noStory);
+    expect(saveLoadKey(save, 0x1c0d, font, noStory)).toEqual({ kind: 'save', pos: 0 });
+    const keys = openSaveLoad(SAVELOAD_LOAD, slots(3), '');
+    saveLoadKey(keys, 0x1f73, font, noStory);
+    saveLoadKey(keys, 0x5032, font, noStory);
+    expect(keys.lastSelect).toBe(1);
+    saveLoadKey(keys, 0x1177, font, noStory);
+    expect(keys.lastSelect).toBe(0);
   });
 
   it('edits the name like input_line', () => {

@@ -23,7 +23,7 @@ import { faceThumbnail as sharedFaceThumbnail, imageDataToCanvas } from './portr
 import { hotspotAt, type HotspotMask } from '../gui/hotspot-mask';
 import { drawAlignedText, drawBitmapText, fontColors, rgb555, textWidth, transBar, type BitmapFont, type FontColors } from '../gfx/bitmap-font';
 import { drawPartyBar, PARTY_SLOT, type PartyBarMember } from './party-bar';
-import { domMsEvent, mouseEventType, sendGuiKey, sendGuiMouse } from '../gui/dom-input';
+import { deviceKeyCode, domMsEvent, mouseEventType, sendGuiKey, sendGuiMouse } from '../gui/dom-input';
 import { Gui, MS_EVENT_MOUSE_MOVE } from '../gui/gui';
 import { message } from './interfac-gui';
 import type { IndexedImage } from '../gui/primitives';
@@ -945,15 +945,17 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
 
   function onKeydown(e: KeyboardEvent): void {
     if (box) {
-      if (e.key.length === 1 || e.key === 'Enter' || e.key === 'Escape' || e.code === 'Tab') e.preventDefault();
+      if (!e.metaKey) e.preventDefault();
       sendGuiKey(gui, e);
       return;
     }
     const font = assets.fonts?.font6;
-    if (typeTextKey(nameEdit, e.code === 'NumpadEnter' ? 'Enter' : e.key, e.ctrlKey, (t) => (font ? textWidth(font, t) : t.length * 6), NAME_MAX_SIZE, NAME_MAX_CHARS) === 'ok') syncEditedName();
-    if (e.key.length === 1 || e.key === 'Tab' || e.key === 'Backspace') e.preventDefault();
-    if (e.code === 'Escape') cancel();
-    else if ((e.code === 'Enter' || e.code === 'NumpadEnter') && mode === 'select') {
+    const key = deviceKeyCode(e);
+    if (key === null) return;
+    e.preventDefault();
+    if (typeTextKey(nameEdit, key, (t) => (font ? textWidth(font, t) : t.length * 6), NAME_MAX_SIZE, NAME_MAX_CHARS) === 'ok') syncEditedName();
+    if (key >> 8 === 1) cancel();
+    else if ((key & 0xff) === 13 && mode === 'select') {
       wasEnter = true;
       draw();
     } else draw();

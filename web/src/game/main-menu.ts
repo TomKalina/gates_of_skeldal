@@ -1,6 +1,7 @@
 import { MENU_ITEMS, MENU_RECT, hitTestMenu, hitTestMenuBands, type MenuChoice } from '../gui/menu-nav';
 import type { HotspotMask } from '../gui/hotspot-mask';
 import { clientToCanvasPoint } from '../platform/canvas-transform';
+import { deviceKeyCode } from '../gui/dom-input';
 import { drawAlignedText, fontColors, rgb555, type BitmapFont } from '../gfx/bitmap-font';
 import { effectShow, offscreen, TIMER_MS } from '../gui/effect-show';
 
@@ -54,12 +55,12 @@ export function stepMenuButtons(pos: number[], dir: readonly number[]): number[]
   return shown;
 }
 
-export function menuKeyCursor(current: number, code: string): number {
+export function menuKeyCursor(current: number, code: number): number {
   let cursor = current;
-  if (code === 'ArrowUp') {
+  if (code >> 8 === 0x48) {
     cursor--;
     if (cursor < 0) cursor = 0;
-  } else if (code === 'ArrowDown') {
+  } else if (code >> 8 === 0x50) {
     cursor++;
     if (cursor > 4) cursor = 4;
   }
@@ -179,13 +180,15 @@ export function runMainMenu(ctx: CanvasRenderingContext2D, assets: MainMenuAsset
   }
 
   function onKeydown(e: KeyboardEvent): void {
-    if (e.code === 'Enter' || e.code === 'NumpadEnter' || e.code === 'Space') {
+    const key = deviceKeyCode(e);
+    if (key === null) return;
+    e.preventDefault();
+    if (key >> 8 === 28 || key >> 8 === 57) {
       click();
       return;
     }
-    if (e.code !== 'ArrowUp' && e.code !== 'ArrowDown') return;
     const current = selectedIndex() ?? -1;
-    const cursor = menuKeyCursor(current, e.code);
+    const cursor = menuKeyCursor(current, key);
     for (let i = 0; i < 5; i++) curDir[i] = i === cursor ? SELECT : UNSELECT;
     if (!assets.background) drawFallback();
   }

@@ -1,43 +1,25 @@
+import { kamenickyToUnicode } from '../formats/enc-file';
+import { createKeyboardDevice, getBiosCode, keyboardDevice } from '../platform/keyboard-map';
 import { E_KEYBOARD, E_MOUSE } from './event-tree';
 import { MS_EVENT_MOUSE_LPRESS, MS_EVENT_MOUSE_LRELEASE, MS_EVENT_MOUSE_MPRESS, MS_EVENT_MOUSE_MRELEASE, MS_EVENT_MOUSE_RPRESS, MS_EVENT_MOUSE_RRELEASE, type Gui, type MsEvent } from './gui';
 
 export function keyboardCode(e: KeyboardEvent): number {
-  switch (e.code) {
-    case 'Tab':
-      return e.key === 'Unidentified' ? 0x0f00 : 0x0f09;
-    case 'Enter':
-    case 'NumpadEnter':
-      return 0x1c0d;
-    case 'Escape':
-      return 0x011b;
-    case 'Backspace':
-      return 0x0e08;
-    case 'ArrowRight':
-      return 0x4d00;
-    case 'ArrowLeft':
-      return 0x4b00;
-    case 'ArrowUp':
-      return 0x4800;
-    case 'ArrowDown':
-      return 0x5000;
-    case 'Delete':
-      return 0x5300;
-    case 'Home':
-      return 0x4700;
-    case 'End':
-      return 0x4f00;
-    case 'PageUp':
-      return 0x4900;
-    case 'PageDown':
-      return 0x5100;
-  }
-  const f = /^F(\d+)$/.exec(e.code);
-  if (f) return (58 + Number(f[1])) << 8;
-  if ([...e.key].length === 1) {
-    const c = e.key.charCodeAt(0);
-    return c < 0x100 ? c : 0xa0;
-  }
-  return 0;
+  if (e.code === 'Enter' && e.altKey) return 0;
+  return getBiosCode(e.code, e.shiftKey, e.ctrlKey);
+}
+
+export function keyText(code: number): string | undefined {
+  const c = code & 0xff;
+  return c >= 32 ? kamenickyToUnicode(new Uint8Array([c])) : undefined;
+}
+
+const guiKeyboardDevice = createKeyboardDevice();
+
+export function deviceKeyCode(e: KeyboardEvent): number | null {
+  if (e.metaKey) return null;
+  const code = keyboardCode(e);
+  if (!code) return null;
+  return keyboardDevice(guiKeyboardDevice, code, e.getModifierState?.('CapsLock') ?? false);
 }
 
 export function mouseEventType(button: number, release: boolean): number {
@@ -56,6 +38,9 @@ export function sendGuiMouse(gui: Gui, ms: MsEvent): void {
 }
 
 export function sendGuiKey(gui: Gui, e: KeyboardEvent): void {
-  gui.tree.send({ msg: E_KEYBOARD, key: keyboardCode(e), ...(e.key.length === 1 ? { text: e.key } : {}) });
+  const key = deviceKeyCode(e);
+  if (key === null) return;
+  const text = keyText(key);
+  gui.tree.send({ msg: E_KEYBOARD, key, ...(text !== undefined ? { text } : {}) });
   gui.poll();
 }
