@@ -345,6 +345,7 @@ export const ASK_INPUT = { x: 180, y: 160, xs: 270, ys: 13 };
 export const ASK_CANCEL = { id: 20, x: 390, y: 190, xs: 60, ys: 20 };
 export const ASK_OK = { id: 30, x: 320, y: 190, xs: 60, ys: 20 };
 export const ASK_REMOVE = { id: 40, x: 180, y: 190, xs: 70, ys: 20 };
+export const ASK_INPUT_ID = 10;
 const WHITE = rgb555(31, 31, 31);
 
 export interface AskSaveDialog {
@@ -356,10 +357,11 @@ export interface AskSaveDialog {
   allowRemove: boolean;
   pressed: number | null;
   cursorOn: boolean;
+  focus: number;
 }
 
 export function openAskSave(name: string, nameSize: number, allowRemove: boolean): AskSaveDialog {
-  return { text: name, cursor: 0, start: 0, clear: true, len: nameSize - 1, allowRemove, pressed: null, cursorOn: false };
+  return { text: name, cursor: 0, start: 0, clear: true, len: nameSize - 1, allowRemove, pressed: null, cursorOn: false, focus: ASK_INPUT_ID };
 }
 
 function charWidth(font: BitmapFont, ch: string): number {
@@ -424,11 +426,84 @@ export function inputLineKey(d: AskSaveDialog, key: string, font: BitmapFont, xs
   d.clear = false;
 }
 
-export function askSaveKey(d: AskSaveDialog, e: { key: string }, font: BitmapFont): 'ok' | 'cancel' | null {
+export function askSaveKey(d: AskSaveDialog, e: { key: string; code?: string }, font: BitmapFont): 'ok' | 'cancel' | null {
   if (e.key === 'Enter') return 'ok';
   if (e.key === 'Escape') return 'cancel';
-  inputLineKey(d, e.key, font, ASK_INPUT.xs);
+  if (d.focus === ASK_INPUT_ID) inputLineKey(d, e.key, font, ASK_INPUT.xs);
+  if (e.code === 'Tab') askSaveFocus(d, askSaveNextId(d, e.key === 'Tab' ? 1 : -1));
   return null;
+}
+
+function askSaveIds(d: AskSaveDialog): number[] {
+  return d.allowRemove ? [ASK_INPUT_ID, ASK_CANCEL.id, ASK_OK.id, ASK_REMOVE.id] : [ASK_INPUT_ID, ASK_CANCEL.id, ASK_OK.id];
+}
+
+function askSaveNextId(d: AskSaveDialog, step: number): number {
+  const ids = askSaveIds(d);
+  return ids[(ids.indexOf(d.focus) + step + ids.length) % ids.length]!;
+}
+
+function askSaveRect(id: number): { x: number; y: number; xs: number; ys: number } {
+  return id === ASK_INPUT_ID ? ASK_INPUT : id === ASK_CANCEL.id ? ASK_CANCEL : id === ASK_OK.id ? ASK_OK : ASK_REMOVE;
+}
+
+function inAskSaveObject(id: number, x: number, y: number): boolean {
+  const r = askSaveRect(id);
+  return x >= r.x && x <= r.x + r.xs && y >= r.y && y <= r.y + r.ys;
+}
+
+export function askSaveObjectAt(d: AskSaveDialog, x: number, y: number): number | null {
+  return askSaveIds(d).find((id) => inAskSaveObject(id, x, y)) ?? null;
+}
+
+export function askSaveFocus(d: AskSaveDialog, id: number): void {
+  if (d.focus === ASK_INPUT_ID) {
+    d.cursor = 0;
+    d.start = 0;
+    d.cursorOn = false;
+  } else d.pressed = null;
+  d.focus = id;
+  if (id === ASK_INPUT_ID) {
+    d.cursor = 0;
+    d.clear = true;
+  } else d.pressed = null;
+}
+
+function askSaveObjectPress(d: AskSaveDialog, x: number, button: number, font: BitmapFont): void {
+  if (button !== 0) return;
+  if (d.focus !== ASK_INPUT_ID) {
+    d.pressed = d.focus;
+    return;
+  }
+  const chars = [...d.text];
+  const msx = x - ASK_INPUT.x;
+  let xpos = 0;
+  for (d.cursor = d.start; d.cursor < chars.length; d.cursor++) {
+    xpos += charWidth(font, chars[d.cursor]!);
+    if (xpos > msx) break;
+  }
+  d.cursorOn = false;
+}
+
+export function askSaveMouseDown(d: AskSaveDialog, x: number, y: number, button: number, font: BitmapFont): void {
+  if (inAskSaveObject(d.focus, x, y)) {
+    askSaveObjectPress(d, x, button, font);
+    return;
+  }
+  const p = askSaveObjectAt(d, x, y);
+  askSaveFocus(d, p ?? d.focus);
+  if (p !== null) askSaveObjectPress(d, x, button, font);
+}
+
+export function askSaveMouseUp(d: AskSaveDialog, x: number, y: number, button: number): number | null {
+  if (button === 2) return 0;
+  if (button !== 0 || d.focus === ASK_INPUT_ID || d.pressed !== d.focus || !inAskSaveObject(d.focus, x, y)) return null;
+  d.pressed = null;
+  return askSaveResult(d.focus);
+}
+
+export function askSaveCursorOwner(d: AskSaveDialog): { cursorOn: boolean } {
+  return d.focus === ASK_INPUT_ID ? d : { cursorOn: false };
 }
 
 export function askSaveButtonAt(d: AskSaveDialog, x: number, y: number): number | null {

@@ -6,7 +6,7 @@ import { bagClick, bagSlotAt, canWear, computeVlastnosti, humanClick, itemRequir
 import type { ItemDef } from './items';
 import { primaryWallRect, secondaryWallRect, type WallRect } from './wall-textures';
 import { defaultGameName, doAutosaveCleanup, getAllSavegames, getCurrentCampaign, getSaveGameSlotId, getSavegameName, loadGameFile, loadSettingsInto, readSaveFile, removeSaveFile, restoreGlobals, saveGameFile, saveSettingsOf, type DungeonSave } from './save';
-import { askSaveButtonAt, askSaveKey, askSaveResult, drawAskSave, drawSaveLoad, openAskSave, openSaveLoad, saveLoadHoldTick, brightSlot, saveLoadKey, saveLoadMouseMove, saveLoadMouseUp, SAVELOAD_ERROR, SAVELOAD_LOAD, SAVELOAD_SAVE, updownScroll, type AskSaveDialog, type SaveLoadAction, type SaveLoadScreen } from './saveload-screen';
+import { askSaveCursorOwner, askSaveKey, askSaveMouseDown, askSaveMouseUp, drawAskSave, drawSaveLoad, openAskSave, openSaveLoad, saveLoadHoldTick, brightSlot, saveLoadKey, saveLoadMouseMove, saveLoadMouseUp, SAVELOAD_ERROR, SAVELOAD_LOAD, SAVELOAD_SAVE, updownScroll, type AskSaveDialog, type SaveLoadAction, type SaveLoadScreen } from './saveload-screen';
 import { depositItems, spendBonusPoint, type Character } from './party';
 import { faceThumbnail, imageDataToCanvas } from './portraits';
 import { barEmpty, drawPartyBar, faceFrameForLives, partySlotRect, type PartyBarMember } from './party-bar';
@@ -803,7 +803,14 @@ export function runDungeonView(
   let ending: 'victory' | 'defeat' | null = null;
   let endGame: { phase: 'dead' | 'load'; wait: number; hover: number } | null = null;
   let saveLoad: SaveLoadScreen | null = null;
-  let askSave: { dlg: AskSaveDialog; todel: string | null } | null = null;
+  interface AskSaveState {
+    dlg: AskSaveDialog;
+    todel: string | null;
+    clicker: boolean;
+    screen: SaveLoadScreen | null;
+    outer: AskSaveState | null;
+  }
+  let askSave: AskSaveState | null = null;
   let loadGameTime = Math.trunc(performance.now() / 1000);
 
   let resolveResult!: (value?: 'endgame') => void;
@@ -1696,6 +1703,10 @@ export function runDungeonView(
       return;
     }
     drawScreen();
+    if (askSave && chrome.bold && !video && !(saveLoad && !inventoryOpen && !setup && !bookOpen)) {
+      drawAskSave(ctx, askSave.dlg, chrome.bold, chrome.wintxtr, texty);
+      if (messageBox) drawMessageBox(ctx, messageBox.box, { font: chrome.bold, ...(chrome.wintxtr ? { texture: chrome.wintxtr } : {}) });
+    }
     if (boatSprite && script?.lodka && chrome.lodka && !video) ctx.drawImage(imageDataToCanvas(chrome.lodka), 0, VIEWPORT.y + 301);
   }
 
@@ -1805,6 +1816,15 @@ export function runDungeonView(
 
   function onMouseUp(e: MouseEvent): void {
     if (video) return;
+    if (askSave && !messageBox) {
+      onAskSaveMouseUp(e, askSave);
+      return;
+    }
+    routeMouseUp(e);
+  }
+
+  function routeMouseUp(e: MouseEvent): void {
+    if (video) return;
     if (e.button === 0 && fluteMouseActive()) {
       const p = canvasPoint(e);
       if (!ARROW_BUTTONS.some(([, area]) => rectContains(area, p.x, p.y)) && singSongClk(p.x, p.y, 'release')) {
@@ -1813,8 +1833,7 @@ export function runDungeonView(
       }
     }
     if (saveLoad && !messageBox) {
-      const p = canvasPoint(e);
-      onSaveLoadMouseUp(e, p.x, p.y);
+      onSaveLoadMouseUp();
       return;
     }
     if (setup && e.button === 0) {
@@ -2962,7 +2981,7 @@ export function runDungeonView(
         closeAutomap();
         return true;
       }
-      onKeydown(new KeyboardEvent('keydown', { code: 'Tab', key: 'Tab' }));
+      onKeydown(new KeyboardEvent('keydown', { code: 'Tab', key: 'Unidentified' }));
       return true;
     },
     go_book: () => {
@@ -3264,7 +3283,6 @@ export function runDungeonView(
     heldItem = save.script?.picked ? [...save.script.picked] : null;
     applySavedSpells(save.script?.showLives);
     saveLoad = null;
-    askSave = null;
     endGame = null;
     dialogUi = null;
     dialogVm = null;
@@ -3290,7 +3308,6 @@ export function runDungeonView(
     const list = getAllSavegames(getCurrentCampaign(), (mode & 1) === 1).map((e) => ({ file: e.file, name: getSavegameName(e.file, texty(75)), autosave: e.autosave }));
     muteAllTracks();
     saveLoad = openSaveLoad(mode, list, texty(75));
-    askSave = null;
     draw();
   }
 
@@ -3307,24 +3324,23 @@ export function runDungeonView(
 
   function closeSaveLoad(): void {
     saveLoad = null;
-    askSave = null;
     recalcVolumes();
     draw();
   }
 
-  function saveAsDialog(pos: number): void {
+  function saveAsDialog(pos: number, clicker: boolean): void {
     if (!saveLoad) return;
     const slot = saveLoad.slots[pos];
     const todel = slot?.file ?? null;
     const name = todel && slot ? slot.name : defaultGameName(state.map.mapName, playTimeNow());
-    askSave = { dlg: openAskSave(name, 100, todel !== null), todel };
+    askSave = { dlg: openAskSave(name, 100, todel !== null), todel, clicker, screen: saveLoad, outer: askSave };
     draw();
   }
 
   function finishAskSave(r: number): void {
     const a = askSave;
     if (!a) return;
-    askSave = null;
+    askSave = a.outer;
     if (r === 1) {
       saveGameNow(getSaveGameSlotId(), a.dlg.text, false);
       if (a.todel) removeSaveFile(a.todel);
@@ -3354,7 +3370,7 @@ export function runDungeonView(
         draw();
         return;
       case 'save':
-        saveAsDialog(a.pos);
+        saveAsDialog(a.pos, true);
         return;
       case 'load':
         loadSavePosIngame(a.pos);
@@ -3401,13 +3417,6 @@ export function runDungeonView(
   function onSaveLoadMouseDown(e: MouseEvent, x: number, y: number): void {
     const sl = saveLoad;
     if (!sl) return;
-    if (askSave) {
-      if (e.button === 0) {
-        askSave.dlg.pressed = askSaveButtonAt(askSave.dlg, x, y);
-        draw();
-      }
-      return;
-    }
     dispatchClick(e, x, y, saveLoadClickMap(sl), saveLoadProcs);
   }
 
@@ -3434,7 +3443,7 @@ export function runDungeonView(
     clk_save_proc: (_id, _xa, _ya, _xr, yr) =>
       saveLoadSlotProc(yr, (id) => {
         if (id < 0) return false;
-        saveAsDialog(id);
+        saveAsDialog(id, false);
         return true;
       }),
     updown_scroll: (id, xa, ya) => {
@@ -3463,35 +3472,48 @@ export function runDungeonView(
     empty_clk: () => true,
   };
 
-  function onSaveLoadMouseUp(e: MouseEvent, x: number, y: number): void {
+  function onSaveLoadMouseUp(): void {
     const sl = saveLoad;
     if (!sl) return;
     saveLoadMouseUp(sl);
-    const a = askSave;
-    if (!a) return;
-    if (e.button === 2) {
-      finishAskSave(0);
-      return;
+  }
+
+  function askSaveBehind(a: AskSaveState): boolean {
+    return saveLoad === a.screen && !inventoryOpen && !setup && !bookOpen;
+  }
+
+  function onAskSaveMouseDown(e: MouseEvent, a: AskSaveState): void {
+    const pt = canvasPoint(e);
+    if (a.clicker) {
+      if (askSaveBehind(a)) dispatchClick(e, pt.x, pt.y, [] as readonly ClkEntry<GameProc>[], {});
+      else routeMouseDown(e);
     }
-    if (e.button !== 0) return;
-    const pressed = a.dlg.pressed;
-    a.dlg.pressed = null;
-    if (pressed !== null && askSaveButtonAt(a.dlg, x, y) === pressed) finishAskSave(askSaveResult(pressed));
+    if (askSave === a && chrome.bold) askSaveMouseDown(a.dlg, pt.x, pt.y, e.button, chrome.bold);
+    draw();
+  }
+
+  function onAskSaveMouseUp(e: MouseEvent, a: AskSaveState): void {
+    const pt = canvasPoint(e);
+    const r = askSaveMouseUp(a.dlg, pt.x, pt.y, e.button);
+    if (r !== null) finishAskSave(r);
+    if (a.clicker && !askSaveBehind(a)) routeMouseUp(e);
+    else onSaveLoadMouseUp();
+    draw();
+  }
+
+  function onAskSaveKeydown(e: KeyboardEvent, a: AskSaveState): void {
+    if (a.clicker && !askSaveBehind(a)) routeKeydown(e);
+    if (askSave !== a || !chrome.bold) return;
+    if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Enter' || e.key === 'Escape' || e.code === 'Tab') e.preventDefault();
+    const r = askSaveKey(a.dlg, e, chrome.bold);
+    if (r === 'ok') finishAskSave(1);
+    else if (r === 'cancel') finishAskSave(0);
     else draw();
   }
 
   function onSaveLoadKeydown(e: KeyboardEvent): void {
     const sl = saveLoad;
     if (!sl) return;
-    if (askSave) {
-      if (!chrome.bold) return;
-      if (e.key.length === 1 || e.key === 'Backspace' || e.key === 'Enter' || e.key === 'Escape') e.preventDefault();
-      const r = askSaveKey(askSave.dlg, e, chrome.bold);
-      if (r === 'ok') finishAskSave(1);
-      else if (r === 'cancel') finishAskSave(0);
-      else draw();
-      return;
-    }
     if (/^F\d+$/.test(e.code) || e.code === 'Enter') e.preventDefault();
     onSaveLoadAction(saveLoadKey(sl, e.code, chrome.font6, readStoryFor));
   }
@@ -3735,6 +3757,15 @@ export function runDungeonView(
   }
 
   function onMouseDown(e: MouseEvent): void {
+    if (video || teleEffect || virSpin || liana) return;
+    if (askSave && !messageBox) {
+      onAskSaveMouseDown(e, askSave);
+      return;
+    }
+    routeMouseDown(e);
+  }
+
+  function routeMouseDown(e: MouseEvent): void {
     if (video || teleEffect || virSpin || liana) return;
     if (messageBox && (endGame || saveLoad)) {
       const pt = canvasPoint(e);
@@ -4546,6 +4577,15 @@ export function runDungeonView(
 
   function onKeydown(e: KeyboardEvent): void {
     if (video || teleEffect || virSpin || liana) return;
+    if (askSave && !messageBox) {
+      onAskSaveKeydown(e, askSave);
+      return;
+    }
+    routeKeydown(e);
+  }
+
+  function routeKeydown(e: KeyboardEvent): void {
+    if (video || teleEffect || virSpin || liana) return;
     if (messageBox) {
       const id = messageKey(messageBox.box, e.key);
       if (id !== null) {
@@ -4850,8 +4890,8 @@ export function runDungeonView(
   function eTimer(now: number, ticks: number): void {
     if (saveLoad) {
       if (saveLoad.hold && saveLoadHoldTick(saveLoad)) draw();
-      if (askSave && inputLineCursorTick(askSave.dlg, 1)) draw();
     }
+    if (askSave && inputLineCursorTick(askSaveCursorOwner(askSave.dlg), 1)) draw();
     if (sleeping) sleepTick(1);
     if (dialogUi || shopUi) {
       if (shopUi?.haggle && inputLineCursorTick(shopUi.haggle.win, 1)) draw();

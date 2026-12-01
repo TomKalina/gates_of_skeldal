@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { monoFont } from '../gui/test-font';
 import {
   askSaveButtonAt,
+  askSaveCursorOwner,
   askSaveKey,
+  askSaveMouseDown,
+  askSaveMouseUp,
   askSaveResult,
   brightSlot,
   inputLineKey,
@@ -141,5 +144,44 @@ describe('save/load screen', () => {
     expect(askSaveButtonAt(d, 200, 200)).toBe(40);
     expect(askSaveButtonAt(short, 200, 200)).toBeNull();
     expect([askSaveResult(30), askSaveResult(20), askSaveResult(40)]).toEqual([1, 0, 2]);
+  });
+
+  it('moves the focus like the GUI library of ask_save_dialog', () => {
+    const d = openAskSave('Les', 100, false);
+    askSaveKey(d, { key: 'Unidentified', code: 'Tab' }, font);
+    expect(d.focus).toBe(30);
+    expect(d.cursorOn).toBe(false);
+    expect(askSaveCursorOwner(d)).not.toBe(d);
+    askSaveKey(d, { key: 'x', code: 'KeyX' }, font);
+    expect(d.text).toBe('Les');
+    askSaveKey(d, { key: 'Tab', code: 'Tab' }, font);
+    expect(d.focus).toBe(10);
+    expect(d.clear).toBe(true);
+    askSaveKey(d, { key: 'Tab', code: 'Tab' }, font);
+    expect(d.focus).toBe(20);
+    expect(askSaveKey(d, { key: 'Enter', code: 'Enter' }, font)).toBe('ok');
+  });
+
+  it('gives the focus to the pressed object and finishes on the release over the pressed button', () => {
+    const d = openAskSave('Les', 100, true);
+    inputLineKey(d, 'End', font, 270);
+    askSaveMouseDown(d, 10, 5, 0, font);
+    expect(d.focus).toBe(10);
+    expect(d.cursor).toBe(0);
+    expect(d.clear).toBe(true);
+    askSaveMouseDown(d, 330, 195, 0, font);
+    expect(d.focus).toBe(30);
+    expect(d.pressed).toBe(30);
+    expect(askSaveMouseUp(d, 10, 5, 0)).toBeNull();
+    expect(d.pressed).toBe(30);
+    expect(askSaveMouseUp(d, 330, 195, 0)).toBe(1);
+    askSaveMouseDown(d, 200, 195, 2, font);
+    expect(d.focus).toBe(40);
+    expect(d.pressed).toBeNull();
+    expect(askSaveMouseUp(d, 0, 0, 2)).toBe(0);
+    askSaveMouseDown(d, 181, 165, 0, font);
+    expect(d.focus).toBe(10);
+    askSaveMouseDown(d, 450, 165, 0, font);
+    expect(d.cursor).toBe(3);
   });
 });
