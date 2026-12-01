@@ -118,6 +118,7 @@ export interface CharacterCreationAssets {
   texts?: ReadonlyMap<number, string>;
   bold?: BitmapFont;
   wintxtr?: IndexedImage;
+  muteAllTracks?: () => void;
 }
 
 export interface ChargenFonts {
@@ -835,6 +836,7 @@ export function runCharacterCreation(ctx: CanvasRenderingContext2D, assets: Char
       return;
     }
     box = true;
+    assets.muteAllTracks?.();
     message(gui, assets.bold, assets.wintxtr, [text, texty(114, 'Ano'), texty(115, 'Ne')], texty(118, 'AN'), 0, 1, (id) => {
       box = false;
       draw();

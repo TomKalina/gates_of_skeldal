@@ -61,6 +61,10 @@ const musicLoader = createMusicLoader(async (name) => {
 let soundSystem: SoundSystem | null = null;
 let dungeonSessions = 0;
 
+function muteMenuTracks(): void {
+  soundSystem?.muteAllTracks(false);
+}
+
 let START_MAP = DEFAULT_MAP;
 let minimapEnabled = false;
 let lang: LangSource = noLang();
@@ -1067,7 +1071,7 @@ async function loadSavedGame(ctx: CanvasRenderingContext2D, archive: DDLArchive,
   let error = false;
   for (;;) {
     const slots = getAllSavegames(getCurrentCampaign(), false).map((e) => ({ file: e.file, name: getSavegameName(e.file, texty(75)), autosave: e.autosave }));
-    const file = await runLoadMenu(ctx, { ...chrome, ...(topbarE ? { topbarE } : {}) }, slots, texty, readStoryPrefetching, error);
+    const file = await runLoadMenu(ctx, { ...chrome, ...(topbarE ? { topbarE } : {}), muteAllTracks: muteMenuTracks }, slots, texty, readStoryPrefetching, error);
     if (file === null) return true;
     const save = loadGameFile(file);
     if (save && save.party.length > 0) return enterDungeon(ctx, archive, save.party, chrome, { sector: save.sector, direction: save.direction as Direction }, save.fileName ?? START_MAP, undefined, undefined, save);
@@ -1213,7 +1217,7 @@ async function boot(): Promise<void> {
 
     if (selected === 0) {
       prefetchFirstTrack(START_MAP, 'start');
-      const { result } = runCharacterCreation(ctx, chargenAssets);
+      const { result } = runCharacterCreation(ctx, { ...chargenAssets, muteAllTracks: muteMenuTracks });
       const party = await result;
       if (party) {
         if (!(await enterDungeon(ctx, archive, party, dungeonChrome))) {

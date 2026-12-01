@@ -560,6 +560,7 @@ export interface LoadMenuAssets extends SaveLoadAssets {
   topbarE?: ImageData;
   desk?: ImageData;
   wintxtr?: IndexedImage;
+  muteAllTracks?: () => void;
 }
 
 const CLK_LOAD_MENU = clkLoadMenu(-1, -1);
@@ -670,6 +671,7 @@ export function runLoadMenu(ctx: CanvasRenderingContext2D, assets: LoadMenuAsset
   draw();
   if (error && assets.bold) {
     box = true;
+    assets.muteAllTracks?.();
     message(gui, assets.bold, assets.wintxtr, [texty(79), texty(80)], '', 0, 0, () => {
       box = false;
       draw();

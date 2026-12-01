@@ -1955,6 +1955,12 @@ export function runDungeonView(
     return canvasPoint(e);
   }
 
+  function mouseEventPoint(m: GuiMsg): { x: number; y: number } | null {
+    const e = (m as GameMsg).dom;
+    if (!(e instanceof MouseEvent) || !m.ms) return null;
+    return canvasPoint(e);
+  }
+
   function globalMapPointWired(): boolean {
     return globalMap !== null && !saveLoad && !endGame && !setup && !messageBox;
   }
@@ -1964,7 +1970,7 @@ export function runDungeonView(
   }
 
   function shopMouseEventWired(): boolean {
-    return shopUi !== null && !inventoryOpen && !automapView && !saveLoad && !endGame && !setup && !globalMap && !messageBox;
+    return shopUi !== null && !shopUi.haggle && !inventoryOpen && !automapView && !saveLoad && !endGame && !setup && !globalMap && !messageBox;
   }
 
   function globalMapPointProc(m: GuiMsg): void {
@@ -1973,7 +1979,7 @@ export function runDungeonView(
   }
 
   function invItemInfoBoxProc(m: GuiMsg): void {
-    const p = moveEventPoint(m);
+    const p = mouseEventPoint(m);
     if (!p || !invItemInfoBoxWired()) return;
     const before = info;
     updateInventoryInfo(p.x, p.y);
@@ -1983,7 +1989,7 @@ export function runDungeonView(
   }
 
   function shopMouseEventProc(m: GuiMsg): void {
-    const p = moveEventPoint(m);
+    const p = mouseEventPoint(m);
     if (!p || !shopMouseEventWired()) return;
     const before = info;
     cursorX = p.x;
@@ -6745,6 +6751,7 @@ export function runDungeonView(
       }
     };
     const keyProc = (m: GuiMsg): void => smlouvatEnter(m, gui.oEnd);
+    info = null;
     const win = smlouvatWindow(gui, chrome.bold, chrome.wintxtr, texty, cena, smlouvatEnter, isJoystickUsed());
     const hg = { win, args: { cena, puvod, pocet, posledni, money: scriptWorld?.globals.money ?? 0, mode }, done };
     su.haggle = hg;
